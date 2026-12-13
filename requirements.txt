@@ -1,0 +1,5 @@
+# Pflichtabhaengigkeiten / required dependencies
+# Pillow 9.1 brachte die Enums (Image.Resampling ...), die der Quelltext nutzt.
+# Pillow 9.1 introduced the enums (Image.Resampling ...) the source relies on.
+numpy>=1.22
+Pillow>=9.1
