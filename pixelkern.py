@@ -85,8 +85,8 @@ def _entpacken(gepackt: np.ndarray) -> np.ndarray:
 class Raster:
     """Zellgrenzen in Bildpixeln: ``kanten_x[i]`` bis ``kanten_x[i+1]`` ist Spalte i.
 
-    Die Grenzen dürfen ungleichmäßig sein – so kann die spätere Rastererkennung
-    (Etappe 2) gefundene Zellen direkt übergeben.
+    Die Grenzen dürfen ungleichmäßig sein – so übergibt die Rastererkennung
+    gefundene Zellen direkt.
     """
 
     kanten_x: np.ndarray
@@ -284,14 +284,23 @@ def _abstand2(punkte: np.ndarray, zentren: np.ndarray) -> np.ndarray:
     return np.maximum(quadrate, 0.0)
 
 
+def _rgb_eindeutig(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Wie ``np.unique(rgb, axis=0, return_inverse=True)``, aber über eine gepackte Zahl je
+    Farbe – gleiche Reihenfolge, ein Vielfaches schneller bei großen Bildern."""
+    b = rgb.reshape(-1, 3).astype(np.uint32)
+    gepackt, inverse = np.unique((b[:, 0] << 16) | (b[:, 1] << 8) | b[:, 2], return_inverse=True)
+    farben = np.stack([gepackt >> 16, (gepackt >> 8) & 0xFF, gepackt & 0xFF], axis=1)
+    return farben.astype(np.uint8), inverse.ravel()
+
+
 def _sichtbare_farben(bild: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Eindeutige RGB-Farben sichtbarer Pixel und ihr Gewicht (Anzahl × Deckkraft)."""
     sichtbar = bild[..., 3] > 0
     rgb = bild[..., :3][sichtbar]
     if len(rgb) == 0:
         return np.zeros((0, 3), np.uint8), np.zeros(0)
-    farben, inverse = np.unique(rgb, axis=0, return_inverse=True)
-    gewicht = np.bincount(inverse.ravel(), weights=bild[..., 3][sichtbar] / 255.0)
+    farben, inverse = _rgb_eindeutig(rgb)
+    gewicht = np.bincount(inverse, weights=bild[..., 3][sichtbar] / 255.0)
     return farben, gewicht
 
 
@@ -358,10 +367,254 @@ def palette_anwenden(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
     """Jedes Pixel bekommt die in OKLab nächste Palettenfarbe; Deckkraft bleibt."""
     _pruefe_bild(bild)
     _pruefe_palette(palette)
-    farben, inverse = np.unique(bild[..., :3].reshape(-1, 3), axis=0, return_inverse=True)
+    farben, inverse = _rgb_eindeutig(bild[..., :3])
     naechste = _abstand2(srgb_zu_oklab(farben), srgb_zu_oklab(palette)).argmin(1)
-    neu = palette[naechste][inverse.ravel()].reshape(bild.shape[:2] + (3,))
+    neu = palette[naechste][inverse].reshape(bild.shape[:2] + (3,))
     return np.concatenate([neu, bild[..., 3:4]], axis=-1)
+
+
+# ---------------------------------------------------------------------------
+# Schritt 2b: Rastererkennung für Pseudo-Pixel-Bilder
+#
+# Nachbau des Verfahrens aus spritefusion-pixel-snapper (MIT, Copyright (c) 2025
+# Hugo Duprez, siehe DRITTANBIETER-LIZENZEN.md): Farben vereinfachen, Kanten je
+# Spalte/Zeile aufsummieren, Schrittweite aus Spitzenabständen schätzen, Schnitte
+# elastisch auf starke Kanten setzen, beide Achsen gegeneinander stabilisieren.
+# Abweichungen: Das Kantenprofil nutzt die Vorwärtsdifferenz, damit eine scharfe
+# Kante genau eine Spitze auf der Zellgrenze ergibt statt eines Plateaus davor.
+# Die Schrittweite kommt aus der Autokorrelation des Profils statt aus dem Median
+# der Spitzenabstände: Einzelne sehr harte Kanten (Fensterrahmen) hoben dort die
+# Spitzenschwelle so an, dass nur lückenhafte Spitzen und ein Vielfaches blieben.
+# Das Suchfenster des Läufers schließt seinen rechten Rand ein, damit er auch bei
+# Versatz am Bildrand auf die Kanten einrastet.
+# ---------------------------------------------------------------------------
+
+_ERKENNUNG_FARBEN = 16
+_ERKENNUNG_ITERATIONEN = 15
+_MIN_PERIODE = 2
+_MIN_KORRELATION = 0.05
+# Im Rauschen schwankt die Autokorrelation um etwa 1/√Länge; ein Gipfel zählt erst
+# deutlich darüber (Rauschen erreichte gemessen höchstens 2,1/√Länge, echte
+# Pseudo-Pixel-Bilder mindestens 15/√Länge).
+_SIGNIFIKANZ = 3.0
+# Ein Bruchteil der Periode gilt, wenn höchstens einen halben Pixel neben jedem
+# seiner Vielfachen ein eigener Gipfel liegt und der erste über der Grundlinie
+# (Minimum der Korrelation) wenigstens diesen Anteil der Periode erreicht.
+# Abwechselnd 6 und 7 Pixel breite Zellen ergäben sonst die Doppelperiode 13.
+_TEILPERIODE_ANTEIL = 0.4
+# Wenige extrem harte Kanten (Fensterrahmen) würden die Korrelation beherrschen.
+_PROFIL_KAPPUNG_PERZENTIL = 99
+_SUCHFENSTER_ANTEIL = 0.35
+_SUCHFENSTER_MIN = 2.0
+_KANTEN_SCHWELLE = 0.5
+_MIN_SCHNITTE = 4
+_RUECKFALL_SEGMENTE = 64
+_MAX_SCHRITT_VERHAELTNIS = 1.8
+
+
+def raster_erkennen(bild: np.ndarray, seed: int = 0) -> Raster:
+    """Erkennt das (auch ungleichmäßige) Raster eines Bildes im Pixel-Look."""
+    _pruefe_bild(bild)
+    h, w = bild.shape[:2]
+    if w < 3 or h < 3:
+        raise PixelkornFehler("Für die Rastererkennung braucht das Bild mindestens 3 × 3 Pixel.")
+    sichtbar = bild[..., 3] > 0
+    if sichtbar.any():
+        palette = kmeans_palette(bild, _ERKENNUNG_FARBEN, seed, _ERKENNUNG_ITERATIONEN)
+        vereinfacht = palette_anwenden(bild, palette)
+    else:
+        vereinfacht = bild
+    grau = vereinfacht[..., :3].astype(np.float64) @ np.array([0.299, 0.587, 0.114])
+    grau[~sichtbar] = 0.0
+    profil_x = np.zeros(w)
+    profil_x[1:] = np.abs(np.diff(grau, axis=1)).sum(axis=0)
+    profil_y = np.zeros(h)
+    profil_y[1:] = np.abs(np.diff(grau, axis=0)).sum(axis=1)
+
+    geschaetzt_x = _schrittweite_schaetzen(profil_x)
+    geschaetzt_y = _schrittweite_schaetzen(profil_y)
+    if geschaetzt_x is None and geschaetzt_y is None:
+        raise PixelkornFehler(
+            "Kein Raster erkannt – das Bild zeigt keine wiederkehrenden Pixelkanten. "
+            "Bitte die Größe mit --breite, --hoehe oder --block angeben."
+        )
+    schritt = _schritte_abgleichen(geschaetzt_x, geschaetzt_y)
+    roh_x = _schnitte_laufen(profil_x, schritt, w)
+    roh_y = _schnitte_laufen(profil_y, schritt, h)
+    kanten_x, kanten_y = _achsen_stabilisieren(profil_x, profil_y, roh_x, roh_y, w, h)
+    return Raster(np.array(kanten_x, np.int64), np.array(kanten_y, np.int64))
+
+
+def _schrittweite_schaetzen(profil: np.ndarray) -> float | None:
+    """Periode des Kantenprofils aus seiner Autokorrelation, sonst ``None``."""
+    gekappt = np.minimum(profil, np.percentile(profil, _PROFIL_KAPPUNG_PERZENTIL))
+    abweichung = gekappt - gekappt.mean()
+    energie = float(abweichung @ abweichung)
+    if energie <= 0:
+        return None
+    # Per FFT statt np.correlate: Der Aufwand wächst fast linear statt quadratisch mit
+    # der Bildkante. Gerundet, damit exakt gleiche Nachbarwerte gleich bleiben.
+    laenge = 1 << (2 * len(profil) - 1).bit_length()
+    spektrum = np.fft.rfft(abweichung, laenge)
+    korrelation = np.round(
+        np.fft.irfft(spektrum * np.conj(spektrum), laenge)[: len(profil)] / energie, 12
+    )
+    stellen = np.arange(_MIN_PERIODE, len(profil) // 3)
+    mitte = korrelation[stellen]
+    gipfel = stellen[
+        (mitte > korrelation[stellen - 1])
+        & (mitte >= korrelation[stellen + 1])
+        & (mitte > max(_MIN_KORRELATION, _SIGNIFIKANZ / math.sqrt(len(profil))))
+    ]
+    if len(gipfel) == 0:
+        return None
+    # Der stärkste Gipfel ist oft ein Vielfaches der Zellbreite (dort wiederholt sich
+    # auch eine Folge wie 6, 7, 6, 7 genau); die Teilersuche führt zur Zelle zurück.
+    periode = int(gipfel[np.argmax(korrelation[gipfel])])
+    grundlinie = float(korrelation[stellen].min())
+    # Vom kleinsten möglichen Bruchteil aufwärts, damit Vielfache nicht gewinnen.
+    for teiler in range(periode // _MIN_PERIODE, 1, -1):
+        teil = periode / teiler
+        if (_naechster_abstand(gipfel, teil * np.arange(1, teiler)) > 0.5).any():
+            continue
+        nahe = gipfel[np.abs(gipfel - teil) <= 0.5]
+        if (korrelation[nahe].max() - grundlinie) >= (
+            korrelation[periode] - grundlinie
+        ) * _TEILPERIODE_ANTEIL:
+            return float(teil)
+    # Parabel durch den Gipfel und seine Nachbarn ergibt die Periode mit Nachkommastellen.
+    links, oben, rechts = korrelation[periode - 1 : periode + 2]
+    kruemmung = links - 2 * oben + rechts
+    versatz = 0.5 * (links - rechts) / kruemmung if kruemmung < 0 else 0.0
+    return float(periode + max(-0.5, min(0.5, versatz)))
+
+
+def _naechster_abstand(sortiert: np.ndarray, werte: np.ndarray) -> np.ndarray:
+    """Abstand jedes Werts zum nächsten Eintrag der aufsteigend sortierten Liste."""
+    rechts = np.searchsorted(sortiert, werte).clip(0, len(sortiert) - 1)
+    links = (rechts - 1).clip(0)
+    return np.minimum(np.abs(sortiert[links] - werte), np.abs(sortiert[rechts] - werte))
+
+
+def _schritte_abgleichen(schritt_x: float | None, schritt_y: float | None) -> float:
+    """Pixel sind quadratisch gedacht: beide Achsen bekommen dieselbe Schrittweite.
+
+    Mindestens eine Achse muss eine Schrittweite haben.
+    """
+    if schritt_x is None or schritt_y is None:
+        return schritt_x if schritt_x is not None else schritt_y
+    verhaeltnis = max(schritt_x, schritt_y) / min(schritt_x, schritt_y)
+    if verhaeltnis > _MAX_SCHRITT_VERHAELTNIS:
+        return min(schritt_x, schritt_y)
+    return (schritt_x + schritt_y) / 2
+
+
+def _schnitte_laufen(profil: np.ndarray, schritt: float, grenze: int) -> list[int]:
+    """Geht in Schritten voran und rastet jeden Schnitt auf die stärkste Kante nahebei ein."""
+    schnitte = [0]
+    position = 0.0
+    fenster = max(schritt * _SUCHFENSTER_ANTEIL, _SUCHFENSTER_MIN)
+    schwelle = profil.mean() * _KANTEN_SCHWELLE
+    # Jeder Durchlauf rückt um mindestens einen Pixel vor; die Obergrenze sichert das ab.
+    for _ in range(grenze + 1):
+        ziel = position + schritt
+        # Ein Rest unter einer halben Zelle wird kein eigener Splitter am Rand.
+        if ziel + schritt / 2 >= grenze:
+            schnitte.append(grenze)
+            break
+        anfang = max(int(ziel - fenster), int(position + 1))
+        ende = min(int(ziel + fenster) + 1, grenze)
+        if ende <= anfang:
+            position = ziel
+            continue
+        stelle = anfang + int(np.argmax(profil[anfang:ende]))
+        if profil[stelle] > schwelle:
+            schnitte.append(stelle)
+            position = float(stelle)
+        else:
+            schnitte.append(int(ziel))
+            position = ziel
+    return schnitte
+
+
+def _achsen_stabilisieren(
+    profil_x: np.ndarray,
+    profil_y: np.ndarray,
+    roh_x: list[int],
+    roh_y: list[int],
+    breite: int,
+    hoehe: int,
+) -> tuple[list[int], list[int]]:
+    spalten = _schnitte_stabilisieren(profil_x, roh_x, breite, roh_y, hoehe)
+    zeilen = _schnitte_stabilisieren(profil_y, roh_y, hoehe, roh_x, breite)
+    schritt_x = breite / max(len(spalten) - 1, 1)
+    schritt_y = hoehe / max(len(zeilen) - 1, 1)
+    if max(schritt_x, schritt_y) / min(schritt_x, schritt_y) <= _MAX_SCHRITT_VERHAELTNIS:
+        return spalten, zeilen
+    ziel = min(schritt_x, schritt_y)
+    if schritt_x > ziel * 1.2:
+        spalten = _gleichmaessig_einrasten(profil_x, breite, ziel, _MIN_SCHNITTE)
+    if schritt_y > ziel * 1.2:
+        zeilen = _gleichmaessig_einrasten(profil_y, hoehe, ziel, _MIN_SCHNITTE)
+    return spalten, zeilen
+
+
+def _schnitte_stabilisieren(
+    profil: np.ndarray,
+    schnitte: list[int],
+    grenze: int,
+    nachbar: list[int],
+    nachbar_grenze: int,
+) -> list[int]:
+    """Zu wenige oder gegenüber der anderen Achse verzerrte Schnitte gleichmäßig neu setzen."""
+    schnitte = _schnitte_bereinigen(schnitte, grenze)
+    noetig = min(max(_MIN_SCHNITTE, 2), grenze + 1)
+    zellen = len(schnitte) - 1
+    nachbar_zellen = len(nachbar) - 1
+    nachbar_hat_raster = nachbar_zellen > 0 and nachbar_zellen >= noetig - 1
+    verzerrt = False
+    if nachbar_hat_raster and zellen > 0:
+        verhaeltnis = (grenze / zellen) / (nachbar_grenze / nachbar_zellen)
+        verzerrt = not (1 / _MAX_SCHRITT_VERHAELTNIS <= verhaeltnis <= _MAX_SCHRITT_VERHAELTNIS)
+    if len(schnitte) >= noetig and not verzerrt:
+        return schnitte
+    if nachbar_hat_raster:
+        ziel = nachbar_grenze / nachbar_zellen
+    else:
+        ziel = grenze / _RUECKFALL_SEGMENTE
+    return _gleichmaessig_einrasten(profil, grenze, ziel, noetig)
+
+
+def _schnitte_bereinigen(schnitte: list[int], grenze: int) -> list[int]:
+    return sorted({0, grenze, *(min(s, grenze) for s in schnitte)})
+
+
+def _gleichmaessig_einrasten(
+    profil: np.ndarray, grenze: int, schritt: float, noetig: int
+) -> list[int]:
+    """Gleichmäßiges Raster mit Schrittweite ``schritt``, jede Linie auf eine Kante nahebei."""
+    if grenze == 1:
+        return [0, 1]
+    zellen = round(grenze / schritt) if math.isfinite(schritt) and schritt > 0 else 0
+    zellen = min(max(zellen, noetig - 1, 1), grenze)
+    breite = grenze / zellen
+    fenster = max(breite * _SUCHFENSTER_ANTEIL, _SUCHFENSTER_MIN)
+    schwelle = profil.mean() * _KANTEN_SCHWELLE
+    schnitte = [0]
+    for nummer in range(1, zellen):
+        ziel = breite * nummer
+        vorher = schnitte[-1]
+        if vorher + 1 >= grenze:
+            break
+        anfang = max(math.floor(ziel - fenster), vorher + 1)
+        ende = min(math.ceil(ziel + fenster), grenze - 1)
+        if ende < anfang:
+            anfang = ende = vorher + 1
+        stelle = anfang + int(np.argmax(profil[anfang : ende + 1]))
+        if profil[stelle] < schwelle:
+            stelle = min(max(round(ziel), vorher + 1), max(grenze - 1, vorher + 1))
+        schnitte.append(stelle)
+    return _schnitte_bereinigen(schnitte, grenze)
 
 
 # ---------------------------------------------------------------------------
@@ -759,7 +1012,9 @@ class Einstellungen:
     ziel_breite: int | None = None
     ziel_hoehe: int | None = None
     block: float | None = None
-    verkleinern: str = "mittelwert"
+    automatisch: bool = False
+    # None: Mehrheit bei erkanntem Raster (Pseudo-Pixel bleiben scharf), sonst Mittelwert.
+    verkleinern: str | None = None
     farben: int = 16
     palette: np.ndarray | None = None
     seed: int = 0
@@ -773,11 +1028,19 @@ def verarbeiten(bild: np.ndarray, e: Einstellungen) -> tuple[np.ndarray, np.ndar
     """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette."""
     _pruefe_bild(bild)
     h, w = bild.shape[:2]
-    if e.block is not None:
+    if e.automatisch and not (e.block is None and e.ziel_breite is None and e.ziel_hoehe is None):
+        raise PixelkornFehler(
+            "Automatische Rastererkennung und feste Größe (Breite, Höhe oder Block) "
+            "schließen sich aus."
+        )
+    if e.automatisch:
+        raster = raster_erkennen(bild, e.seed)
+    elif e.block is not None:
         raster = raster_aus_blockgroesse(w, h, e.block)
     else:
         raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe)
-    klein = verkleinern(bild, raster, e.verkleinern)
+    verfahren = e.verkleinern or ("mehrheit" if e.automatisch else "mittelwert")
+    klein = verkleinern(bild, raster, verfahren)
     # Die harte Transparenz kommt vor die Farbwahl, damit halbdurchsichtige
     # Kantenpixel die Palette nicht mitbestimmen.
     if e.transparenz_schwelle is not None:
@@ -855,7 +1118,14 @@ def _parser() -> argparse.ArgumentParser:
     raster.add_argument("--breite", type=_zahl_im_bereich(1, 4096), help="Zielbreite in Pixeln")
     raster.add_argument("--hoehe", type=_zahl_im_bereich(1, 4096), help="Zielhöhe in Pixeln")
     raster.add_argument("--block", type=_blockgroesse, help="Blockgröße in Vorlagenpixeln")
-    p.add_argument("--verkleinern", choices=VERKLEINERN, default="mittelwert")
+    raster.add_argument(
+        "--auto", action="store_true", help="Raster eines Bildes im Pixel-Look erkennen"
+    )
+    p.add_argument(
+        "--verkleinern",
+        choices=VERKLEINERN,
+        help="Vorgabe: mehrheit bei --auto, sonst mittelwert",
+    )
     farben = p.add_mutually_exclusive_group()
     farben.add_argument(
         "--farben", type=_zahl_im_bereich(2, 256), default=16, help="Farbzahl für k-means"
@@ -935,6 +1205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ziel_breite=args.breite,
             ziel_hoehe=args.hoehe,
             block=args.block,
+            automatisch=args.auto,
             verkleinern=args.verkleinern,
             farben=args.farben,
             palette=feste.farben if feste else None,
@@ -955,7 +1226,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     palette_offen = args.palette_speichern is not None
     for eingabe in args.eingaben:
         try:
-            ergebnis, palette = verarbeiten(bild_laden(eingabe), einstellungen)
+            vorlage = bild_laden(eingabe)
+            ergebnis, palette = verarbeiten(vorlage, einstellungen)
             gross = vergroessern(ergebnis, args.skalieren)
             ziel = _reserviert_speichern(
                 _zielpfad(eingabe, args.ausgabe),
@@ -965,7 +1237,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Fehler bei {eingabe}: {fehler}", file=sys.stderr)
             fehlgeschlagen += 1
             continue
-        print(f"{eingabe} -> {ziel} ({ergebnis.shape[1]} x {ergebnis.shape[0]})")
+        groesse = f"{ergebnis.shape[1]} x {ergebnis.shape[0]}"
+        if args.auto:
+            groesse += f", Raster ca. {vorlage.shape[1] / ergebnis.shape[1]:.1f} px"
+        print(f"{eingabe} -> {ziel} ({groesse})")
         if not palette_offen:
             continue
         neue = Palette(palette, feste.namen if feste else [], eingabe.stem)

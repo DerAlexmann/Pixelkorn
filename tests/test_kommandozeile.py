@@ -319,3 +319,56 @@ def test_stapel_holt_palette_nach_fehler_nach(vorlage, tmp_path):
     assert code == 1
     assert sorted(p.name for p in ordner.iterdir()) == ["p.gpl", "vorlage_pixelkorn.png"]
     assert pk.palette_laden(ordner / "p.gpl").titel == "vorlage"
+
+
+def _pseudo_pixel(pfad):
+    """16 × 12 Zellen zu je 5 px als PNG; gibt die Zellfarben zurück."""
+    zellen = np.random.default_rng(5).integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    gross = np.repeat(np.repeat(zellen, 5, axis=0), 5, axis=1)
+    pk.png_speichern(np.concatenate([gross, np.full((60, 80, 1), 255, np.uint8)], axis=-1), pfad)
+    return zellen
+
+
+def test_auto_erkennt_raster_und_meldet_es(tmp_path, capsys):
+    zellen = _pseudo_pixel(tmp_path / "pseudo.png")
+    assert pk.main([str(tmp_path / "pseudo.png"), "--auto", "--farben", "256"]) == 0
+    assert "(16 x 12, Raster ca. 5.0 px)" in capsys.readouterr().out
+    assert np.array_equal(pk.bild_laden(tmp_path / "pseudo_pixelkorn.png")[..., :3], zellen)
+
+
+def test_auto_nicht_zusammen_mit_breite(vorlage):
+    with pytest.raises(SystemExit):
+        pk.main([str(vorlage), "--auto", "--breite", "4"])
+
+
+def test_ohne_auto_keine_rastermeldung(vorlage, capsys):
+    assert pk.main([str(vorlage), "--breite", "4"]) == 0
+    assert "Raster" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("argumente", "erwartet"),
+    [(["--auto"], None), (["--auto", "--verkleinern", "mittelwert"], "mittelwert")],
+    ids=["vorgabe", "ausdruecklich"],
+)
+def test_auto_reicht_verkleinern_durch(tmp_path, monkeypatch, argumente, erwartet):
+    _pseudo_pixel(tmp_path / "pseudo.png")
+    gesehen = []
+    echt = pk.verarbeiten
+
+    def merken(bild, einstellungen):
+        gesehen.append((einstellungen.automatisch, einstellungen.verkleinern))
+        return echt(bild, einstellungen)
+
+    monkeypatch.setattr(pk, "verarbeiten", merken)
+    assert pk.main([str(tmp_path / "pseudo.png"), *argumente]) == 0
+    assert gesehen == [(True, erwartet)]
+
+
+def test_auto_ohne_raster_meldet_fehler_und_speichert_nichts(tmp_path, capsys):
+    rauschen = np.random.default_rng(4).integers(0, 256, (90, 90, 4), dtype=np.uint8)
+    rauschen[..., 3] = 255
+    pk.png_speichern(rauschen, tmp_path / "foto.png")
+    assert pk.main([str(tmp_path / "foto.png"), "--auto"]) == 1
+    assert "Kein Raster erkannt" in capsys.readouterr().err
+    assert not (tmp_path / "foto_pixelkorn.png").exists()
