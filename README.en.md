@@ -1,0 +1,117 @@
+# Pixelkorn
+
+**Pixelkorn - turns images into true pixel art: one pixel per pixel, a limited palette.**<br>
+**Pixelkorn - verwandelt Bildvorlagen in echte Pixel-Art: jedes Pixel ein Pixel, eine begrenzte Palette.**
+
+*[Deutsche Fassung: README.md](README.md)*
+
+> **Version 0.0.1, in development.** The core, the command line and the basic window are
+> usable. Controls, settings and file names may still change before the first release, 0.1.
+
+---
+
+## What it does
+
+- **Choose the grid**: target width or height, a fixed block size, or a grid detected
+  automatically in images that only look like pixel art (for example from an image generator).
+- **Prepare**: adjust brightness, contrast, saturation and sharpness before downscaling.
+- **Limit colours**: 2 to 256 colours via k-means in the OKLab colour space, or a fixed palette
+  from a `.gpl`, `.hex`, `.pal` or `.ase` file.
+- **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
+- **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
+  in use can be saved as a palette file.
+- **Window and command line**: a window with a preview of source and result, plus a command
+  line for single images and batches.
+
+Planned are, among other things, dithering and the palettes and limits of systems from the
+1980s and 1990s (see [docs/konzept.md](docs/konzept.md), in German).
+
+## System requirements
+
+| | Minimum |
+|---|---|
+| Operating system | Windows 10 or 11, 64-bit |
+| Python | 3.10 or newer (developed and tested with 3.14) |
+| Packages | NumPy 1.22, Pillow 9.1 |
+
+The core and the command line also run on other systems; drag and drop into the window is
+Windows-only.
+
+## Tech stack
+
+| Area | Technology | Description |
+|---|---|---|
+| Interface | tkinter | Window, controls and preview |
+| Processing | NumPy, Pillow | Image arrays, colour quantisation, loading and saving |
+| Tests | pytest, ruff | Testing and style checks |
+
+## Getting started
+
+### 1. Run from source
+
+In the project folder:
+
+```powershell
+py -3 -m pip install -r requirements.txt
+py -3 pixelkorn.pyw
+```
+
+### 2. Command line
+
+```powershell
+py -3 pixelkern.py foto.jpg --breite 64 --farben 16
+py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
+py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
+```
+
+The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
+`--indiziert` indexed). Without `-o` the result is saved next to the source as
+`<name>_pixelkorn.png`; existing files are not overwritten but get `_2`, `_3` and so on.
+`py -3 pixelkern.py --help` lists all options.
+
+### 3. Run the tests
+
+```powershell
+py -3 -m pip install -r requirements-dev.txt
+py -3 -m pytest -q
+py -3 -m ruff check .
+```
+
+The window tests need a display and are skipped without one. Setting the environment variable
+`PIXELKORN_UI_PFLICHT=1` turns that into a failure, for example in CI.
+
+## Usage
+
+- **Load an image**: drop it onto the window, open it with Ctrl+O or paste it from the clipboard
+  with Ctrl+V.
+- **Adjust**: the cards on the left follow the processing chain. After every change Pixelkorn
+  recalculates in the background; the window stays responsive.
+- **Preview**: source and result are shown side by side. Zoom in whole steps with the selection
+  above the preview or with Ctrl+Plus and Ctrl+Minus; for very large results the zoom is limited
+  and the window says so.
+- **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
+  name.
+- **Language and theme**: German or English, light or dark, switchable at the top right.
+
+Settings and window size are kept in `pixelkorn.json` next to the program, or in your user
+folder if the program folder is read-only. `pixelkorn_fehler.log` is only created there when
+the first unexpected error occurs.
+
+## Privacy
+
+Pixelkorn works entirely locally and makes no network connections. Images are only read when you
+load them and only written where you save them. The settings file holds the control values,
+language, theme, window position and the path of the palette chosen last.
+
+## Contributing
+
+Bug reports and ideas are welcome. In short:
+
+1. Create your own branch, one change per pull request.
+2. Tests and `ruff` must pass; every new test is made to fail on purpose once.
+3. Commit titles in German and descriptive, without Conventional Commit prefixes.
+
+## Licence
+
+This project is licensed under the [MIT Licence](LICENSE).
+Third-party parts and their licences: [DRITTANBIETER-LIZENZEN.md](DRITTANBIETER-LIZENZEN.md).

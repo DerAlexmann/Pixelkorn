@@ -1,0 +1,119 @@
+# Pixelkorn
+
+**Pixelkorn - turns images into true pixel art: one pixel per pixel, a limited palette.**<br>
+**Pixelkorn - verwandelt Bildvorlagen in echte Pixel-Art: jedes Pixel ein Pixel, eine begrenzte Palette.**
+
+*[English version: README.en.md](README.en.md)*
+
+> **Version 0.0.1, in Entwicklung.** Kern, Kommandozeile und das Grundgerüst der Oberfläche
+> sind nutzbar. Bedienung, Einstellungen und Dateinamen können sich bis zur ersten
+> Veröffentlichung 0.1 noch ändern.
+
+---
+
+## Was es kann
+
+- **Raster wählen**: Zielbreite oder -höhe, feste Blockgröße oder ein automatisch erkanntes
+  Raster bei Bildern, die nur nach Pixel-Art aussehen (etwa aus einem Bildgenerator).
+- **Vorbereiten**: Helligkeit, Kontrast, Sättigung und Schärfe vor dem Verkleinern anpassen.
+- **Farben begrenzen**: 2 bis 256 Farben per k-means im OKLab-Farbraum oder eine feste
+  Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei.
+- **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
+  Kanten hart machen.
+- **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
+  genutzte Palette lässt sich als Palettendatei speichern.
+- **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
+  eine Kommandozeile für einzelne Bilder und Stapel.
+
+Geplant sind unter anderem Dithering und die Paletten und Grenzen von Systemen der 80er und
+90er Jahre (siehe [docs/konzept.md](docs/konzept.md)).
+
+## Systemvoraussetzungen
+
+| | Mindestens |
+|---|---|
+| Betriebssystem | Windows 10 oder 11, 64 Bit |
+| Python | 3.10 oder neuer (entwickelt und getestet mit 3.14) |
+| Pakete | NumPy 1.22, Pillow 9.1 |
+
+Der Kern und die Kommandozeile laufen auch auf anderen Systemen; Ziehen und Ablegen ins
+Fenster gibt es nur unter Windows.
+
+## Tech-Stack
+
+| Bereich | Technologie | Beschreibung |
+|---|---|---|
+| Oberfläche | tkinter | Fenster, Regler und Vorschau |
+| Verarbeitung | NumPy, Pillow | Bildfelder, Farbquantisierung, Laden und Speichern |
+| Tests | pytest, ruff | Prüfung und Stilkontrolle |
+
+## Erste Schritte
+
+### 1. Aus dem Quelltext starten
+
+Im Ordner des Projekts:
+
+```powershell
+py -3 -m pip install -r requirements.txt
+py -3 pixelkorn.pyw
+```
+
+### 2. Kommandozeile
+
+```powershell
+py -3 pixelkern.py foto.jpg --breite 64 --farben 16
+py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
+py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
+```
+
+Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
+werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt
+`py -3 pixelkern.py --help`.
+
+### 3. Tests ausführen
+
+```powershell
+py -3 -m pip install -r requirements-dev.txt
+py -3 -m pytest -q
+py -3 -m ruff check .
+```
+
+Die Fenstertests brauchen einen Bildschirm und werden ohne ihn übersprungen. Mit der
+Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
+
+## Bedienung
+
+- **Bild laden**: ins Fenster ziehen, mit Strg+O öffnen oder mit Strg+V aus der Zwischenablage
+  einfügen.
+- **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
+  Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
+- **Vorschau**: Original und Ergebnis stehen nebeneinander. Gezoomt wird ganzzahlig über die
+  Auswahl über der Vorschau oder mit Strg+Plus und Strg+Minus; bei sehr großen Ergebnissen wird
+  der Zoom begrenzt und das angezeigt.
+- **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
+  einen freien Dateinamen vor.
+- **Sprache und Farbschema**: Deutsch oder Englisch, hell oder dunkel, oben rechts umschaltbar.
+
+Einstellungen und Fenstergröße stehen in `pixelkorn.json` neben dem Programm; ist der Ordner
+schreibgeschützt, im Benutzerordner. Erst beim ersten unerwarteten Fehler entsteht dort auch
+`pixelkorn_fehler.log`.
+
+## Datenschutz
+
+Pixelkorn arbeitet vollständig lokal und baut keine Netzverbindung auf. Bilder werden nur
+gelesen, wenn du sie lädst, und nur dorthin geschrieben, wo du speicherst. Die Einstellungsdatei
+enthält die Reglerwerte, Sprache, Farbschema, Fensterlage und den Pfad der zuletzt gewählten
+Palette.
+
+## Mitwirken
+
+Fehlermeldungen und Ideen sind willkommen. Kurz gefasst:
+
+1. Eigenen Branch anlegen, eine Änderung pro Pull Request.
+2. Tests und `ruff` müssen durchlaufen; jeder neue Test wird einmal absichtlich rot gesetzt.
+3. Commit-Titel deutsch und beschreibend, ohne Conventional-Commit-Präfixe.
+
+## Lizenz
+
+Dieses Projekt steht unter der [MIT-Lizenz](LICENSE).
+Fremdanteile und ihre Lizenzen: [DRITTANBIETER-LIZENZEN.md](DRITTANBIETER-LIZENZEN.md).

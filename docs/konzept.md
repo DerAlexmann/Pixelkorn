@@ -86,11 +86,37 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 1. Kern und Kommandozeile mit Tests (jeder Wächter einmal rot)
 2. Rastererkennung, Vergleich an echten KI-Bildern aus Stability Matrix
-3. Oberfläche im Hausstil
+3. Oberfläche im Hausstil: 3a Grundgerüst, 3b Überblend-Schieber, Pipette,
+   Farbliste mit Häufigkeit, Rasterlinien
 4. Profile Stufe 1 und Dithering → erste Veröffentlichung 0.1
 5. Zellen-Löser (Stufe 2)
 6. Unterpaletten-Löser (Stufe 3)
 7. Sonderfälle, CRT-Vorschau, Voreinstellungen, Stapel, Sprite-Optionen
+
+## Stand der Umsetzung
+
+Stand: 13.12.2026, Etappen 1, 2 und 3a abgeschlossen.
+
+- **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
+  Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
+  Helligkeit der sichtbaren Pixel), Raster aus Zielgröße, Blockgröße oder
+  automatischer Erkennung, Verkleinern nach Mehrheit oder Mittelwert,
+  k-means in OKLab oder feste Palette, Aufräumen, PNG-Export (auch indiziert,
+  ganzzahlig vergrößert bis höchstens 2²⁸ Pixel), Palettendateien.
+  Das Raster wird aus der unveränderten Vorlage bestimmt, damit die
+  Vorbereiten-Regler die Erkennung nicht verschieben.
+- **Oberfläche** (`pixelkorn.pyw`, 3a): Laden per Drag & Drop (eigenes
+  WM_DROPFILES über ctypes), Öffnen-Dialog, Strg+O und Zwischenablage; Karten
+  Vorlage, Vorbereiten, Raster, Verkleinern, Farben, Aufräumen und Speichern;
+  Original und Ergebnis nebeneinander mit ganzzahligem Zoom (Vorschau höchstens
+  2²³ Pixel, darüber mit Hinweis begrenzt); Rechnen im Hintergrund nach 300 ms
+  Ruhe, ältere Ergebnisse
+  werden verworfen, das erkannte Raster je Vorlage zwischengespeichert. Fehler
+  erscheinen in der Statuszeile, Unerwartetes zusätzlich in
+  `pixelkorn_fehler.log`.
+- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus), alles aus 3b,
+  Dithering, Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
+  Bildschirm“.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.
