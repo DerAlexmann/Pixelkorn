@@ -6,7 +6,7 @@ nur in den ausdrücklichen Lade- und Speicherfunktionen. Die Oberfläche und die
 Kommandozeile bauen darauf auf.
 
 Verarbeitungskette (Schritte nach docs/konzept.md):
-2 Raster → 3 Verkleinern → 4 Farben → 6 Aufräumen → 7 Export.
+1 Vorbereiten → 2 Raster → 3 Verkleinern → 4 Farben → 6 Aufräumen → 7 Export.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 
 APP_NAME = "Pixelkorn"
 APP_VERSION = "0.0.1"
@@ -34,10 +34,26 @@ MAX_PALETTENDATEI = 1024 * 1024
 MAX_INDIZIERT = 256
 # Obergrenze für angehängte Nummern (bild_2.png …), damit die Suche endet.
 MAX_NUMMER = 9999
+# Pixel je Rechenstreifen beim Mittelwert: rund 128 MB Zwischenspeicher.
+_STREIFEN_PIXEL = 1 << 22
+# Größtes Bild, das vergroessern() erzeugt: 2**28 Pixel sind als RGBA 1 GiB.
+# Darüber würde ein hoher Faktor auf großem Ergebnis den Rechner auslagern lassen.
+MAX_AUSGABE_PIXEL = 1 << 28
 
 
 class PixelkornFehler(Exception):
-    """Fehler mit einer Meldung, die sich direkt dem Anwender zeigen lässt."""
+    """Fehler mit einer Meldung, die sich direkt dem Anwender zeigen lässt.
+
+    ``str(fehler)`` ist deutsch (Kommandozeile); ``text("en")`` liefert die
+    englische Fassung für die Oberfläche.
+    """
+
+    def __init__(self, deutsch: str, englisch: str) -> None:
+        super().__init__(deutsch)
+        self.englisch = englisch
+
+    def text(self, sprache: str) -> str:
+        return self.englisch if sprache == "en" else str(self)
 
 
 # ---------------------------------------------------------------------------
@@ -48,19 +64,21 @@ class PixelkornFehler(Exception):
 def _pruefe_bild(bild: np.ndarray) -> None:
     if bild.ndim != 3 or bild.shape[2] != 4 or bild.dtype != np.uint8:
         raise PixelkornFehler(
-            f"Erwartet wird ein RGBA-Bild (H × B × 4, uint8), nicht {bild.shape} {bild.dtype}."
+            f"Erwartet wird ein RGBA-Bild (H × B × 4, uint8), nicht {bild.shape} {bild.dtype}.",
+            f"Expected an RGBA image (H × W × 4, uint8), not {bild.shape} {bild.dtype}.",
         )
     if bild.shape[0] == 0 or bild.shape[1] == 0:
-        raise PixelkornFehler("Das Bild ist leer.")
+        raise PixelkornFehler("Das Bild ist leer.", "The image is empty.")
 
 
 def _pruefe_palette(palette: np.ndarray) -> None:
     if palette.ndim != 2 or palette.shape[1] != 3 or palette.dtype != np.uint8:
         raise PixelkornFehler(
-            f"Erwartet wird eine Palette (N × 3, uint8), nicht {palette.shape} {palette.dtype}."
+            f"Erwartet wird eine Palette (N × 3, uint8), nicht {palette.shape} {palette.dtype}.",
+            f"Expected a palette (N × 3, uint8), not {palette.shape} {palette.dtype}.",
         )
     if len(palette) == 0:
-        raise PixelkornFehler("Die Palette ist leer.")
+        raise PixelkornFehler("Die Palette ist leer.", "The palette is empty.")
 
 
 def _packen(bild: np.ndarray) -> np.ndarray:
@@ -74,6 +92,65 @@ def _entpacken(gepackt: np.ndarray) -> np.ndarray:
     g = gepackt.astype(np.uint32)
     kanaele = [(g >> s) & 0xFF for s in (24, 16, 8, 0)]
     return np.stack(kanaele, axis=-1).astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------
+# Schritt 1: Vorbereiten
+# ---------------------------------------------------------------------------
+
+# Faktoren wie bei Pillow ImageEnhance: 1 lässt das Bild unverändert.
+FAKTOR_MIN = 0.0
+FAKTOR_MAX = 3.0
+
+
+def vorbereiten(
+    bild: np.ndarray,
+    helligkeit: float = 1.0,
+    kontrast: float = 1.0,
+    saettigung: float = 1.0,
+    schaerfe: float = 1.0,
+) -> np.ndarray:
+    """Helligkeit, Kontrast, Sättigung und Schärfe der Vorlage; Deckkraft bleibt."""
+    _pruefe_bild(bild)
+    faktoren = {
+        ("Helligkeit", "Brightness"): helligkeit,
+        ("Kontrast", "Contrast"): kontrast,
+        ("Sättigung", "Saturation"): saettigung,
+        ("Schärfe", "Sharpness"): schaerfe,
+    }
+    for (name, englisch), faktor in faktoren.items():
+        if not (math.isfinite(faktor) and FAKTOR_MIN <= faktor <= FAKTOR_MAX):
+            raise PixelkornFehler(
+                f"{name} muss zwischen {FAKTOR_MIN:g} und {FAKTOR_MAX:g} liegen, nicht {faktor}.",
+                f"{englisch} must be between {FAKTOR_MIN:g} and {FAKTOR_MAX:g}, not {faktor}.",
+            )
+    if all(f == 1.0 for f in faktoren.values()):
+        return bild.copy()
+    # Pillow rechnet in uint8 – kein Zwischenfeld in float über das ganze Bild.
+    rgb = Image.fromarray(np.ascontiguousarray(bild[..., :3]), "RGB")
+    if helligkeit != 1.0:
+        rgb = ImageEnhance.Brightness(rgb).enhance(helligkeit)
+    if kontrast != 1.0:
+        # Wie ImageEnhance.Contrast, aber der Mittelwert zählt nur sichtbare
+        # Pixel – sonst zögen unsichtbare (oft schwarze) ihn nach unten.
+        grau = Image.new("L", rgb.size, _sichtbare_mittelhelligkeit(rgb, bild[..., 3]))
+        rgb = Image.blend(grau.convert("RGB"), rgb, kontrast)
+    if saettigung != 1.0:
+        rgb = ImageEnhance.Color(rgb).enhance(saettigung)
+    if schaerfe != 1.0:
+        rgb = ImageEnhance.Sharpness(rgb).enhance(schaerfe)
+    ergebnis = bild.copy()
+    ergebnis[..., :3] = np.asarray(rgb)
+    return ergebnis
+
+
+def _sichtbare_mittelhelligkeit(rgb: Image.Image, alpha: np.ndarray) -> int:
+    hell = np.asarray(rgb.convert("L"))
+    sichtbar = alpha > 0
+    if not sichtbar.any():
+        return 0
+    # Summe in int64, damit auch sehr große Bilder nicht überlaufen.
+    return int(hell[sichtbar].sum(dtype=np.int64) / np.count_nonzero(sichtbar) + 0.5)
 
 
 # ---------------------------------------------------------------------------
@@ -103,11 +180,16 @@ class Raster:
 
 def _kanten(laenge: int, zellen: int) -> np.ndarray:
     if zellen < 1:
-        raise PixelkornFehler("Das Raster braucht mindestens eine Zelle je Richtung.")
+        raise PixelkornFehler(
+            "Das Raster braucht mindestens eine Zelle je Richtung.",
+            "The grid needs at least one cell in each direction.",
+        )
     if zellen > laenge:
         raise PixelkornFehler(
             f"{zellen} Zellen passen nicht in {laenge} Pixel – die Zielgröße ist "
-            "größer als die Vorlage."
+            "größer als die Vorlage.",
+            f"{zellen} cells do not fit into {laenge} pixels – the target size is "
+            "larger than the source.",
         )
     return np.round(np.linspace(0, laenge, zellen + 1)).astype(np.int64)
 
@@ -117,7 +199,7 @@ def raster_aus_zielgroesse(
 ) -> Raster:
     """Raster für eine Zielgröße; fehlt eine Seite, folgt sie dem Seitenverhältnis."""
     if ziel_breite is None and ziel_hoehe is None:
-        raise PixelkornFehler("Zielbreite oder Zielhöhe angeben.")
+        raise PixelkornFehler("Zielbreite oder Zielhöhe angeben.", "Give a target width or height.")
     if ziel_breite is None:
         ziel_breite = max(1, round(breite * ziel_hoehe / hoehe))
     if ziel_hoehe is None:
@@ -130,7 +212,10 @@ def raster_aus_blockgroesse(breite: int, hoehe: int, block: float) -> Raster:
     # Blöcke unter einem Pixel ergäben mehr Zellen als Pixel; die Prüfung fängt
     # zugleich NaN und Unendlich ab, an denen round() sonst scheitert.
     if not (math.isfinite(block) and block >= 1):
-        raise PixelkornFehler(f"Die Blockgröße muss eine endliche Zahl ab 1 sein, nicht {block}.")
+        raise PixelkornFehler(
+            f"Die Blockgröße muss eine endliche Zahl ab 1 sein, nicht {block}.",
+            f"The block size must be a finite number of at least 1, not {block}.",
+        )
     return Raster(
         _kanten(breite, max(1, round(breite / block))),
         _kanten(hoehe, max(1, round(hoehe / block))),
@@ -143,9 +228,15 @@ def _pruefe_raster(bild: np.ndarray, raster: Raster) -> None:
         (raster.kanten_y, bild.shape[0], "y"),
     ):
         if len(kanten) < 2 or kanten[0] != 0 or kanten[-1] != laenge:
-            raise PixelkornFehler(f"Das Raster passt in Richtung {achse} nicht zum Bild.")
+            raise PixelkornFehler(
+                f"Das Raster passt in Richtung {achse} nicht zum Bild.",
+                f"The grid does not match the image in direction {achse}.",
+            )
         if np.any(np.diff(kanten) <= 0):
-            raise PixelkornFehler(f"Das Raster hat in Richtung {achse} leere Zellen.")
+            raise PixelkornFehler(
+                f"Das Raster hat in Richtung {achse} leere Zellen.",
+                f"The grid has empty cells in direction {achse}.",
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -164,27 +255,44 @@ def verkleinern(bild: np.ndarray, raster: Raster, verfahren: str = "mittelwert")
     if verfahren == "mehrheit":
         return _verkleinern_mehrheit(bild, raster)
     raise PixelkornFehler(
-        f"Unbekanntes Verfahren {verfahren!r}; möglich: {', '.join(VERKLEINERN)}."
+        f"Unbekanntes Verfahren {verfahren!r}; möglich: {', '.join(VERKLEINERN)}.",
+        f"Unknown method {verfahren!r}; possible: {', '.join(VERKLEINERN)}.",
     )
 
 
-def _verkleinern_mittelwert(bild: np.ndarray, raster: Raster) -> np.ndarray:
-    # Farben werden mit der Deckkraft gewichtet, damit unsichtbare Pixel
-    # (oft schwarz gespeichert) keine dunklen Säume erzeugen.
-    alpha = bild[..., 3:4].astype(np.float64)
-    werte = np.concatenate([bild[..., :3] * alpha, alpha], axis=-1)
-
-    def summe(feld: np.ndarray) -> np.ndarray:
-        feld = np.add.reduceat(feld, raster.kanten_y[:-1], axis=0)
-        return np.add.reduceat(feld, raster.kanten_x[:-1], axis=1)
-
-    summen = summe(werte)
+def _verkleinern_mittelwert(
+    bild: np.ndarray, raster: Raster, streifen_pixel: int = _STREIFEN_PIXEL
+) -> np.ndarray:
+    # Gerechnet wird in Streifen aus ganzen Zellzeilen: Eine float64-Kopie des
+    # ganzen Bildes bräuchte 32 Byte je Pixel, bei sehr großen Vorlagen
+    # mehrere GB. Je Zelle bleibt die Summationsreihenfolge gleich.
+    kanten_y = raster.kanten_y
+    zeilen_je_streifen = max(1, streifen_pixel // bild.shape[1])
+    teile = []
+    start = 0
+    while start < raster.zeilen:
+        ende = start + 1
+        while ende < raster.zeilen and kanten_y[ende + 1] - kanten_y[start] <= zeilen_je_streifen:
+            ende += 1
+        y0, y1 = kanten_y[start], kanten_y[ende]
+        teile.append(_zellsummen(bild[y0:y1], kanten_y[start:ende] - y0, raster.kanten_x))
+        start = ende
+    summen = np.concatenate(teile, axis=0)
     flaeche = np.outer(np.diff(raster.kanten_y), np.diff(raster.kanten_x))[..., None]
     alpha_summe = summen[..., 3:4]
     with np.errstate(invalid="ignore", divide="ignore"):
         rgb = np.where(alpha_summe > 0, summen[..., :3] / alpha_summe, 0.0)
     a = alpha_summe / flaeche
     return np.clip(np.round(np.concatenate([rgb, a], axis=-1)), 0, 255).astype(np.uint8)
+
+
+def _zellsummen(streifen: np.ndarray, starts_y: np.ndarray, kanten_x: np.ndarray) -> np.ndarray:
+    # Farben werden mit der Deckkraft gewichtet, damit unsichtbare Pixel
+    # (oft schwarz gespeichert) keine dunklen Säume erzeugen.
+    alpha = streifen[..., 3:4].astype(np.float64)
+    werte = np.concatenate([streifen[..., :3] * alpha, alpha], axis=-1)
+    werte = np.add.reduceat(werte, starts_y, axis=0)
+    return np.add.reduceat(werte, kanten_x[:-1], axis=1)
 
 
 def _zellnummern(raster: Raster) -> np.ndarray:
@@ -314,10 +422,14 @@ def kmeans_palette(
     """
     _pruefe_bild(bild)
     if anzahl < 1:
-        raise PixelkornFehler("Die Palette braucht mindestens eine Farbe.")
+        raise PixelkornFehler(
+            "Die Palette braucht mindestens eine Farbe.", "The palette needs at least one colour."
+        )
     farben, gewicht = _sichtbare_farben(bild)
     if len(farben) == 0:
-        raise PixelkornFehler("Das Bild hat keine sichtbaren Pixel.")
+        raise PixelkornFehler(
+            "Das Bild hat keine sichtbaren Pixel.", "The image has no visible pixels."
+        )
     if len(farben) <= anzahl:
         return _nach_helligkeit(farben)
 
@@ -417,7 +529,10 @@ def raster_erkennen(bild: np.ndarray, seed: int = 0) -> Raster:
     _pruefe_bild(bild)
     h, w = bild.shape[:2]
     if w < 3 or h < 3:
-        raise PixelkornFehler("Für die Rastererkennung braucht das Bild mindestens 3 × 3 Pixel.")
+        raise PixelkornFehler(
+            "Für die Rastererkennung braucht das Bild mindestens 3 × 3 Pixel.",
+            "Grid detection needs an image of at least 3 × 3 pixels.",
+        )
     sichtbar = bild[..., 3] > 0
     if sichtbar.any():
         palette = kmeans_palette(bild, _ERKENNUNG_FARBEN, seed, _ERKENNUNG_ITERATIONEN)
@@ -436,7 +551,9 @@ def raster_erkennen(bild: np.ndarray, seed: int = 0) -> Raster:
     if geschaetzt_x is None and geschaetzt_y is None:
         raise PixelkornFehler(
             "Kein Raster erkannt – das Bild zeigt keine wiederkehrenden Pixelkanten. "
-            "Bitte die Größe mit --breite, --hoehe oder --block angeben."
+            "Bitte die Größe mit --breite, --hoehe oder --block angeben.",
+            "No grid detected – the image shows no repeating pixel edges. "
+            "Please set the width, height or block size by hand.",
         )
     schritt = _schritte_abgleichen(geschaetzt_x, geschaetzt_y)
     roh_x = _schnitte_laufen(profil_x, schritt, w)
@@ -626,7 +743,10 @@ def harte_transparenz(bild: np.ndarray, schwelle: int = 128) -> np.ndarray:
     """Deckkraft nur noch 0 oder 255; ab ``schwelle`` deckend."""
     _pruefe_bild(bild)
     if not 1 <= schwelle <= 255:
-        raise PixelkornFehler("Die Transparenz-Schwelle muss zwischen 1 und 255 liegen.")
+        raise PixelkornFehler(
+            "Die Transparenz-Schwelle muss zwischen 1 und 255 liegen.",
+            "The transparency threshold must be between 1 and 255.",
+        )
     ergebnis = bild.copy()
     deckend = bild[..., 3] >= schwelle
     ergebnis[..., 3] = np.where(deckend, 255, 0)
@@ -668,7 +788,10 @@ def umriss(bild: np.ndarray, farbe: Sequence[int], erweitern: bool = False) -> n
     """
     _pruefe_bild(bild)
     if len(farbe) != 3 or not all(0 <= int(k) <= 255 for k in farbe):
-        raise PixelkornFehler("Die Umrissfarbe braucht drei Werte von 0 bis 255.")
+        raise PixelkornFehler(
+            "Die Umrissfarbe braucht drei Werte von 0 bis 255.",
+            "The outline colour needs three values from 0 to 255.",
+        )
     if erweitern:
         bild = np.pad(bild, ((1, 1), (1, 1), (0, 0)))
     deckend = np.pad(bild[..., 3] > 0, 1)
@@ -690,7 +813,16 @@ def vergroessern(bild: np.ndarray, faktor_x: int, faktor_y: int | None = None) -
     _pruefe_bild(bild)
     faktor_y = faktor_x if faktor_y is None else faktor_y
     if faktor_x < 1 or faktor_y < 1:
-        raise PixelkornFehler("Der Vergrößerungsfaktor muss mindestens 1 sein.")
+        raise PixelkornFehler(
+            "Der Vergrößerungsfaktor muss mindestens 1 sein.",
+            "The scale factor must be at least 1.",
+        )
+    hoehe, breite = bild.shape[0] * faktor_y, bild.shape[1] * faktor_x
+    if hoehe * breite > MAX_AUSGABE_PIXEL:
+        raise PixelkornFehler(
+            f"{breite} × {hoehe} Pixel wären zu groß zum Speichern – bitte kleiner vergrößern.",
+            f"{breite} × {hoehe} pixels would be too large to save – please use a smaller scale.",
+        )
     return np.repeat(np.repeat(bild, faktor_y, axis=0), faktor_x, axis=1)
 
 
@@ -702,16 +834,32 @@ def bild_laden(pfad: str | Path) -> np.ndarray:
     try:
         with Image.open(pfad) as datei:
             datei.seek(0)
-            return _nach_rgba(ImageOps.exif_transpose(datei))
+            return bild_aus_pillow(ImageOps.exif_transpose(datei))
     except FileNotFoundError as fehler:
-        raise PixelkornFehler(f"Datei nicht gefunden: {pfad}") from fehler
+        raise PixelkornFehler(
+            f"Datei nicht gefunden: {pfad}", f"File not found: {pfad}"
+        ) from fehler
     except Image.DecompressionBombError as fehler:
-        raise PixelkornFehler(f"Bild zu groß zum sicheren Laden: {pfad}") from fehler
+        raise PixelkornFehler(
+            f"Bild zu groß zum sicheren Laden: {pfad}", f"Image too large to load safely: {pfad}"
+        ) from fehler
     except (UnidentifiedImageError, ValueError, SyntaxError) as fehler:
-        raise PixelkornFehler(f"Kein lesbares Bild: {pfad}") from fehler
+        raise PixelkornFehler(
+            f"Kein lesbares Bild: {pfad}", f"Not a readable image: {pfad}"
+        ) from fehler
+    except OSError as fehler:
+        # Gesperrt, abgeschnitten, Netzlaufwerk weg – mit Ursache, nicht verschluckt.
+        raise PixelkornFehler(
+            f"Bild nicht lesbar: {pfad} ({fehler})", f"Image not readable: {pfad} ({fehler})"
+        ) from fehler
+    except MemoryError as fehler:
+        raise PixelkornFehler(
+            f"Zu wenig Arbeitsspeicher für {pfad}", f"Not enough memory for {pfad}"
+        ) from fehler
 
 
-def _nach_rgba(bild: Image.Image) -> np.ndarray:
+def bild_aus_pillow(bild: Image.Image) -> np.ndarray:
+    """Pillow-Bild als RGBA-Feld (auch für Bilder aus der Zwischenablage)."""
     # Pillow begrenzt 16-Bit-Graustufen beim Umwandeln auf 255 statt sie zu
     # skalieren – alles Helle würde weiß. Deshalb hier selbst auf 8 Bit bringen.
     if bild.mode == "I" or bild.mode.startswith("I;16"):
@@ -756,7 +904,10 @@ def pfad_reservieren(pfad: str | Path) -> Path:
                 return kandidat
         except FileExistsError:
             continue
-    raise PixelkornFehler(f"Keine freie Nummer bis {MAX_NUMMER} für {pfad}")
+    raise PixelkornFehler(
+        f"Keine freie Nummer bis {MAX_NUMMER} für {pfad}",
+        f"No free number up to {MAX_NUMMER} for {pfad}",
+    )
 
 
 def reservierung_freigeben(pfad: Path) -> None:
@@ -777,7 +928,8 @@ def png_speichern(bild: np.ndarray, pfad: str | Path, indiziert: bool = False) -
     if len(farben) > MAX_INDIZIERT:
         raise PixelkornFehler(
             f"Ein indiziertes PNG fasst höchstens {MAX_INDIZIERT} Farben, "
-            f"das Bild hat {len(farben)}."
+            f"das Bild hat {len(farben)}.",
+            f"An indexed PNG holds at most {MAX_INDIZIERT} colours, the image has {len(farben)}.",
         )
     h, w = bild.shape[:2]
     rgba = _entpacken(farben)
@@ -814,24 +966,37 @@ def palette_laden(pfad: str | Path) -> Palette:
     if endung not in PALETTENFORMATE:
         raise PixelkornFehler(
             f"Unbekanntes Palettenformat {endung or '(ohne Endung)'}; "
-            f"möglich: {', '.join(PALETTENFORMATE)}."
+            f"möglich: {', '.join(PALETTENFORMATE)}.",
+            f"Unknown palette format {endung or '(no extension)'}; "
+            f"possible: {', '.join(PALETTENFORMATE)}.",
         )
     try:
         groesse = pfad.stat().st_size
         if groesse > MAX_PALETTENDATEI:
-            raise PixelkornFehler(f"Palettendatei zu groß ({groesse} Bytes): {pfad}")
+            raise PixelkornFehler(
+                f"Palettendatei zu groß ({groesse} Bytes): {pfad}",
+                f"Palette file too large ({groesse} bytes): {pfad}",
+            )
         daten = pfad.read_bytes()
     except FileNotFoundError as fehler:
-        raise PixelkornFehler(f"Datei nicht gefunden: {pfad}") from fehler
+        raise PixelkornFehler(
+            f"Datei nicht gefunden: {pfad}", f"File not found: {pfad}"
+        ) from fehler
     except OSError as fehler:
-        raise PixelkornFehler(f"Palettendatei nicht lesbar: {pfad} ({fehler})") from fehler
+        raise PixelkornFehler(
+            f"Palettendatei nicht lesbar: {pfad} ({fehler})",
+            f"Palette file not readable: {pfad} ({fehler})",
+        ) from fehler
     leser = {".gpl": _gpl_lesen, ".hex": _hex_lesen, ".pal": _pal_lesen, ".ase": _ase_lesen}
     try:
         palette = leser[endung](daten)
     except (ValueError, struct.error, UnicodeDecodeError) as fehler:
-        raise PixelkornFehler(f"Palettendatei beschädigt: {pfad} ({fehler})") from fehler
+        raise PixelkornFehler(
+            f"Palettendatei beschädigt: {pfad} ({fehler})",
+            f"Palette file damaged: {pfad} ({fehler})",
+        ) from fehler
     except PixelkornFehler as fehler:
-        raise PixelkornFehler(f"{pfad}: {fehler}") from fehler
+        raise PixelkornFehler(f"{pfad}: {fehler}", f"{pfad}: {fehler.englisch}") from fehler
     if not palette.titel:
         palette.titel = pfad.stem
     return palette
@@ -849,7 +1014,9 @@ def palette_speichern(palette: Palette, pfad: str | Path) -> None:
     if endung not in schreiber:
         raise PixelkornFehler(
             f"Unbekanntes Palettenformat {endung or '(ohne Endung)'}; "
-            f"möglich: {', '.join(PALETTENFORMATE)}."
+            f"möglich: {', '.join(PALETTENFORMATE)}.",
+            f"Unknown palette format {endung or '(no extension)'}; "
+            f"possible: {', '.join(PALETTENFORMATE)}.",
         )
     daten = schreiber[endung](palette)
     sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))
@@ -1022,23 +1189,38 @@ class Einstellungen:
     einzelpixel: bool = False
     umriss_farbe: tuple[int, int, int] | None = None
     umriss_erweitern: bool = False
+    helligkeit: float = 1.0
+    kontrast: float = 1.0
+    saettigung: float = 1.0
+    schaerfe: float = 1.0
 
 
-def verarbeiten(bild: np.ndarray, e: Einstellungen) -> tuple[np.ndarray, np.ndarray]:
-    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette."""
+def verarbeiten(
+    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
+
+    ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
+    reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
+    """
     _pruefe_bild(bild)
     h, w = bild.shape[:2]
     if e.automatisch and not (e.block is None and e.ziel_breite is None and e.ziel_hoehe is None):
         raise PixelkornFehler(
             "Automatische Rastererkennung und feste Größe (Breite, Höhe oder Block) "
-            "schließen sich aus."
+            "schließen sich aus.",
+            "Automatic grid detection and a fixed size (width, height or block) "
+            "exclude each other.",
         )
     if e.automatisch:
-        raster = raster_erkennen(bild, e.seed)
+        raster = erkannt if erkannt is not None else raster_erkennen(bild, e.seed)
     elif e.block is not None:
         raster = raster_aus_blockgroesse(w, h, e.block)
     else:
         raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe)
+    # Das Raster kommt aus der unveränderten Vorlage: Die Vorbereitung ändert
+    # keine Geometrie, und so bleibt die Erkennung bei jedem Regler gleich.
+    bild = vorbereiten(bild, e.helligkeit, e.kontrast, e.saettigung, e.schaerfe)
     verfahren = e.verkleinern or ("mehrheit" if e.automatisch else "mittelwert")
     klein = verkleinern(bild, raster, verfahren)
     # Die harte Transparenz kommt vor die Farbwahl, damit halbdurchsichtige
@@ -1047,7 +1229,8 @@ def verarbeiten(bild: np.ndarray, e: Einstellungen) -> tuple[np.ndarray, np.ndar
         klein = harte_transparenz(klein, e.transparenz_schwelle)
     if not (klein[..., 3] > 0).any():
         raise PixelkornFehler(
-            "Das Ergebnis hat keine sichtbaren Pixel – Transparenz-Schwelle senken?"
+            "Das Ergebnis hat keine sichtbaren Pixel – Transparenz-Schwelle senken?",
+            "The result has no visible pixels – lower the transparency threshold?",
         )
     palette = e.palette if e.palette is not None else kmeans_palette(klein, e.farben, e.seed)
     klein = palette_anwenden(klein, palette)
@@ -1088,6 +1271,18 @@ def _blockgroesse(text: str) -> float:
     return block
 
 
+def _faktor(text: str) -> float:
+    try:
+        faktor = float(text)
+    except ValueError as fehler:
+        raise argparse.ArgumentTypeError(f"keine Zahl: {text!r}") from fehler
+    if not (math.isfinite(faktor) and FAKTOR_MIN <= faktor <= FAKTOR_MAX):
+        raise argparse.ArgumentTypeError(
+            f"{text} liegt nicht zwischen {FAKTOR_MIN:g} und {FAKTOR_MAX:g}"
+        )
+    return faktor
+
+
 def _zahl_im_bereich(unten: int, oben: int):
     def pruefen(text: str) -> int:
         try:
@@ -1121,6 +1316,16 @@ def _parser() -> argparse.ArgumentParser:
     raster.add_argument(
         "--auto", action="store_true", help="Raster eines Bildes im Pixel-Look erkennen"
     )
+    vorbereitung = p.add_argument_group(
+        "Vorbereiten", f"Faktoren von {FAKTOR_MIN:g} bis {FAKTOR_MAX:g}; 1 lässt unverändert"
+    )
+    for name, hilfe in (
+        ("helligkeit", "Helligkeit"),
+        ("kontrast", "Kontrast"),
+        ("saettigung", "Sättigung (0 = grau)"),
+        ("schaerfe", "Schärfe (unter 1 weicher)"),
+    ):
+        vorbereitung.add_argument(f"--{name}", type=_faktor, default=1.0, help=hilfe)
     p.add_argument(
         "--verkleinern",
         choices=VERKLEINERN,
@@ -1214,6 +1419,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             einzelpixel=args.einzelpixel,
             umriss_farbe=args.umriss,
             umriss_erweitern=args.umriss_erweitern,
+            helligkeit=args.helligkeit,
+            kontrast=args.kontrast,
+            saettigung=args.saettigung,
+            schaerfe=args.schaerfe,
         )
     except PixelkornFehler as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)

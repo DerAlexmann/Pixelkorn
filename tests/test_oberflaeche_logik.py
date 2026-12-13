@@ -1,0 +1,585 @@
+"""Logik der Oberfläche, die ohne Fenster prüfbar ist."""
+
+import json
+import logging
+import re
+import string
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import flaeche, rgba
+
+import pixelkern as pk
+
+# ----------------------------------------------------------------- Texte
+
+
+def test_texte_haben_zwei_sprachen_mit_gleichen_platzhaltern(ui_modul):
+    for schluessel, (deutsch, englisch) in ui_modul.TEXTE.items():
+        assert deutsch.strip() and englisch.strip(), schluessel
+        felder = [
+            {f for _t, f, _s, _k in string.Formatter().parse(x) if f} for x in (deutsch, englisch)
+        ]
+        assert felder[0] == felder[1], schluessel
+
+
+def test_text_waehlt_sprache_und_setzt_werte(ui_modul):
+    assert ui_modul.text("de", "status_leer").startswith("Bereit")
+    assert ui_modul.text("en", "status_leer").startswith("Ready")
+    assert ui_modul.text("en", "vorlage_info", name="a.png", breite=3, hoehe=4) == (
+        "a.png\n3 × 4 pixels"
+    )
+
+
+@pytest.mark.parametrize(
+    ("gebiet", "erwartet"),
+    [("de_DE", "de"), ("German_Germany", "de"), ("en_US", "en"), (None, "de")],
+)
+def test_system_sprache(ui_modul, monkeypatch, gebiet, erwartet):
+    monkeypatch.setattr(ui_modul.locale, "getlocale", lambda: (gebiet, None))
+    assert ui_modul.system_sprache() == erwartet
+
+
+# ----------------------------------------------------------------- Werte
+
+
+def test_werte_bereinigen_ohne_daten_gibt_vorgaben(ui_modul):
+    assert ui_modul.werte_bereinigen(None) == ui_modul.VORGABEN
+    assert ui_modul.werte_bereinigen([1, 2]) == ui_modul.VORGABEN
+
+
+def test_werte_bereinigen_behaelt_gueltiges(ui_modul):
+    roh = {
+        "helligkeit": 250,
+        "raster_modus": "auto",
+        "breite": "320",
+        "verkleinern": "mehrheit",
+        "transparenz_an": True,
+        "umriss_farbe": "#A0b1C2",
+    }
+    werte = ui_modul.werte_bereinigen(roh)
+    assert {k: werte[k] for k in roh} == roh
+
+
+@pytest.mark.parametrize(
+    ("name", "wert"),
+    [
+        ("helligkeit", 301),
+        ("helligkeit", -1),
+        ("helligkeit", "100"),
+        ("helligkeit", True),
+        ("transparenz", 0),
+        ("transparenz", 256),
+        ("raster_modus", "diagonal"),
+        ("verkleinern", "zufall"),
+        ("farben_modus", "bunt"),
+        ("einzelpixel", 1),
+        ("umriss_farbe", "rot"),
+        ("umriss_farbe", "#12345"),
+        ("breite", 64),
+    ],
+)
+def test_werte_bereinigen_ersetzt_ungueltiges(ui_modul, name, wert):
+    assert ui_modul.werte_bereinigen({name: wert})[name] == ui_modul.VORGABEN[name]
+
+
+def _werte(ui_modul, **aenderungen):
+    return {**ui_modul.VORGABEN, **aenderungen}
+
+
+def test_einstellungen_aus_vorgaben(ui_modul):
+    e = ui_modul.einstellungen_aus(_werte(ui_modul), None)
+    assert (e.ziel_breite, e.ziel_hoehe, e.block, e.automatisch) == (64, None, None, False)
+    assert (e.verkleinern, e.farben, e.palette) == (None, 16, None)
+    assert (e.helligkeit, e.kontrast, e.saettigung, e.schaerfe) == (1.0, 1.0, 1.0, 1.0)
+    assert (e.transparenz_schwelle, e.einzelpixel, e.umriss_farbe) == (None, False, None)
+
+
+def test_einstellungen_aus_allen_reglern(ui_modul):
+    palette = pk.Palette(np.array([[1, 2, 3], [4, 5, 6]], np.uint8))
+    werte = _werte(
+        ui_modul,
+        helligkeit=50,
+        kontrast=150,
+        saettigung=0,
+        schaerfe=300,
+        raster_modus="hoehe",
+        hoehe=" 90 ",
+        verkleinern="mehrheit",
+        farben_modus="palette",
+        transparenz_an=True,
+        transparenz=77,
+        einzelpixel=True,
+        umriss_an=True,
+        umriss_farbe="#ff8001",
+        umriss_erweitern=True,
+    )
+    e = ui_modul.einstellungen_aus(werte, palette)
+    assert (e.helligkeit, e.kontrast, e.saettigung, e.schaerfe) == (0.5, 1.5, 0.0, 3.0)
+    assert (e.ziel_breite, e.ziel_hoehe, e.verkleinern) == (None, 90, "mehrheit")
+    assert e.palette is palette.farben
+    assert (e.transparenz_schwelle, e.einzelpixel) == (77, True)
+    assert (e.umriss_farbe, e.umriss_erweitern) == ((255, 128, 1), True)
+
+
+@pytest.mark.parametrize(("eingabe", "erwartet"), [("8", 8.0), ("2,5", 2.5), (" 1 ", 1.0)])
+def test_einstellungen_aus_block(ui_modul, eingabe, erwartet):
+    e = ui_modul.einstellungen_aus(_werte(ui_modul, raster_modus="block", block=eingabe), None)
+    assert (e.block, e.ziel_breite) == (erwartet, None)
+
+
+def test_einstellungen_aus_auto(ui_modul):
+    e = ui_modul.einstellungen_aus(_werte(ui_modul, raster_modus="auto", breite="x"), None)
+    assert e.automatisch and e.ziel_breite is None and e.block is None
+
+
+@pytest.mark.parametrize(
+    ("aenderungen", "deutsch", "englisch"),
+    [
+        ({"breite": "abc"}, "Breite: bitte eine ganze Zahl von 1 bis 4096", "Width: please"),
+        ({"breite": "0"}, "Breite: bitte", "Width: please"),
+        ({"breite": "4097"}, "Breite: bitte", "Width: please"),
+        ({"breite": ""}, "Breite: bitte", "Width: please"),
+        ({"raster_modus": "hoehe", "hoehe": "1.5"}, "Höhe: bitte", "Height: please"),
+        ({"raster_modus": "block", "block": "0.9"}, "Blockgröße: bitte", "Block size: please"),
+        ({"raster_modus": "block", "block": "nan"}, "Blockgröße: bitte", "Block size: please"),
+        ({"raster_modus": "block", "block": "inf"}, "Blockgröße: bitte", "Block size: please"),
+        ({"raster_modus": "block", "block": "acht"}, "Blockgröße: bitte", "Block size: please"),
+        ({"farben": "1"}, "Anzahl Farben: bitte eine ganze Zahl von 2 bis 256", "Number of"),
+        ({"farben": "257"}, "Anzahl Farben: bitte", "Number of colours: please"),
+        ({"farben_modus": "palette"}, "Feste Palette: bitte erst", "Fixed palette: please"),
+    ],
+)
+def test_einstellungen_aus_meldet_ungueltiges(ui_modul, aenderungen, deutsch, englisch):
+    with pytest.raises(pk.PixelkornFehler) as info:
+        ui_modul.einstellungen_aus(_werte(ui_modul, **aenderungen), None)
+    assert info.value.text("de").startswith(deutsch)
+    assert info.value.text("en").startswith(englisch)
+
+
+def test_freier_name(ui_modul, tmp_path):
+    pfad = tmp_path / "bild.png"
+    assert ui_modul.freier_name(pfad) == pfad
+    assert not pfad.exists()
+    pfad.write_bytes(b"x")
+    assert ui_modul.freier_name(pfad) == tmp_path / "bild_2.png"
+    (tmp_path / "bild_2.png").write_bytes(b"x")
+    assert ui_modul.freier_name(pfad) == tmp_path / "bild_3.png"
+
+
+def test_freier_name_ohne_freie_nummer(ui_modul, tmp_path, monkeypatch):
+    monkeypatch.setattr(pk, "MAX_NUMMER", 3)
+    for name in ("b.png", "b_2.png", "b_3.png"):
+        (tmp_path / name).write_bytes(b"x")
+    # Der Speichern-Dialog fragt dann selbst nach dem Überschreiben.
+    assert ui_modul.freier_name(tmp_path / "b.png") == tmp_path / "b.png"
+
+
+# ----------------------------------------------------------------- Rechner
+
+
+class Handstarter:
+    """Startet Arbeit erst auf Zuruf – so lässt sich „läuft gerade“ nachstellen."""
+
+    def __init__(self):
+        self.offen = []
+
+    def __call__(self, ziel):
+        self.offen.append(ziel)
+
+    def laufen(self):
+        self.offen.pop(0)()
+
+
+def test_rechner_meldet_ergebnis_mit_generation(ui_modul):
+    meldungen = []
+    rechner = ui_modul.Rechner(lambda d: d * 2, lambda *m: meldungen.append(m), lambda z: z())
+    assert rechner.auftrag(3) == 1
+    assert rechner.auftrag(5) == 2
+    assert meldungen == [(1, True, 6), (2, True, 10)]
+    assert rechner.aktuell == 2
+
+
+def test_rechner_meldet_fehler(ui_modul):
+    meldungen = []
+    fehler = ValueError("kaputt")
+
+    def arbeit(_d):
+        raise fehler
+
+    ui_modul.Rechner(arbeit, lambda *m: meldungen.append(m), lambda z: z()).auftrag(1)
+    assert meldungen == [(1, False, fehler)]
+
+
+def test_rechner_laesst_nur_den_neuesten_wartenden_rechnen(ui_modul):
+    meldungen, gerechnet = [], []
+    starter = Handstarter()
+
+    def arbeit(d):
+        gerechnet.append(d)
+        return d
+
+    rechner = ui_modul.Rechner(arbeit, lambda *m: meldungen.append(m), starter)
+    rechner.auftrag("a")
+    rechner.auftrag("b")
+    rechner.auftrag("c")
+    assert len(starter.offen) == 1  # nur ein Thread zugleich
+    starter.laufen()
+    assert gerechnet == ["a", "c"]
+    assert meldungen == [(1, True, "a"), (3, True, "c")]
+    rechner.auftrag("d")
+    assert len(starter.offen) == 1  # nach dem Leerlauf startet wieder einer
+
+
+def test_rechner_verwerfen(ui_modul):
+    meldungen = []
+    starter = Handstarter()
+    rechner = ui_modul.Rechner(lambda d: d, lambda *m: meldungen.append(m), starter)
+    rechner.auftrag("a")
+    rechner.auftrag("b")
+    rechner.verwerfen()
+    assert rechner.aktuell == 3
+    starter.laufen()
+    assert meldungen == [(1, True, "a")]  # "b" wartete und ist verworfen
+
+
+def test_rechner_mit_echtem_thread(ui_modul):
+    import threading
+
+    fertig = threading.Event()
+    meldungen = []
+
+    def melden(*m):
+        meldungen.append(m)
+        fertig.set()
+
+    ui_modul.Rechner(lambda d: d + 1, melden).auftrag(41)
+    assert fertig.wait(10)
+    assert meldungen == [(1, True, 42)]
+
+
+# ----------------------------------------------------------------- rechnen()
+
+
+def _zellbild():
+    bild = np.zeros((40, 40, 4), np.uint8)
+    bild[..., 3] = 255
+    for y in range(8):
+        for x in range(8):
+            bild[y * 5 : y * 5 + 5, x * 5 : x * 5 + 5, :3] = ((x * 37) % 256, (y * 53) % 256, 90)
+    return bild
+
+
+def test_rechnen_erkennt_und_liefert_raster(ui_modul):
+    e = pk.Einstellungen(automatisch=True, farben=64)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(_zellbild(), e))
+    assert ergebnis.bild.shape == (8, 8, 4)
+    assert ergebnis.erkannt.spalten == 8
+
+
+def test_rechnen_nutzt_gemerktes_raster(ui_modul, monkeypatch):
+    monkeypatch.setattr(pk, "raster_erkennen", lambda *_a: pytest.fail("erneut erkannt"))
+    raster = pk.raster_aus_blockgroesse(40, 40, 10)
+    e = pk.Einstellungen(automatisch=True)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(_zellbild(), e, raster))
+    assert ergebnis.bild.shape == (4, 4, 4) and ergebnis.erkannt is raster
+
+
+def test_rechnen_meldet_gemerkten_fehlschlag(ui_modul, monkeypatch):
+    monkeypatch.setattr(pk, "raster_erkennen", lambda *_a: pytest.fail("erneut erkannt"))
+    fehlschlag = ui_modul.ErkennungsFehler("de", "en")
+    with pytest.raises(ui_modul.ErkennungsFehler) as info:
+        ui_modul.rechnen(
+            ui_modul.Auftrag(_zellbild(), pk.Einstellungen(automatisch=True), fehlschlag)
+        )
+    assert info.value is fehlschlag
+
+
+def test_rechnen_kennzeichnet_fehlschlag_der_erkennung(ui_modul):
+    flach = flaeche(20, 20, (9, 9, 9))
+    with pytest.raises(ui_modul.ErkennungsFehler) as info:
+        ui_modul.rechnen(ui_modul.Auftrag(flach, pk.Einstellungen(automatisch=True)))
+    assert str(info.value).startswith("Kein Raster erkannt")
+    assert info.value.text("en").startswith("No grid detected")
+
+
+def test_rechnen_andere_fehler_sind_keine_erkennungsfehler(ui_modul):
+    e = pk.Einstellungen(automatisch=True, transparenz_schwelle=255)
+    halb = _zellbild()
+    halb[..., 3] = 100
+    raster = pk.raster_aus_blockgroesse(40, 40, 5)
+    with pytest.raises(pk.PixelkornFehler) as info:
+        ui_modul.rechnen(ui_modul.Auftrag(halb, e, raster))
+    assert not isinstance(info.value, ui_modul.ErkennungsFehler)
+
+
+def test_rechnen_ohne_automatik_ignoriert_gemerktes(ui_modul):
+    raster = pk.raster_aus_blockgroesse(40, 40, 10)
+    e = pk.Einstellungen(block=5)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(_zellbild(), e, raster))
+    assert ergebnis.bild.shape == (8, 8, 4) and ergebnis.erkannt is None
+
+
+# ----------------------------------------------------------------- Vorschau
+
+
+def test_schachbrett_deckend_unveraendert(ui_modul):
+    bild = flaeche(3, 3, (10, 20, 30))
+    assert (ui_modul.auf_schachbrett(bild) == [10, 20, 30]).all()
+
+
+def test_schachbrett_zeigt_transparenz(ui_modul):
+    bild = flaeche(16, 16, (0, 0, 0), alpha=0)
+    ergebnis = ui_modul.auf_schachbrett(bild, zelle=8)
+    assert ergebnis[0, 0].tolist() == [204] * 3
+    assert ergebnis[0, 8].tolist() == [153] * 3
+    assert ergebnis[8, 8].tolist() == [204] * 3
+
+
+def test_schachbrett_mischt_halbtransparent(ui_modul):
+    bild = np.array([[rgba(0, 100, 255, alpha=128)]], np.uint8)
+    ergebnis = ui_modul.auf_schachbrett(bild)
+    a = 128 / 255
+    erwartet = [round(c * a + 204 * (1 - a)) for c in (0, 100, 255)]
+    assert ergebnis[0, 0].tolist() == erwartet
+
+
+@pytest.mark.parametrize(
+    ("bild", "flaeche_", "erwartet"),
+    [
+        ((10, 10), (100, 100), 10),
+        ((10, 20), (100, 100), 5),
+        ((64, 48), (300, 500), 4),
+        ((500, 500), (100, 100), 1),
+    ],
+)
+def test_passender_zoom(ui_modul, bild, flaeche_, erwartet):
+    assert ui_modul.passender_zoom(bild, flaeche_) == erwartet
+
+
+# ----------------------------------------------------------------- Ablage
+
+
+def test_app_ordner_neben_dem_skript(ui_modul, monkeypatch, tmp_path):
+    monkeypatch.setattr(ui_modul, "_APP_ORDNER", None)
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert ui_modul.app_ordner() == Path(ui_modul.__file__).resolve().parent
+
+
+def test_app_ordner_gepackt_neben_der_exe(ui_modul, monkeypatch, tmp_path):
+    monkeypatch.setattr(ui_modul, "_APP_ORDNER", None)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "Pixelkorn.exe"))
+    assert ui_modul.app_ordner() == tmp_path.resolve()
+
+
+def test_app_ordner_schreibgeschuetzt_weicht_aus(ui_modul, monkeypatch):
+    monkeypatch.setattr(ui_modul, "_APP_ORDNER", None)
+    monkeypatch.setattr(ui_modul, "_beschreibbar", lambda _o: False)
+    assert ui_modul.app_ordner() == Path.home()
+
+
+def test_app_ordner_wird_gemerkt(ui_modul, monkeypatch):
+    monkeypatch.setattr(ui_modul, "_APP_ORDNER", None)
+    erster = ui_modul.app_ordner()
+    monkeypatch.setattr(ui_modul, "_beschreibbar", lambda _o: pytest.fail("erneut geprüft"))
+    assert ui_modul.app_ordner() == erster
+
+
+def test_beschreibbar(ui_modul, tmp_path):
+    assert ui_modul._beschreibbar(tmp_path)
+    assert not ui_modul._beschreibbar(tmp_path / "fehlt")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_config_fehlend_kaputt_oder_falsch(ui):
+    assert ui.config_laden() == {}
+    datei = ui.app_ordner() / ui.CONFIG_NAME
+    datei.write_text("{kaputt", encoding="utf-8")
+    assert ui.config_laden() == {}
+    datei.write_text("[1, 2]", encoding="utf-8")
+    assert ui.config_laden() == {}
+
+
+def test_config_hin_und_zurueck(ui):
+    assert ui.config_speichern({"sprache": "en", "werte": {"breite": "99"}})
+    assert ui.config_laden() == {"sprache": "en", "werte": {"breite": "99"}}
+    assert json.loads((ui.app_ordner() / ui.CONFIG_NAME).read_text(encoding="utf-8"))
+
+
+def test_config_nicht_speicherbar_wird_protokolliert(ui, monkeypatch, caplog):
+    def scheitern(*_a):
+        raise PermissionError("gesperrt")
+
+    monkeypatch.setattr(pk, "sicher_schreiben", scheitern)
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert not ui.config_speichern({})
+    assert "gesperrt" in caplog.text
+
+
+def test_protokoll_erst_beim_fehler(ui):
+    handler = ui.NurFehlerProtokoll()
+    datei = ui.app_ordner() / ui.LOG_NAME
+    try:
+        assert not datei.exists()
+        handler.handle(logging.LogRecord("pixelkorn", logging.ERROR, "", 0, "Testfehler", (), None))
+        assert re.search("ERROR - Testfehler", datei.read_text(encoding="utf-8"))
+    finally:
+        handler.close()
+
+
+def test_protokoll_ignoriert_unter_error(ui):
+    handler = ui.NurFehlerProtokoll()
+    handler.handle(logging.LogRecord("pixelkorn", logging.WARNING, "", 0, "nur Warnung", (), None))
+    handler.close()
+    assert not (ui.app_ordner() / ui.LOG_NAME).exists()
+
+
+# ----------------------------------------------------------------- Vorschaukopie
+
+
+def test_vorschau_quelle_laesst_kleine_bilder_unveraendert(ui_modul):
+    bild = flaeche(10, 4096, (1, 2, 3))
+    assert ui_modul.vorschau_quelle(bild) is bild
+
+
+def test_vorschau_quelle_verkleinert_ganzzahlig_mit_mittel(ui_modul):
+    bild = np.zeros((4, 4097, 4), np.uint8)
+    bild[..., 3] = 255
+    bild[:, 0::2, 0] = 200
+    klein = ui_modul.vorschau_quelle(bild)
+    assert klein.shape == (2, 2049, 4)
+    assert klein[0, 0].tolist() == [100, 0, 0, 255]
+    assert bild[0, 0, 0] == 200
+
+
+def test_vorschau_quelle_hohe_bilder(ui_modul):
+    bild = flaeche(9000, 3, (5, 6, 7))
+    assert ui_modul.vorschau_quelle(bild, kante=3000).shape == (3000, 1, 4)
+
+
+# ----------------------------------------------------------------- Grenzen und Fehlerwege
+
+
+@pytest.mark.parametrize(
+    ("breite", "hoehe", "grenze", "faktor"),
+    [
+        (10, 10, 10_000, 10),
+        (10, 10, 9_999, 9),
+        (10, 10, 50, 1),
+        (1374, 2064, 1 << 23, 1),
+        (0, 5, 100, 10),
+    ],
+)
+def test_vorschau_faktor_grenze(ui_modul, breite, hoehe, grenze, faktor):
+    assert ui_modul.vorschau_faktor_grenze(breite, hoehe, grenze) == faktor
+
+
+def test_vorschau_grenze_im_rahmen(ui_modul):
+    # 8 Mio. Pixel: als RGB-Vorschau gut 24 MB statt Gigabytes.
+    assert ui_modul.VORSCHAU_MAX_PIXEL == 1 << 23
+    assert ui_modul.vorschau_faktor_grenze(256, 256) == 11
+
+
+def test_rechnen_ohne_automatik_ignoriert_gemerkten_fehlschlag(ui_modul):
+    fehlschlag = ui_modul.ErkennungsFehler("kein Raster", "no grid")
+    ergebnis = ui_modul.rechnen(
+        ui_modul.Auftrag(_zellbild(), pk.Einstellungen(block=5), fehlschlag)
+    )
+    assert ergebnis.bild.shape == (8, 8, 4) and ergebnis.erkannt is None
+
+
+def test_rechner_erholt_sich_wenn_der_start_scheitert(ui_modul):
+    meldungen = []
+    versuche = []
+
+    def starter(ziel):
+        versuche.append(ziel)
+        if len(versuche) == 1:
+            raise RuntimeError("can't start new thread")
+        ziel()
+
+    rechner = ui_modul.Rechner(lambda d: d + 1, lambda *m: meldungen.append(m), starter)
+    with pytest.raises(RuntimeError):
+        rechner.auftrag(1)
+    assert rechner.auftrag(2) == 2
+    assert meldungen == [(2, True, 3)]
+
+
+def test_rechner_rechnet_weiter_wenn_melden_scheitert(ui_modul, caplog):
+    starter = Handstarter()
+    gemeldet = []
+
+    def melden(generation, ok, ergebnis):
+        gemeldet.append(generation)
+        if generation == 1:
+            raise RuntimeError("Fenster weg")
+
+    rechner = ui_modul.Rechner(lambda d: d, melden, starter)
+    rechner.auftrag(1)
+    rechner.auftrag(2)
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        starter.laufen()
+    assert gemeldet == [1, 2]
+    assert "Ergebnis nicht zustellbar" in caplog.text
+
+
+def test_protokoll_scheitert_nie_selbst(ui, monkeypatch):
+    def gesperrt(*_a, **_k):
+        raise PermissionError("Protokoll gesperrt")
+
+    monkeypatch.setattr(ui.logging, "FileHandler", gesperrt)
+    monkeypatch.setattr(ui.logging, "raiseExceptions", False)
+    handler = ui.NurFehlerProtokoll()
+    gemeldet = []
+    monkeypatch.setattr(handler, "handleError", gemeldet.append)
+    satz = logging.LogRecord("pixelkorn", logging.ERROR, "", 0, "Testfehler", (), None)
+    handler.emit(satz)
+    assert gemeldet == [satz]
+
+
+def test_kaputte_config_wird_protokolliert(ui, caplog):
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert ui.config_laden() == {}
+        assert caplog.text == ""
+        datei = ui.app_ordner() / ui.CONFIG_NAME
+        datei.write_text("{kaputt", encoding="utf-8")
+        assert ui.config_laden() == {}
+        assert "Einstellungen nicht lesbar" in caplog.text
+        caplog.clear()
+        datei.write_text("[1]", encoding="utf-8")
+        assert ui.config_laden() == {}
+        assert "falsches Format" in caplog.text
+
+
+BILDSCHIRM = (0, 0, 1920, 1080)
+
+
+@pytest.mark.parametrize(
+    ("geometrie", "erwartet"),
+    [
+        ("1200x780+20+20", "1200x780+20+20"),
+        ("1200x780+5000+20", "1200x780"),  # Zweitmonitor abgesteckt
+        ("1200x780+-1150+20", "1200x780"),  # nur noch 50 px links sichtbar
+        ("1200x780+-1100+20", "1200x780+-1100+20"),
+        ("1200x780+1820+20", "1200x780+1820+20"),
+        ("1200x780+1821+20", "1200x780"),
+        ("1200x780+20+-1", "1200x780"),
+        ("1200x780+20+0", "1200x780+20+0"),  # Titelleiste oben außerhalb
+        ("1200x780+20+1040", "1200x780+20+1040"),
+        ("1200x780+20+1041", "1200x780"),
+        ("5000x3000+0+0", "1920x1080+0+0"),
+        ("riesig", None),
+        (5, None),
+        (None, None),
+    ],
+)
+def test_geometrie_pruefen(ui_modul, geometrie, erwartet):
+    assert ui_modul.geometrie_pruefen(geometrie, BILDSCHIRM) == erwartet
+
+
+def test_geometrie_auf_linkem_zweitmonitor(ui_modul):
+    links = (-1920, 0, 3840, 1080)
+    assert ui_modul.geometrie_pruefen("800x600+-1500+100", links) == "800x600+-1500+100"

@@ -34,6 +34,31 @@ def test_mittelwert_ganz_transparent():
     assert klein[0, 0].tolist() == [0, 0, 0, 0]
 
 
+@pytest.mark.parametrize("budget", [1, 7, 40, 41, 10**9])
+def test_mittelwert_in_streifen_gleicht_ganzem_bild(budget):
+    rng = np.random.default_rng(3)
+    bild = rng.integers(0, 256, (23, 7, 4), dtype=np.uint8)
+    raster = pk.Raster(np.array([0, 2, 7]), np.array([0, 1, 4, 5, 11, 12, 20, 23]))
+    ganz = pk._verkleinern_mittelwert(bild, raster, 10**9)
+    assert np.array_equal(pk._verkleinern_mittelwert(bild, raster, budget), ganz)
+
+
+def test_mittelwert_haelt_streifen_klein(monkeypatch):
+    # Budget 21 Pixel bei 7 px Breite: höchstens 3 Bildzeilen je Streifen,
+    # außer eine einzelne Zellzeile ist selbst höher.
+    hoehen = []
+    original = pk._zellsummen
+
+    def merken(streifen, starts_y, kanten_x):
+        hoehen.append(len(streifen))
+        return original(streifen, starts_y, kanten_x)
+
+    monkeypatch.setattr(pk, "_zellsummen", merken)
+    raster = pk.Raster(np.array([0, 7]), np.array([0, 1, 2, 3, 9, 10, 11, 12]))
+    pk._verkleinern_mittelwert(np.zeros((12, 7, 4), np.uint8), raster, 21)
+    assert hoehen == [3, 6, 3]
+
+
 def test_mehrheit_waehlt_haeufigste_farbe():
     bild = flaeche(3, 3, (10, 20, 30))
     bild[0, 0] = rgba(250, 0, 0)
