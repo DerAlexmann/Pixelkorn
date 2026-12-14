@@ -1,9 +1,11 @@
 """Logik der Oberfläche, die ohne Fenster prüfbar ist."""
 
+import io
 import json
 import logging
 import re
 import string
+import struct
 import sys
 from pathlib import Path
 
@@ -477,6 +479,21 @@ def test_vorschau_faktor_grenze(ui_modul, breite, hoehe, grenze, faktor):
     assert ui_modul.vorschau_faktor_grenze(breite, hoehe, grenze) == faktor
 
 
+@pytest.mark.parametrize(
+    ("grenze", "stufen"),
+    [
+        (1, [1]),
+        (5, [1, 2, 3, 4, 5]),
+        (16, [1, 2, 3, 4, 6, 8, 12, 16]),
+        (17, [1, 2, 3, 4, 6, 8, 12, 16, 17]),
+        (32, [1, 2, 3, 4, 6, 8, 12, 16, 24, 32]),
+        (500, [1, 2, 3, 4, 6, 8, 12, 16, 24, 32]),
+    ],
+)
+def test_zoom_stufen_enden_an_der_grenze(ui_modul, grenze, stufen):
+    assert ui_modul.zoom_stufen(grenze) == stufen
+
+
 def test_vorschau_grenze_im_rahmen(ui_modul):
     # 8 Mio. Pixel: als RGB-Vorschau gut 24 MB statt Gigabytes.
     assert ui_modul.VORSCHAU_MAX_PIXEL == 1 << 23
@@ -680,3 +697,128 @@ def test_jeder_tipp_ist_ein_satz_in_beiden_sprachen(ui_modul):
     for schluessel, (deutsch, englisch) in tipps.items():
         for inhalt in (deutsch, englisch):
             assert inhalt.strip().endswith((".", ")")), schluessel
+
+
+# ----------------------------------------------------------------- Pipetten-Zeiger
+
+
+def _cur_eintraege(daten):
+    _reserviert, typ, anzahl = struct.unpack_from("<HHH", daten, 0)
+    return typ, [struct.unpack_from("<BBBBHHII", daten, 6 + 16 * i) for i in range(anzahl)]
+
+
+def test_pipetten_zeiger_ist_eine_cur_datei_mit_messpunkt_an_der_spitze(ui_modul):
+    daten = ui_modul.pipette_cur()
+    typ, eintraege = _cur_eintraege(daten)
+    assert typ == 2  # 1 wäre ein Symbol, kein Zeiger
+    groessen = ui_modul.PIPETTE_GROESSEN
+    assert [e[0] for e in eintraege] == list(groessen)
+    for (w, h, _f, _r, hx, hy, laenge, versatz), groesse in zip(eintraege, groessen, strict=True):
+        assert w == h == groesse
+        assert versatz + laenge <= len(daten)
+        bild = np.asarray(ui_modul.pipette_bild(groesse))
+        # Gemessen wird an der Spitze: Dort ist die Pipette deckend, oben links frei.
+        assert bild[hy, hx, 3] > 128
+        assert hx < groesse // 4 and hy > groesse * 3 // 4
+        assert bild[0, 0, 3] == 0
+        # Schwarz mit weißem Saum: auf hellen wie dunklen Bildern zu sehen.
+        deckend = bild[bild[..., 3] == 255, :3]
+        assert (deckend.max(axis=1) < 40).any() and (deckend.min(axis=1) > 215).any()
+        # Der Saum liegt außen: Was an Durchsichtiges grenzt, ist hell.
+        frei = np.pad(bild[..., 3] == 0, 1, constant_values=True)
+        am_rand = (bild[..., 3] > 0) & (
+            frei[:-2, 1:-1] | frei[2:, 1:-1] | frei[1:-1, :-2] | frei[1:-1, 2:]
+        )
+        assert bild[am_rand, :3].mean() > 200
+
+
+def test_pipetten_zeiger_liest_sich_zurueck_wie_gezeichnet(ui_modul):
+    from PIL import Image
+
+    daten = ui_modul.pipette_cur()
+    _typ, eintraege = _cur_eintraege(daten)
+    w, h, *_rest, versatz = eintraege[-1]
+    soll = np.asarray(ui_modul.pipette_bild(w)).astype(int)
+    sichtbar = soll[..., 3] > 0
+    # Pillow liest Farben samt Byte- und Zeilenfolge, den Alphakanal aber nicht ...
+    gelesen = Image.open(io.BytesIO(daten))
+    assert gelesen.format == "CUR" and gelesen.size == (w, h)
+    farben = np.asarray(gelesen.convert("RGB")).astype(int)
+    assert np.array_equal(farben[sichtbar], soll[sichtbar, :3])
+    # ... den holen wir selbst aus den BGRA-Zeilen (unten zuerst).
+    roh = np.frombuffer(daten, np.uint8, w * h * 4, versatz + 40).reshape(h, w, 4)
+    assert np.array_equal(roh[::-1, :, 3], soll[..., 3])
+
+
+def test_pipetten_zeiger_maske_deckt_genau_das_durchsichtige(ui_modul):
+    daten = ui_modul.pipette_cur()
+    _typ, eintraege = _cur_eintraege(daten)
+    w, h, *_rest, versatz = eintraege[0]
+    maske_start = versatz + 40 + w * h * 4
+    zeile = (w + 31) // 32 * 4
+    maske = np.frombuffer(daten, np.uint8, zeile * h, maske_start).reshape(h, zeile)
+    bits = np.unpackbits(maske, axis=1)[:, :w][::-1].astype(bool)
+    alpha = np.asarray(ui_modul.pipette_bild(w))[..., 3]
+    assert np.array_equal(bits, alpha == 0)
+
+
+def test_pipetten_zeiger_datei_wird_einmal_und_heil_geschrieben(ui_modul, tmp_path):
+    datei = ui_modul.pipette_zeiger_datei(tmp_path)
+    assert datei.suffix == ".cur" and datei.read_bytes() == ui_modul.pipette_cur()
+    zeit = datei.stat().st_mtime_ns
+    assert ui_modul.pipette_zeiger_datei(tmp_path) == datei
+    assert datei.stat().st_mtime_ns == zeit
+    datei.write_bytes(b"kaputt")
+    ui_modul.pipette_zeiger_datei(tmp_path)
+    assert datei.read_bytes() == ui_modul.pipette_cur()
+
+
+# ----------------------------------------------------------------- Einstellungs-Verlauf
+
+
+def _stand(ui_modul, palette=None, **werte):
+    return ui_modul.Stand({"helligkeit": 100, "skalieren": "4", **werte}, palette)
+
+
+def test_stand_vergleicht_werte_und_dieselbe_palette(ui_modul):
+    palette = object()
+    a = _stand(ui_modul, palette)
+    assert a.gleich(_stand(ui_modul, palette))
+    assert not a.gleich(_stand(ui_modul, object()))  # gleiche Farben, andere Datei
+    assert not a.gleich(_stand(ui_modul, palette, helligkeit=101))
+    assert not a.gleich(_stand(ui_modul, palette, skalieren="8"))
+    assert a.gleich(_stand(ui_modul, palette, skalieren="8"), ohne=("skalieren",))
+    assert not a.gleich(ui_modul.Stand({"helligkeit": 100}, palette))  # Feld fehlt
+
+
+def test_verlauf_geht_zurueck_und_vor_und_bleibt_an_den_enden(ui_modul):
+    v = ui_modul.Verlauf(_stand(ui_modul))
+    assert not v.kann_zurueck() and not v.kann_vor()
+    assert v.zurueck() is None and v.vor() is None
+    assert not v.merken(_stand(ui_modul))  # unverändert: kein Schritt
+    assert v.merken(_stand(ui_modul, helligkeit=110))
+    assert v.merken(_stand(ui_modul, helligkeit=120))
+    assert v.zurueck().werte["helligkeit"] == 110
+    assert v.zurueck().werte["helligkeit"] == 100
+    assert v.zurueck() is None
+    assert v.vor().werte["helligkeit"] == 110
+    assert v.kann_vor()
+
+
+def test_neuer_schritt_verwirft_das_wiederholbare(ui_modul):
+    v = ui_modul.Verlauf(_stand(ui_modul))
+    v.merken(_stand(ui_modul, helligkeit=110))
+    v.merken(_stand(ui_modul, helligkeit=120))
+    v.zurueck()
+    assert v.merken(_stand(ui_modul, helligkeit=50))
+    assert not v.kann_vor()
+    assert [s.werte["helligkeit"] for s in v.staende] == [100, 110, 50]
+
+
+def test_verlauf_haelt_hoechstens_die_grenze_und_vergisst_die_aeltesten(ui_modul):
+    v = ui_modul.Verlauf(_stand(ui_modul, helligkeit=0), groesse=3)
+    for wert in range(1, 6):
+        v.merken(_stand(ui_modul, helligkeit=wert))
+    assert [s.werte["helligkeit"] for s in v.staende] == [3, 4, 5]
+    assert v.aktuell.werte["helligkeit"] == 5
+    assert ui_modul.Verlauf(_stand(ui_modul)).groesse == ui_modul.VERLAUF_MAX == 200

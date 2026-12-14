@@ -109,7 +109,7 @@ Stand: 13.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen.
   WM_DROPFILES über ctypes), Öffnen-Dialog, Strg+O und Zwischenablage; Karten
   Vorlage, Vorbereiten, Raster, Verkleinern, Farben, Aufräumen und Speichern;
   Original und Ergebnis nebeneinander mit ganzzahligem Zoom (Vorschau höchstens
-  2²³ Pixel, darüber mit Hinweis begrenzt); Rechnen im Hintergrund nach 300 ms
+  2²³ Pixel; die Zoomauswahl bietet nur die Stufen bis zu dieser Grenze an); Rechnen im Hintergrund nach 300 ms
   Ruhe, ältere Ergebnisse
   werden verworfen, das erkannte Raster je Vorlage zwischengespeichert. Fehler
   erscheinen in der Statuszeile, Unerwartetes zusätzlich in
@@ -128,6 +128,22 @@ Stand: 13.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen.
   Griff, Doppelklick setzt sie in die Mitte; Zoom mit dem Mausrad um den
   Zeiger, Doppelklick Einpassen ↔ Nahansicht, Strg+0; ein neues Bild setzt die
   Ansicht zurück, die Regler bleiben.
+- **Pipette als Werkzeug**: eigener Schalter (Knopf, Taste I, Esc beendet),
+  startet immer aus. Eingeschaltet ein selbst gezeichneter Zeiger (`.cur` in
+  32/48/64 px, beim ersten Gebrauch ins Temp-Verzeichnis geschrieben; geht das
+  schief, Fadenkreuz und Eintrag im Fehlerprotokoll), Infozeile und Festhalten
+  per Klick. Ausgeschaltet bewirkt ein Klick nichts; Ziehen verschiebt immer.
+- **Verlauf und Nachfrage** (Paket 4): Rückgängig/Wiederholen der Einstellungen
+  (Strg+Z/Strg+Y, ↶ ↷, bis 200 Schritte; ein Schritt nach 400 ms Ruhe, nie bei
+  gedrückter Maustaste; Palette zählt als geladenes Objekt). „Alles
+  zurücksetzen“ ist ein Schritt; ein neues Bild beginnt einen neuen Verlauf.
+  „Leeren“ fragt und ist nicht rückgängig. Vor neuem Bild, Leeren und Schließen
+  fragt ein Dialog im Hausstil (Speichern/Verwerfen/Abbrechen), wenn ein
+  Ergebnis da ist und die Einstellungen von denen des zuletzt gespeicherten
+  Bildes (oder dem geladenen Stand) abweichen; maßgeblich sind die Einstellungen,
+  aus denen das gezeigte Ergebnis gerechnet wurde. Speicheroptionen und das
+  Speichern der Palette zählen nicht. „Speichern“ speichert dann sofort und
+  macht nur bei Erfolg weiter. Solange der Dialog offen ist, ruhen die Kürzel.
 - **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
   Dithering, Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
   Bildschirm“.

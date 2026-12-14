@@ -12,13 +12,16 @@ Created with assistance of Claude AI
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import locale
 import logging
 import math
 import queue
 import re
+import struct
 import sys
+import tempfile
 import threading
 import tkinter as tk
 from collections.abc import Callable
@@ -27,7 +30,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, ttk
 
 import numpy as np
-from PIL import Image, ImageGrab, ImageTk
+from PIL import Image, ImageDraw, ImageGrab, ImageTk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pixelkern as pk  # noqa: E402
@@ -39,6 +42,14 @@ LOG_NAME = "pixelkorn_fehler.log"
 
 # Nach der letzten Reglerbewegung so lange warten, bevor gerechnet wird.
 ENTPRELLUNG_MS = 300
+# Einstellungs-Verlauf: so viele Schritte, und so lange Ruhe macht aus Änderungen einen.
+VERLAUF_MAX = 200
+VERLAUF_RUHE_MS = 400
+# Betreffen nur das Speichern, nicht das Ergebnis.
+# Nur hier hält eine gedrückte Maustaste den Schritt auf: Ziehen am Regler, Halten am
+# Pfeil des Zahlfelds. Andere Elemente melden ihr Loslassen nicht immer.
+ZIEHENDE_KLASSEN = ("TScale", "Scale", "TSpinbox", "Spinbox")
+NUR_SPEICHERN = ("skalieren", "indiziert")
 PUMPE_MS = 50
 # Längste Kante der Vorschaukopie des Originals. Darüber würde jedes Neuzeichnen
 # (Zoom, Fenstergröße, neues Ergebnis) das volle Bild verkleinern und die
@@ -421,10 +432,12 @@ TEXTE: dict[str, tuple[str, str]] = {
     "tipp_zoom": (
         "Vergrößerung der Vorschau. „Einpassen“ zeigt das ganze Bild (Strg+0). "
         "Das Mausrad über der Vorschau zoomt um den Zeiger, ein Doppelklick wechselt "
-        "zwischen Einpassen und Nahansicht, Ziehen verschiebt.",
+        "zwischen Einpassen und Nahansicht, Ziehen verschiebt. Bei großen Ergebnissen "
+        "stehen nur die Stufen zur Wahl, die die Vorschau noch zeigen kann.",
         "Magnification of the preview. “Fit” shows the whole image (Ctrl+0). "
         "The mouse wheel over the preview zooms around the pointer, a double-click "
-        "switches between fit and close-up, dragging moves.",
+        "switches between fit and close-up, dragging moves. For large results only the "
+        "levels the preview can still show are offered.",
     ),
     "tipp_ansicht": (
         "Nebeneinander: Original links, Ergebnis rechts. Überblenden: beide übereinander, "
@@ -433,6 +446,54 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Side by side: source left, result right. Split: both on top of each other, a "
         "divider shows the source on the left and the result on the right. Drag the round "
         "handle; a double-click on it puts it back in the middle.",
+    ),
+    "rueckgaengig": ("↶", "↶"),
+    "wiederholen": ("↷", "↷"),
+    "alles_zuruecksetzen": ("Alles zurücksetzen", "Reset all"),
+    "leeren": ("Leeren", "Clear"),
+    "tipp_rueckgaengig": (
+        "Rückgängig (Strg+Z): nimmt die letzte Änderung an den Einstellungen zurück. Ein "
+        "gezogener Regler zählt als ein Schritt.",
+        "Undo (Ctrl+Z): takes back the last change to the settings. A dragged slider counts "
+        "as one step.",
+    ),
+    "tipp_wiederholen": (
+        "Wiederholen (Strg+Y): stellt eine zurückgenommene Änderung wieder her.",
+        "Redo (Ctrl+Y): restores a change that was undone.",
+    ),
+    "tipp_alles_zuruecksetzen": (
+        "Setzt alle Einstellungen auf die Vorgaben zurück, auch Palette und "
+        "Speicheroptionen. Lässt sich mit „Rückgängig“ zurücknehmen.",
+        "Sets all settings back to their defaults, including palette and save options. "
+        "Can be taken back with Undo.",
+    ),
+    "tipp_leeren": (
+        "Entfernt Vorlage und Ergebnis aus dem Fenster; die Einstellungen bleiben. Lässt sich "
+        "nicht rückgängig machen, deshalb fragt Pixelkorn vorher.",
+        "Removes source and result from the window; the settings stay. This cannot be "
+        "undone, so Pixelkorn asks first.",
+    ),
+    "frage_speichern_titel": ("Ergebnis speichern?", "Save result?"),
+    "frage_speichern": (
+        "Das Ergebnis zu „{name}“ wurde seit dem letzten Speichern geändert. Vorher speichern?",
+        "The result for “{name}” has changed since it was last saved. Save it first?",
+    ),
+    "frage_leeren_titel": ("Leeren?", "Clear?"),
+    "frage_leeren": (
+        "Vorlage und Ergebnis aus dem Fenster entfernen? Das lässt sich nicht rückgängig "
+        "machen; die Einstellungen bleiben.",
+        "Remove source and result from the window? This cannot be undone; the settings stay.",
+    ),
+    "antwort_speichern": ("Speichern", "Save"),
+    "antwort_verwerfen": ("Verwerfen", "Discard"),
+    "antwort_abbrechen": ("Abbrechen", "Cancel"),
+    "tipp_pipette": (
+        "Pipette ein- und ausschalten (Taste I, Esc beendet). Eingeschaltet steht über dem "
+        "Bild Position, Farbe und Anteil des Pixels unter dem Zeiger; ein Klick hält die "
+        "Farbe fest und markiert sie in der Farbliste. Ziehen verschiebt die Vorschau immer.",
+        "Switch the colour picker on and off (key I, Esc ends it). When on, position, colour "
+        "and share of the pixel under the pointer appear above the image; a click pins the "
+        "colour and highlights it in the colour list. Dragging always moves the preview.",
     ),
     "tipp_rasterlinien": (
         "Zeigt in der Vorschau, wo die Pixel-Grenzen liegen – im Original und im Ergebnis. "
@@ -461,6 +522,7 @@ TEXTE: dict[str, tuple[str, str]] = {
     "raster_ab": ("Rasterlinien ab {zoom}×", "grid lines from {zoom}×"),
     "farbliste": ("Farbliste", "Colour list"),
     "farbliste_titel": ("{anzahl} Farben", "{anzahl} colours"),
+    "pipette": ("Pipette", "Colour picker"),
     "pipette_hinweis": (
         "Zeiger über das Bild führen – ein Klick hält die Farbe fest.",
         "Move the pointer over the image – a click pins the colour.",
@@ -480,7 +542,6 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Mit Strg+O öffnen oder mit Strg+V einfügen\n(Ziehen und Ablegen ist nicht verfügbar)",
         "Open with Ctrl+O or paste with Ctrl+V\n(drag and drop is not available)",
     ),
-    "zoom_begrenzt": ("auf {faktor}× begrenzt", "limited to {faktor}×"),
     "status_leer": ("Bereit – bitte ein Bild laden.", "Ready – please load an image."),
     "status_rechnet": ("Rechnet …", "Working …"),
     "status_fertig": (
@@ -536,11 +597,14 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Pixel-Look.\n\n"
         "Tastatur: Strg+O öffnen, Strg+V einfügen, Strg+S Bild speichern, "
         "Strg+Umschalt+S Palette speichern, Strg+Plus und Strg+Minus zoomen, "
-        "Strg+0 einpassen.",
+        "Strg+0 einpassen, Strg+Z rückgängig, Strg+Y wiederholen, I Pipette ein und aus, "
+        "Esc beendet sie.",
         "Pixelkorn turns images into true pixel art: every pixel one pixel, a limited "
         "palette, optionally with a detected grid for images in pixel-art style.\n\n"
         "Keyboard: Ctrl+O open, Ctrl+V paste, Ctrl+S save image, Ctrl+Shift+S save "
-        "palette, Ctrl+Plus and Ctrl+Minus zoom, Ctrl+0 fit.",
+        "palette, Ctrl+Plus and Ctrl+Minus zoom, Ctrl+0 fit, Ctrl+Z undo, Ctrl+Y redo, "
+        "I colour picker on and off, "
+        "Esc ends it.",
     ),
     "info_fremd": (
         "Die Rastererkennung ist ein Nachbau von spritefusion-pixel-snapper "
@@ -969,6 +1033,13 @@ def vorschau_faktor_grenze(breite: int, hoehe: int, grenze: int | None = None) -
     return max(1, math.isqrt(grenze // max(breite * hoehe, 1)))
 
 
+def zoom_stufen(grenze: int) -> list[int]:
+    """Die Zoomstufen bis ``grenze``; liegt sie zwischen zwei Stufen, ist sie selbst die
+    letzte – so lässt sich das Mögliche ganz ausschöpfen."""
+    letzte = min(max(grenze, 1), ZOOM_STUFEN[-1])
+    return [z for z in ZOOM_STUFEN if z < letzte] + [letzte]
+
+
 def farb_haeufigkeit(bild: np.ndarray) -> list[tuple[tuple[int, int, int], int]]:
     """Sichtbare Farben mit ihrer Pixelzahl, häufigste zuerst (bei Gleichstand nach Farbwert)."""
     rgb = bild[..., :3][bild[..., 3] > 0].astype(np.uint32)
@@ -1106,7 +1177,97 @@ class Rollbalken(tk.Canvas):
         self._zeichnen()
 
 
+PIPETTE_GROESSEN = (32, 48, 64)
+# Spitze der Pipette in Einheiten eines 32er-Rasters; dort misst der Zeiger.
+PIPETTE_SPITZE = (2, 29)
+
+
+def _strich(zeichnung, a, b, breite: float, farbe) -> None:
+    """Linie mit runden Enden; ImageDraw kennt nur eckige."""
+    zeichnung.line([a, b], fill=farbe, width=max(1, round(breite)))
+    r = breite / 2
+    for x, y in (a, b):
+        zeichnung.ellipse([x - r, y - r, x + r, y + r], fill=farbe)
+
+
+def pipette_bild(groesse: int) -> Image.Image:
+    """Pipette schräg nach unten links: schwarz mit weißem Saum, damit sie auf hellen
+    wie dunklen Bildern zu sehen ist; das Glasrohr bleibt weiß."""
+    fein = 4  # überabgetastet zeichnen, dann glätten
+    k = groesse * fein / 32
+    bild = Image.new("RGBA", (groesse * fein,) * 2, (0, 0, 0, 0))
+    zeichnung = ImageDraw.Draw(bild)
+
+    def p(x, y):
+        return x * k, y * k
+
+    formen = [  # (von, bis, Breite) in Einheiten des 32er-Rasters
+        (PIPETTE_SPITZE, (18, 13), 5),  # Glasrohr
+        ((14.5, 9.5), (21.5, 16.5), 3),  # Ring
+        ((19, 12), (25, 6), 7),  # Saugball
+    ]
+    saum = 1.25
+    for farbe, extra in (((255, 255, 255, 255), 2 * saum), ((0, 0, 0, 255), 0)):
+        for von, bis, breite in formen:
+            _strich(zeichnung, p(*von), p(*bis), (breite + extra) * k, farbe)
+    _strich(zeichnung, p(4, 27), p(16, 15), 2 * k, (255, 255, 255, 255))
+    return bild.resize((groesse, groesse), Image.Resampling.BOX)
+
+
+def cur_daten(bilder: list[tuple[Image.Image, tuple[int, int]]]) -> bytes:
+    """Windows-Cursordatei (.cur) aus RGBA-Bildern mit je einem Messpunkt.
+
+    Aufbau wie .ico, nur Typ 2 und der Messpunkt statt Ebenen und Farbtiefe; die
+    Bilder liegen als 32-Bit-DIB (BGRA, unten zuerst) mit 1-Bit-Maske dahinter.
+    """
+    kopf = struct.pack("<HHH", 0, 2, len(bilder))
+    eintraege, teile = [], []
+    versatz = len(kopf) + 16 * len(bilder)
+    for bild, (hx, hy) in bilder:
+        w, h = bild.size
+        px = np.asarray(bild.convert("RGBA"))[::-1]
+        bgra = px[:, :, [2, 1, 0, 3]]
+        zeile = (w + 31) // 32 * 4
+        maske = np.zeros((h, zeile), np.uint8)
+        bits = np.packbits(px[:, :, 3] == 0, axis=1)
+        maske[:, : bits.shape[1]] = bits
+        info = struct.pack(
+            "<IiiHHIIiiII", 40, w, 2 * h, 1, 32, 0, bgra.size + maske.size, 0, 0, 0, 0
+        )
+        teil = info + bgra.tobytes() + maske.tobytes()
+        eintraege.append(
+            struct.pack("<BBBBHHII", w % 256, h % 256, 0, 0, hx, hy, len(teil), versatz)
+        )
+        teile.append(teil)
+        versatz += len(teil)
+    return kopf + b"".join(eintraege) + b"".join(teile)
+
+
+def pipette_cur() -> bytes:
+    return cur_daten(
+        [
+            (
+                pipette_bild(g),
+                (round(PIPETTE_SPITZE[0] * g / 32), round(PIPETTE_SPITZE[1] * g / 32)),
+            )
+            for g in PIPETTE_GROESSEN
+        ]
+    )
+
+
+def pipette_zeiger_datei(ordner: Path) -> Path:
+    """Schreibt den Pipetten-Zeiger nach ``ordner``; Tk lädt Zeiger nur aus Dateien.
+    Der Name trägt eine Prüfsumme: Eine geänderte Zeichnung überschreibt nichts."""
+    daten = pipette_cur()
+    datei = ordner / f"pixelkorn_pipette_{hashlib.sha256(daten).hexdigest()[:12]}.cur"
+    if not datei.is_file() or datei.read_bytes() != daten:
+        pk.sicher_schreiben(datei, lambda ziel: ziel.write_bytes(daten))
+    return datei
+
+
 TIPP_VERZOEGERUNG_MS = 500
+# Danach geht der Tipp von selbst: Er soll nicht über der Arbeitsfläche stehen bleiben.
+TIPP_DAUER_MS = 10_000
 TIPP_BREITE_PX = 320
 TIPP_ABSTAND_PX = 6
 # Maustasten 1 bis 3 im Zustand eines Ereignisses: gedrückt heißt Ziehen, kein Zeigen.
@@ -1132,10 +1293,21 @@ def tipp_lage(
 
 class Tipp:
     """Hinweis zu einem Bedienelement: erscheint nach kurzer Ruhe unter dem Zeiger oder
-    beim Ansteuern mit der Tab-Taste; verschwindet beim Verlassen, Klicken und mit Esc."""
+    beim Ansteuern mit der Tab-Taste; verschwindet beim Verlassen, Klicken, mit Esc und
+    nach TIPP_DAUER_MS.
+
+    ``per_tastatur`` sagt, ob die letzte Eingabe von der Tastatur kam: Nur dann zeigt der
+    Fokus den Tipp. Nach der Wahl aus einer Aufklappliste kehrt der Fokus sonst ins Feld
+    zurück, und der Tipp bliebe stehen, bis man woanders hin tabbt."""
 
     def __init__(
-        self, widget: tk.Widget, inhalt: str, farben: dict, breite: int, abstand: int
+        self,
+        widget: tk.Widget,
+        inhalt: str,
+        farben: dict,
+        breite: int,
+        abstand: int,
+        per_tastatur: Callable[[], bool] = lambda: True,
     ) -> None:
         self.widget = widget
         self.inhalt = inhalt
@@ -1144,8 +1316,7 @@ class Tipp:
         self._abstand = abstand
         self.fenster: tk.Toplevel | None = None
         self._plan: str | None = None
-        # Ein Klick gibt manchen Feldern den Fokus; der Tipp soll dann nicht beim Tippen stören.
-        self._maus = False
+        self._per_tastatur = per_tastatur
         for folge, rueckruf in (
             ("<Enter>", self._betreten),
             ("<Leave>", self._verlassen),
@@ -1167,15 +1338,13 @@ class Tipp:
         self._plan = self.widget.after(TIPP_VERZOEGERUNG_MS, self.zeigen)
 
     def _verlassen(self, _ereignis=None) -> None:
-        self._maus = False
         self.verbergen()
 
     def _gedrueckt(self, _ereignis=None) -> None:
-        self._maus = True
         self.verbergen()
 
     def _fokus(self, _ereignis=None) -> None:
-        if not self._maus:
+        if self._per_tastatur():
             self._planen()
 
     def _abbrechen(self) -> None:
@@ -1218,12 +1387,70 @@ class Tipp:
         fenster.geometry(f"+{x}+{y}")
         fenster.deiconify()
         self.fenster = fenster
+        self._plan = self.widget.after(TIPP_DAUER_MS, self.verbergen)
 
     def verbergen(self, _ereignis=None) -> None:
         self._abbrechen()
         if self.fenster is not None:
             self.fenster.destroy()
             self.fenster = None
+
+
+@dataclass(eq=False)
+class Stand:
+    """Die Einstellungen in einem Moment: Werte der Bedienelemente und die geladene Palette."""
+
+    werte: dict[str, object]
+    palette: pk.Palette | None
+
+    def gleich(self, anderer: Stand, ohne: tuple[str, ...] = ()) -> bool:
+        # Die Palette zählt als dieselbe Datei, wenn es dasselbe geladene Objekt ist.
+        return self.palette is anderer.palette and all(
+            self.werte.get(n) == anderer.werte.get(n)
+            for n in self.werte.keys() | anderer.werte.keys()
+            if n not in ohne
+        )
+
+
+class Verlauf:
+    """Stände für Rückgängig und Wiederholen, höchstens ``groesse``; der älteste fällt weg."""
+
+    def __init__(self, stand: Stand, groesse: int = VERLAUF_MAX) -> None:
+        self.staende = [stand]
+        self.pos = 0
+        self.groesse = groesse
+
+    @property
+    def aktuell(self) -> Stand:
+        return self.staende[self.pos]
+
+    def merken(self, stand: Stand) -> bool:
+        """Neuer Schritt, falls sich etwas geändert hat; Wiederholbares verfällt dann."""
+        if stand.gleich(self.aktuell):
+            return False
+        del self.staende[self.pos + 1 :]
+        self.staende.append(stand)
+        del self.staende[: max(0, len(self.staende) - self.groesse)]
+        self.pos = len(self.staende) - 1
+        return True
+
+    def kann_zurueck(self) -> bool:
+        return self.pos > 0
+
+    def kann_vor(self) -> bool:
+        return self.pos < len(self.staende) - 1
+
+    def zurueck(self) -> Stand | None:
+        if not self.kann_zurueck():
+            return None
+        self.pos -= 1
+        return self.aktuell
+
+    def vor(self) -> Stand | None:
+        if not self.kann_vor():
+            return None
+        self.pos += 1
+        return self.aktuell
 
 
 class App:
@@ -1250,6 +1477,15 @@ class App:
         self.ansicht = tk.StringVar(root, value=ansicht if ansicht in ANSICHTEN else ANSICHTEN[0])
         self.rasterlinien = tk.BooleanVar(root, value=self.config.get("rasterlinien") is True)
         self.farbliste_zeigen = tk.BooleanVar(root, value=self.config.get("farbliste") is not False)
+        # Werkzeug, kein Zustand des Bildes: Es startet immer aus, damit ein Klick zum
+        # Verschieben nicht unerwartet eine Farbe festhält.
+        self.pipette = tk.BooleanVar(root, value=False)
+        self._pipette_zeiger_spec: str | None = None
+        self._frage_fenster: tk.Toplevel | None = None
+        # Einstellungen des laufenden Auftrags und des gezeigten Ergebnisses: Gespeichert
+        # wird das gezeigte Bild, auch wenn die Regler schon weiter sind.
+        self._auftrag_stand: Stand | None = None
+        self._ergebnis_stand: Stand | None = None
         # Lage der Trennlinie beim Überblenden, Anteil des sichtbaren Bildteils von links:
         # So bleibt sie beim Zoomen und Verschieben im Blick statt aus dem Bild zu wandern.
         self._trenner = 0.5
@@ -1291,11 +1527,18 @@ class App:
         # statt auf stderr, das es unter pythonw nicht gibt.
         root.report_callback_exception = lambda _typ, wert, _tb: self.fehler_zeigen(wert)
         self._palette_wiederherstellen()
+        self._verlauf = Verlauf(self._stand())
+        self._verlauf_id: str | None = None
+        # Was zuletzt gespeichert wurde – oder beim Laden da war: Daran misst die
+        # Nachfrage, ob ein Ergebnis verloren ginge.
+        self._gespeichert = self._verlauf.aktuell
+        self._maus_unten = False
         self._aufbauen()
         if self._palette_fehler is not None:
             self.fehler_zeigen(self._palette_fehler)
         for name, var in self.vars.items():
             var.trace_add("write", lambda *_a, n=name: self._wert_geaendert(n))
+        self._per_tastatur = True
         self._tasten_binden()
         root.protocol("WM_DELETE_WINDOW", self.schliessen)
 
@@ -1483,7 +1726,9 @@ class App:
         innen.pack(fill="x", padx=12, pady=(0, 10))
         return innen
 
-    def _knopf(self, eltern, schluessel: str, befehl, art: str = "secondary") -> tk.Button:
+    def _knopf(
+        self, eltern, schluessel: str, befehl, art: str = "secondary", tipp: bool = True
+    ) -> tk.Button:
         f = self.farben
         bg, hover, fg = {
             "primary": (f["ACCENT"], f["ACCENT_DARK"], f["ON_ACCENT"]),
@@ -1512,7 +1757,8 @@ class App:
         knopf.bind("<Enter>", lambda _e: knopf.configure(bg=hover))
         knopf.bind("<Leave>", lambda _e: knopf.configure(bg=bg))
         knopf.bind("<Return>", lambda _e: knopf.invoke())
-        self._tipp(schluessel, knopf)
+        if tipp:
+            self._tipp(schluessel, knopf)
         return knopf
 
     def _rollbalken(self, eltern, leinwand: tk.Canvas) -> Rollbalken:
@@ -1529,7 +1775,31 @@ class App:
                 self.farben,
                 self._px(TIPP_BREITE_PX),
                 self._px(TIPP_ABSTAND_PX),
+                lambda: self._per_tastatur,
             )
+
+    def _taste_irgendwo(self, _e=None) -> None:
+        self._per_tastatur = True
+
+    def _klick_irgendwo(self, _e=None) -> None:
+        """Ein Klick, wo auch immer im Fenster, schließt offene Tipps – auch in die
+        Vorschau, die den Fokus nicht nimmt."""
+        self._per_tastatur = False
+        self._maus_unten = self._klasse(getattr(_e, "widget", None)) in ZIEHENDE_KLASSEN
+        for tipp in self._tipps.values():
+            tipp.verbergen()
+
+    def _klasse(self, widget: object) -> str:
+        # Tk liefert manches Element nur als Pfadnamen, etwa Teile fremder Fenster.
+        if widget is None:
+            return ""
+        try:
+            return str(self.root.tk.call("winfo", "class", str(widget)))
+        except tk.TclError:
+            return ""
+
+    def _loslassen_irgendwo(self, _e=None) -> None:
+        self._maus_unten = False
 
     def _px(self, wert: int) -> int:
         return round(wert * self._skala)
@@ -1572,19 +1842,35 @@ class App:
             leiste, text=self.t("zoom"), font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"]
         )
         zoom_titel.pack(side="left")
-        zoom_namen = {"fit": self.t("einpassen"), **{str(z): f"{z}×" for z in ZOOM_STUFEN}}
-        self.zoom_wahl = ttk.Combobox(
-            leiste, values=list(zoom_namen.values()), state="readonly", width=10, font=FONT_SMALL
-        )
-        self.zoom_wahl.set(zoom_namen.get(self.zoom.get(), zoom_namen["fit"]))
-        zoom_von = {v: k for k, v in zoom_namen.items()}
+        self.zoom_wahl = ttk.Combobox(leiste, state="readonly", width=10, font=FONT_SMALL)
+        self._zoom_angebot()
 
         def zoom_gewaehlt(_e=None):
-            self._zoom_setzen(zoom_von[self.zoom_wahl.get()])
+            name = self.zoom_wahl.get()
+            self._zoom_setzen("fit" if name == self.t("einpassen") else name.rstrip("×"))
 
         self.zoom_wahl.bind("<<ComboboxSelected>>", zoom_gewaehlt)
         self.zoom_wahl.pack(side="left", padx=(6, 0))
         self._tipp("zoom", zoom_titel, self.zoom_wahl)
+        self.pipette_knopf = self._knopf(leiste, "pipette", self._pipette_umschalten)
+        self.pipette_knopf.configure(highlightbackground=f["BG"], pady=2)
+        # Nach den Farben von _knopf und neben dem Tooltip: Ein an Knopf ist farbig.
+        self.pipette_knopf.bind(
+            "<Enter>", lambda _e: self._pipette_knopf_faerben(hover=True), add="+"
+        )
+        self.pipette_knopf.bind("<Leave>", lambda _e: self._pipette_knopf_faerben(), add="+")
+        self.pipette_knopf.pack(side="left", padx=(12, 0))
+        self._pipette_knopf_faerben()
+        for schluessel, befehl, abstand in (
+            ("alles_zuruecksetzen", self.alles_zuruecksetzen, 12),
+            ("rueckgaengig", self.rueckgaengig, 6),
+            ("wiederholen", self.wiederholen, 2),
+        ):
+            knopf = self._knopf(leiste, schluessel, befehl)
+            knopf.configure(highlightbackground=f["BG"], pady=2)
+            knopf.pack(side="left", padx=(abstand, 0))
+            setattr(self, f"{schluessel}_knopf", knopf)
+        self._verlauf_knoepfe()
 
         haken = ttk.Checkbutton(
             leiste,
@@ -1778,6 +2064,8 @@ class App:
         knoepfe = self._zeile(innen)
         self._knopf(knoepfe, "oeffnen", self.oeffnen, "primary").pack(side="left")
         self._knopf(knoepfe, "einfuegen", self.einfuegen).pack(side="left", padx=(8, 0))
+        self.leeren_knopf = self._knopf(knoepfe, "leeren", self.leeren)
+        self.leeren_knopf.pack(side="left", padx=(8, 0))
         f = self.farben
         self.vorlage_label = tk.Label(
             innen, font=FONT_SMALL, bg=f["CARD"], fg=f["MUTED"], anchor="w", justify="left"
@@ -1962,19 +2250,47 @@ class App:
 
     def _tasten_binden(self) -> None:
         r = self.root
-        r.bind_all("<MouseWheel>", self._mausrad)
+        # Am Hauptfenster statt an "all": Dort lägen Tk's eigene Tab-Bindungen davor.
+        r.bind("<KeyPress>", self._taste_irgendwo, add="+")
+        r.bind("<ButtonPress>", self._klick_irgendwo, add="+")
+        r.bind("<ButtonRelease>", self._loslassen_irgendwo, add="+")
+        # Über alle Fenster, also auch in der Nachfrage – dort ruhen sie (frei).
+        frei = self._ohne_nachfrage
+        r.bind_all("<Control-z>", frei(lambda _e: self._taste(self.rueckgaengig)))
+        for taste in ("<Control-y>", "<Control-Y>"):
+            r.bind_all(taste, frei(lambda _e: self._taste(self.wiederholen)))
+        r.bind_all("<MouseWheel>", frei(self._mausrad))
         for klasse in ("TSpinbox", "TCombobox", "TScale"):
             r.bind_class(klasse, "<MouseWheel>", self._mausrad)
-        r.bind_all("<Control-o>", lambda _e: self.oeffnen())
-        r.bind_all("<Control-v>", self._einfuegen_taste)
-        r.bind_all("<Control-s>", lambda _e: self.bild_speichern())
-        r.bind_all("<Control-S>", lambda _e: self.palette_speichern())
+        r.bind_all("<Control-o>", frei(lambda _e: self.oeffnen()))
+        r.bind_all("<Control-v>", frei(self._einfuegen_taste))
+        r.bind_all("<Control-s>", frei(lambda _e: self.bild_speichern()))
+        r.bind_all("<Control-S>", frei(lambda _e: self.palette_speichern()))
         for taste in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
-            r.bind_all(taste, lambda _e: self.zoomen(1))
+            r.bind_all(taste, frei(lambda _e: self.zoomen(1)))
         for taste in ("<Control-minus>", "<Control-KP_Subtract>"):
-            r.bind_all(taste, lambda _e: self.zoomen(-1))
+            r.bind_all(taste, frei(lambda _e: self.zoomen(-1)))
         for taste in ("<Control-Key-0>", "<Control-KP_0>", "<Control-KP_Insert>"):
-            r.bind_all(taste, lambda _e: self._zoom_setzen("fit"))
+            r.bind_all(taste, frei(lambda _e: self._zoom_setzen("fit")))
+        for taste in ("<KeyPress-i>", "<KeyPress-I>"):
+            r.bind_all(taste, frei(self._pipette_taste))
+        r.bind_all("<Escape>", frei(self._pipette_beenden_taste), add="+")
+
+    def _ohne_nachfrage(self, rueckruf: Callable) -> Callable:
+        """Ein Kürzel in der offenen Nachfrage öffnete sonst eine zweite oder änderte
+        den Stand, über den gerade entschieden wird."""
+
+        def gefiltert(e):
+            if self._frage_fenster is not None:
+                return "break"
+            return rueckruf(e)
+
+        return gefiltert
+
+    @staticmethod
+    def _taste(befehl: Callable[[], object]) -> str:
+        befehl()
+        return "break"
 
     def _einfuegen_taste(self, ereignis) -> str | None:
         # In Eingabefeldern bleibt Strg+V das normale Einfügen von Text.
@@ -2090,6 +2406,8 @@ class App:
             )
 
     def vorlage_setzen(self, bild: np.ndarray, name: str) -> None:
+        if not self._verwerfen_ok():
+            return
         self.vorlage = bild
         self._vorschau_quelle = vorschau_quelle(bild)
         self.vorlage_name = name
@@ -2108,6 +2426,9 @@ class App:
         self._vorlage_zeigen()
         self._vorschau_zeichnen()
         self.neu_rechnen()
+        # Ein neues Bild beginnt einen neuen Verlauf; ungespeichert ist es erst nach Änderungen.
+        self._verlauf_neu()
+        self._gespeichert = self._verlauf.aktuell
 
     def _vorlage_zeigen(self) -> None:
         if self.vorlage is None:
@@ -2167,9 +2488,191 @@ class App:
             self.vars["umriss_an"].set(True)
             self.umriss_muster.configure(bg=farbe)
 
+    # ------------------------------------------------------------- Verlauf
+    def _stand(self) -> Stand:
+        werte = {n: self.root.getvar(str(v)) for n, v in self.vars.items()}
+        return Stand(werte, self.palette)
+
+    def _stand_setzen(self, werte: dict[str, object], palette: pk.Palette | None) -> None:
+        for name, wert in werte.items():
+            self.vars[name].set(wert)
+        self.palette = palette
+        if hasattr(self, "palette_label"):
+            self._palette_zeigen()
+            self.umriss_muster.configure(bg=self.vars["umriss_farbe"].get())
+
+    def _verlauf_planen(self) -> None:
+        if self._verlauf_id is not None:
+            self.root.after_cancel(self._verlauf_id)
+        self._verlauf_id = self.root.after(VERLAUF_RUHE_MS, self._verlauf_festhalten)
+
+    def _verlauf_festhalten(self, sofort: bool = False) -> None:
+        """Hält den Stand als Schritt fest – nicht, solange eine Maustaste noch zieht:
+        Ein gezogener Regler soll ein Schritt sein, nicht viele."""
+        if not sofort and self._maus_unten:
+            self._verlauf_id = self.root.after(VERLAUF_RUHE_MS, self._verlauf_festhalten)
+            return
+        if self._verlauf_id is not None:
+            self.root.after_cancel(self._verlauf_id)
+            self._verlauf_id = None
+        if self._verlauf.merken(self._stand()):
+            self._verlauf_knoepfe()
+
+    def _verlauf_neu(self) -> None:
+        if self._verlauf_id is not None:
+            self.root.after_cancel(self._verlauf_id)
+            self._verlauf_id = None
+        self._verlauf = Verlauf(self._stand())
+        self._verlauf_knoepfe()
+
+    def _verlauf_knoepfe(self) -> None:
+        for knopf, moeglich in (
+            (getattr(self, "rueckgaengig_knopf", None), self._verlauf.kann_zurueck()),
+            (getattr(self, "wiederholen_knopf", None), self._verlauf.kann_vor()),
+        ):
+            if knopf is not None and knopf.winfo_exists():
+                knopf.configure(state="normal" if moeglich else "disabled")
+
+    def rueckgaengig(self) -> None:
+        self._im_verlauf_gehen(self._verlauf.zurueck)
+
+    def wiederholen(self) -> None:
+        self._im_verlauf_gehen(self._verlauf.vor)
+
+    def _im_verlauf_gehen(self, schritt: Callable[[], Stand | None]) -> None:
+        # Eine eben gemachte Änderung zuerst festhalten, sonst nähme Strg+Z eine zu viel zurück.
+        self._verlauf_festhalten(sofort=True)
+        stand = schritt()
+        if stand is not None:
+            self._stand_setzen(stand.werte, stand.palette)
+            self._verlauf_festhalten(sofort=True)
+        self._verlauf_knoepfe()
+
+    def alles_zuruecksetzen(self) -> None:
+        self._verlauf_festhalten(sofort=True)
+        self._stand_setzen(dict(VORGABEN), None)
+        self._verlauf_festhalten(sofort=True)
+
+    # ------------------------------------------------------------- Nachfragen
+    def _ungespeichert(self) -> bool:
+        return self.ergebnis is not None and not self._stand().gleich(
+            self._gespeichert, ohne=NUR_SPEICHERN
+        )
+
+    def _verwerfen_ok(self) -> bool:
+        """Vor neuem Bild, Leeren und Schließen: Ginge ein geändertes Ergebnis verloren,
+        wird gefragt – Speichern, Verwerfen oder Abbrechen."""
+        if not self._ungespeichert():
+            return True
+        antwort = self._fragen(
+            self.t("frage_speichern_titel"),
+            self.t("frage_speichern", name=self.vorlage_name),
+            [("speichern", "antwort_speichern"), ("verwerfen", "antwort_verwerfen")],
+        )
+        if antwort == "speichern":
+            return self.bild_speichern(warten=True)
+        return antwort == "verwerfen"
+
+    def _fragen(self, titel: str, inhalt: str, antworten: list[tuple[str, str]]) -> str | None:
+        return self._nachfrage(titel, inhalt, antworten)
+
+    def _nachfrage(self, titel: str, inhalt: str, antworten: list[tuple[str, str]]) -> str | None:
+        """Modale Frage im Hausstil. Die erste Antwort ist hervorgehoben und hat den Fokus;
+        „Abbrechen“, Esc und das Schließen des Fensters geben None."""
+        f = self.farben
+        fenster = tk.Toplevel(self.root, bg=f["CARD"], padx=self._px(16), pady=self._px(12))
+        fenster.withdraw()
+        fenster.title(titel)
+        fenster.transient(self.root)
+        fenster.resizable(False, False)
+        self._frage_fenster = fenster
+        try:
+            return self._nachfrage_zeigen(fenster, inhalt, antworten)
+        finally:
+            # Sonst blieben alle Kürzel stumm, und ein halb gebautes Fenster stünde herum.
+            self._frage_fenster = None
+            if fenster.winfo_exists():
+                fenster.destroy()
+
+    def _nachfrage_zeigen(
+        self, fenster: tk.Toplevel, inhalt: str, antworten: list[tuple[str, str]]
+    ) -> str | None:
+        f = self.farben
+        gewaehlt: list[str | None] = [None]
+
+        def waehlen(wert: str | None) -> None:
+            gewaehlt[0] = wert
+            fenster.destroy()
+
+        tk.Label(
+            fenster,
+            text=inhalt,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["TEXT"],
+            justify="left",
+            wraplength=self._px(360),
+        ).pack(anchor="w", pady=(0, self._px(12)))
+        zeile = tk.Frame(fenster, bg=f["CARD"])
+        zeile.pack(anchor="e")
+        knoepfe = []
+        for i, (wert, schluessel) in enumerate([*antworten, (None, "antwort_abbrechen")]):
+            knopf = self._knopf(
+                zeile,
+                schluessel,
+                lambda w=wert: waehlen(w),
+                "primary" if i == 0 else "secondary",
+                tipp=False,
+            )
+            knopf.pack(side="left", padx=(0 if i == 0 else 8, 0))
+            knoepfe.append(knopf)
+        fenster.bind("<Escape>", lambda _e: waehlen(None))
+        fenster.protocol("WM_DELETE_WINDOW", lambda: waehlen(None))
+        fenster.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - fenster.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - fenster.winfo_reqheight()) // 3
+        fenster.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        fenster.deiconify()
+        fenster.grab_set()
+        knoepfe[0].focus_set()
+        self.root.wait_window(fenster)
+        return gewaehlt[0]
+
+    def leeren(self) -> None:
+        if self.vorlage is None:
+            return
+        if self._ungespeichert():
+            if not self._verwerfen_ok():
+                return
+        elif (
+            self._fragen(
+                self.t("frage_leeren_titel"), self.t("frage_leeren"), [("leeren", "leeren")]
+            )
+            != "leeren"
+        ):
+            return
+        self.rechner.verwerfen()
+        if self._entprellen_id is not None:
+            self.root.after_cancel(self._entprellen_id)
+            self._entprellen_id = None
+        self.vorlage = None
+        self._vorschau_quelle = None
+        self.vorlage_name = ""
+        self.erkannt_cache.clear()
+        self.ergebnis = None
+        self._fotos.clear()
+        self._lage = None
+        self._trenner = 0.5
+        self.zoom.set("fit")
+        self._zoom_angebot()
+        self._vorlage_zeigen()
+        self._status_setzen("leer", self.t("status_leer"))
+        self._vorschau_zeichnen()
+
     # ------------------------------------------------------------- Rechnen
     def _wert_geaendert(self, name: str) -> None:
-        if name in ("skalieren", "indiziert"):
+        self._verlauf_planen()
+        if name in NUR_SPEICHERN:
             return  # betrifft nur das Speichern
         self.neu_rechnen()
 
@@ -2204,6 +2707,7 @@ class App:
             self._vorschau_zeichnen()
             return
         self._status_setzen("rechnet", self.t("status_rechnet"))
+        self._auftrag_stand = self._stand()
         self.rechner.auftrag(Auftrag(self.vorlage, e, self.erkannt_cache.get(e.seed)))
 
     def _ergebnis_melden(self, generation: int, ok: bool, ergebnis: object) -> None:
@@ -2239,7 +2743,11 @@ class App:
                 return  # veraltet: Inzwischen wurde etwas geändert
             self._ergebnis_uebernehmen(ok, inhalt)
         elif art == "gespeichert":
-            self._status_setzen("fertig", self.t("status_gespeichert", pfad=ereignis[1]))
+            _art, pfad, stand, vorlage = ereignis
+            # Kam inzwischen ein neues Bild, gilt das Speichern nicht für dessen Stand.
+            if stand is not None and vorlage is self.vorlage:
+                self._gespeichert = stand
+            self._status_setzen("fertig", self.t("status_gespeichert", pfad=pfad))
         elif art == "fehler":
             self.fehler_zeigen(ereignis[1])
 
@@ -2256,6 +2764,7 @@ class App:
             self._vorschau_zeichnen()
             return
         self.ergebnis = inhalt
+        self._ergebnis_stand = self._auftrag_stand
         if inhalt.erkannt is not None:
             self.erkannt_cache[seed] = inhalt.erkannt
         self._status_fertig()
@@ -2265,7 +2774,8 @@ class App:
     # ------------------------------------------------------------- Vorschau
     def zoomen(self, richtung: int, punkt: tuple | None = None) -> None:
         """Eine Stufe hinein oder hinaus; der Bildpunkt unter ``punkt`` (Fläche, x, y)
-        bleibt stehen, ohne ``punkt`` die Mitte der Ansicht."""
+        bleibt stehen, ohne ``punkt`` die Mitte der Ansicht. Über die Grenze großer
+        Ergebnisse holt _zoom_angebot beim Zeichnen zurück."""
         if self.ergebnis is None:
             return
         aktuell = self._zoomfaktor()
@@ -2285,6 +2795,25 @@ class App:
 
     def _zoom_name(self, wert: str) -> str:
         return self.t("einpassen") if wert == "fit" else f"{wert}×"
+
+    def _moegliche_stufen(self) -> list[int]:
+        if self.ergebnis is None:
+            return list(ZOOM_STUFEN)
+        h, w = self.ergebnis.bild.shape[:2]
+        return zoom_stufen(vorschau_faktor_grenze(w, h))
+
+    def _zoom_angebot(self) -> None:
+        """Bietet nur die Stufen an, die das Ergebnis zulässt, und holt eine zu hohe
+        Wahl auf die höchste zurück: Angezeigt wird immer der Zoom, den man sieht."""
+        stufen = self._moegliche_stufen()
+        if self.zoom.get() != "fit" and int(self.zoom.get()) > stufen[-1]:
+            self.zoom.set(str(stufen[-1]))
+        if not hasattr(self, "zoom_wahl") or not self.zoom_wahl.winfo_exists():
+            return
+        self.zoom_wahl.configure(
+            values=[self.t("einpassen"), *(self._zoom_name(str(z)) for z in stufen)]
+        )
+        self.zoom_wahl.set(self._zoom_name(self.zoom.get()))
 
     def _anker(self, punkt: tuple | None = None) -> tuple[float, float, float, float] | None:
         """Fensterpunkt und die Bildstelle darunter (als Anteil des Bildes), die nach
@@ -2384,6 +2913,7 @@ class App:
             ziel.create_image(x, y, image=foto, anchor="nw")
             self._rollbereich(ziel, groesse)
         else:
+            self._zoom_angebot()
             hinweise += self._ergebnis_zeichnen(ueberblenden)
             self._ansicht_ruecken(anker)
             if ueberblenden:
@@ -2396,9 +2926,8 @@ class App:
         hinweise = []
         gewaehlt = self._zoomfaktor()
         h, w = self.ergebnis.bild.shape[:2]
+        # Gewählte Stufen liegen schon darunter (_zoom_angebot); „Einpassen“ nicht immer.
         faktor = min(gewaehlt, vorschau_faktor_grenze(w, h))
-        if faktor < gewaehlt:
-            hinweise.append(self.t("zoom_begrenzt", faktor=faktor))
         groesse = (w * faktor, h * faktor)
         raster = self.ergebnis.raster
         spalten, zeilen = (raster.spalten, raster.zeilen) if raster is not None else (w, h)
@@ -2641,7 +3170,7 @@ class App:
     def _loslassen(self, ansicht: tk.Canvas, e) -> None:
         z, self._ziehen = self._ziehen, {}
         # Ein Klick auf die Trennlinie greift sie nur; er hält keine Farbe fest.
-        if z and not z["bewegt"] and z["art"] == "schieben":
+        if z and not z["bewegt"] and z["art"] == "schieben" and self.pipette.get():
             self._festhalten(self._pixel_bei(ansicht, e))
 
     def _gleichlauf(self, quelle: tk.Canvas) -> None:
@@ -2667,14 +3196,97 @@ class App:
         )
 
     def _zeiger(self, ansicht: tk.Canvas, e) -> None:
-        if self.ansicht.get() == "ueberblenden" and self._lage is not None:
-            nah = self._am_trenner(ansicht, e)
-            ansicht.configure(cursor="sb_h_double_arrow" if nah else "")
-        self._pipette_zeigen(self._pixel_bei(ansicht, e))
+        pos = self._pixel_bei(ansicht, e)
+        if (
+            self.ansicht.get() == "ueberblenden"
+            and self._lage is not None
+            and self._am_trenner(ansicht, e)
+        ):
+            zeiger = "sb_h_double_arrow"
+        elif self.pipette.get() and pos is not None:
+            zeiger = self._pipette_zeiger()
+        else:
+            zeiger = ""
+        if str(ansicht.cget("cursor")) != zeiger:
+            try:
+                ansicht.configure(cursor=zeiger)
+            except tk.TclError as fehler:
+                # Etwa wenn eine Bereinigung die Zeigerdatei aus dem Temp-Ordner nahm.
+                log.error("Pipetten-Zeiger verloren, nehme das Fadenkreuz: %s", fehler)
+                self._pipette_zeiger_spec = "tcross"
+                ansicht.configure(cursor="tcross")
+        self._pipette_zeigen(pos if self.pipette.get() else None)
 
     def _zeiger_weg(self, ansicht: tk.Canvas) -> None:
         ansicht.configure(cursor="")
         self._pipette_zeigen()
+
+    def _zeiger_auffrischen(self) -> None:
+        """Zeiger und Infozeile sofort anpassen, nicht erst bei der nächsten Bewegung."""
+        if not hasattr(self, "ansichten"):
+            return
+        x, y = self.root.winfo_pointerxy()
+        unter = self.root.winfo_containing(x, y)
+        for ansicht in self.ansichten.values():
+            if ansicht is unter:
+                ereignis = tk.Event()
+                ereignis.x, ereignis.y = x - ansicht.winfo_rootx(), y - ansicht.winfo_rooty()
+                self._zeiger(ansicht, ereignis)
+                return
+            ansicht.configure(cursor="")
+        self._pipette_zeigen()
+
+    # ------------------------------------------------------------- Pipette als Werkzeug
+    def _pipette_umschalten(self, an: bool | None = None) -> None:
+        self.pipette.set(not self.pipette.get() if an is None else an)
+        self._pipette_knopf_faerben()
+        self._zeiger_auffrischen()
+
+    def _pipette_knopf_faerben(self, hover: bool = False) -> None:
+        knopf = getattr(self, "pipette_knopf", None)
+        if knopf is None or not knopf.winfo_exists():
+            return
+        f = self.farben
+        if self.pipette.get():
+            bg, fg = (f["ACCENT_DARK"] if hover else f["ACCENT"]), f["ON_ACCENT"]
+        else:
+            bg, fg = (f["BTN_HOVER"] if hover else f["BTN_BG"]), f["BTN_TEXT"]
+        knopf.configure(bg=bg, fg=fg, activebackground=bg, activeforeground=fg)
+
+    def _pipette_taste(self, e) -> str | None:
+        # In Eingabefeldern ist „i“ ein Buchstabe; nur feste Auswahllisten tippen nichts.
+        w = e.widget
+        if isinstance(w, (tk.Entry, ttk.Entry)) and not (
+            isinstance(w, ttk.Combobox) and w.instate(["readonly"])
+        ):
+            return None
+        if e.state & 0x4:  # Strg+I bleibt frei
+            return None
+        self._pipette_umschalten()
+        return "break"
+
+    def _pipette_beenden_taste(self, _e) -> str | None:
+        if not self.pipette.get():
+            return None
+        self._pipette_umschalten(False)
+        return "break"
+
+    def _pipette_zeiger(self) -> str:
+        """Der eigene Pipetten-Zeiger; geht das Schreiben oder Laden schief, das
+        Fadenkreuz von Tk – gemessen wird trotzdem, nur sieht der Zeiger anders aus."""
+        if self._pipette_zeiger_spec is None:
+            try:
+                datei = pipette_zeiger_datei(Path(tempfile.gettempdir()))
+                # Als einelementige Tcl-Liste: So übersteht ein Pfad mit Leerzeichen das
+                # Zerlegen; cget liefert sie fertig gequotet zurück.
+                self.root.configure(cursor=("@" + datei.as_posix(),))
+                spec = str(self.root.cget("cursor"))
+                self.root.configure(cursor="")
+            except (OSError, tk.TclError) as fehler:
+                log.error("Pipetten-Zeiger nicht nutzbar, nehme das Fadenkreuz: %s", fehler)
+                spec = "tcross"
+            self._pipette_zeiger_spec = spec
+        return self._pipette_zeiger_spec
 
     # ------------------------------------------------------------- Pipette
     def _farb_text(self, rgb: tuple[int, int, int]) -> str:
@@ -2693,6 +3305,13 @@ class App:
             return
         if self.ergebnis is None:
             inhalt = ""
+        elif not self.pipette.get():
+            # Ohne Pipette nur, was fest markiert ist (z. B. über die Farbliste).
+            inhalt = (
+                ""
+                if self._festgehalten is None
+                else self.t("pipette_fest", inhalt=self._farb_text(self._festgehalten))
+            )
         elif pos is not None:
             px = self.ergebnis.bild[pos[1], pos[0]]
             farbe = (
@@ -2802,10 +3421,15 @@ class App:
             self._pipette_zeigen()
 
     # ------------------------------------------------------------- Speichern
-    def _speichern_im_hintergrund(self, arbeit: Callable[[], Path]) -> None:
+    def _speichern_im_hintergrund(
+        self, arbeit: Callable[[], Path], stand: Stand | None = None
+    ) -> None:
+        """``stand``: die Einstellungen des gespeicherten Bildes (None bei der Palette)."""
+        vorlage = self.vorlage
+
         def ziel():
             try:
-                self._ereignisse.put(("gespeichert", arbeit()))
+                self._ereignisse.put(("gespeichert", arbeit(), stand, vorlage))
             except Exception as fehler:  # noqa: BLE001 – fehler_zeigen protokolliert Unerwartetes
                 self._ereignisse.put(("fehler", fehler))
 
@@ -2819,19 +3443,22 @@ class App:
         stamm = Path(self.vorlage_name).stem if self.vorlage_name else "pixelkorn"
         return freier_name(ordner / f"{stamm}_pixelkorn{endung}")
 
-    def bild_speichern(self) -> None:
+    def bild_speichern(self, warten: bool = False) -> bool:
+        """Fragt nach dem Ziel und speichert. Mit ``warten`` gleich hier statt im
+        Hintergrund – die Nachfrage vor dem Verwerfen muss wissen, ob es geklappt hat.
+        False heißt: abgebrochen oder gescheitert."""
         if self.ergebnis is None:
             self.fehler_zeigen(
                 pk.PixelkornFehler(
                     text("de", "fehler_kein_ergebnis"), text("en", "fehler_kein_ergebnis")
                 )
             )
-            return
+            return False
         try:
             faktor = _ganzzahl(self.werte(), "skalieren", 1, 64, "skalieren")
         except pk.PixelkornFehler as fehler:
             self.fehler_zeigen(fehler)
-            return
+            return False
         vorschlag = self._vorschlag(".png")
         pfad = filedialog.asksaveasfilename(
             parent=self.root,
@@ -2841,15 +3468,26 @@ class App:
             filetypes=[("PNG", "*.png")],
         )
         if not pfad:
-            return
+            return False
         bild = self.ergebnis.bild
         indiziert = bool(self.vars["indiziert"].get())
+        stand = self._ergebnis_stand
 
         def arbeit() -> Path:
             pk.png_speichern(pk.vergroessern(bild, faktor), pfad, indiziert)
             return Path(pfad)
 
-        self._speichern_im_hintergrund(arbeit)
+        if not warten:
+            self._speichern_im_hintergrund(arbeit, stand)
+            return True
+        try:
+            ziel = arbeit()
+        except Exception as fehler:  # noqa: BLE001 – fehler_zeigen protokolliert Unerwartetes
+            self.fehler_zeigen(fehler)
+            return False
+        self._gespeichert = stand
+        self._status_setzen("fertig", self.t("status_gespeichert", pfad=ziel))
+        return True
 
     def palette_speichern(self) -> None:
         if self.ergebnis is None:
@@ -2885,6 +3523,12 @@ class App:
 
     # ------------------------------------------------------------- Ende
     def schliessen(self) -> None:
+        try:
+            if not self._verwerfen_ok():
+                return
+        except Exception:
+            # Sonst ließe sich das Fenster nie mehr schließen.
+            log.exception("Nachfrage vor dem Schließen gescheitert")
         # Ein laufendes Speichern darf das Schließen nicht still abbrechen.
         for faden in self._speicherfaeden:
             faden.join(SPEICHERN_WARTEN_S)

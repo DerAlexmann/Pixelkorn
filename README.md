@@ -87,26 +87,39 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   einfügen.
 - **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
   Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
+- **Rückgängig**: Strg+Z oder ↶ nimmt die letzte Änderung an den Einstellungen zurück, Strg+Y oder
+  ↷ stellt sie wieder her, bis zu 200 Schritte. Ein gezogener Regler zählt als ein Schritt.
+  „Alles zurücksetzen“ stellt alle Einstellungen auf die Vorgaben und lässt sich ebenfalls
+  zurücknehmen. Ein neues Bild beginnt einen neuen Verlauf.
 - **Vorschau**: Original und Ergebnis stehen nebeneinander und zeigen beim Verschieben dieselbe
   Stelle. Unter „Ansicht“ lässt sich auf „Überblenden“ umschalten: eine Fläche, links das Original,
   rechts das Ergebnis, getrennt durch eine Linie mit rundem Griff, die du mit der Maus ziehst; ein
   Doppelklick auf sie setzt sie in die Mitte. Gezoomt wird ganzzahlig über die Auswahl über der
   Vorschau, mit Strg+Plus und Strg+Minus oder mit dem Mausrad um die Stelle unter dem Zeiger;
   Strg+0 passt das Bild ein, ein Doppelklick ins Bild wechselt zwischen Einpassen und Nahansicht.
-  Bei sehr großen Ergebnissen wird der Zoom begrenzt und das angezeigt. Ein neues Bild beginnt
+  Bei sehr großen Ergebnissen bietet die Zoomauswahl nur die Stufen an, die die Vorschau noch
+  zeigen kann; die höchste ist die tatsächlich mögliche. Ein neues Bild beginnt
   wieder eingepasst; die Reglerwerte bleiben.
 - **Rasterlinien**: zeigen auf dem Ergebnis die Pixelgrenzen und auf dem Original das verwendete
   Raster – so siehst du, ob die Zellen die Blöcke der Vorlage treffen. Sie erscheinen ab 4-fachem
   Zoom.
-- **Pipette**: Über dem Bild steht für das Pixel unter dem Zeiger Position, Farbe und ihr Anteil
-  am Ergebnis. Ein Klick hält die Farbe fest und markiert sie in der Farbliste; Ziehen verschiebt
-  die Vorschau.
+- **Pipette**: Der Knopf „Pipette“ über der Vorschau oder die Taste I schaltet sie ein, Esc
+  beendet sie. Eingeschaltet zeigt der Zeiger eine Pipette, und über dem Bild steht für das Pixel
+  darunter Position, Farbe und ihr Anteil am Ergebnis. Ein Klick hält die Farbe fest und markiert
+  sie in der Farbliste. Ziehen verschiebt die Vorschau immer; ohne Pipette bewirkt ein Klick ins
+  Bild nichts.
 - **Farbliste**: rechts neben der Vorschau, alle Farben des Ergebnisses nach Häufigkeit; ein Klick
   auf eine Zeile markiert die Farbe. Die Liste lässt sich über der Vorschau ausblenden.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
-  einen freien Dateinamen vor.
+  einen freien Dateinamen vor. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
+  Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder
+  Abbrechen.
+- **Leeren**: entfernt Vorlage und Ergebnis aus dem Fenster, die Einstellungen bleiben. Das lässt
+  sich nicht rückgängig machen; Pixelkorn fragt deshalb vorher.
 - **Sprache und Farbschema**: Deutsch oder Englisch, hell oder dunkel, oben rechts umschaltbar.
-- **Hilfe**: Jedes Bedienelement erklärt sich in einem Tooltip, wenn der Zeiger kurz darauf ruht.
+- **Hilfe**: Jedes Bedienelement erklärt sich in einem Tooltip, wenn der Zeiger kurz darauf ruht
+  oder man es mit der Tab-Taste ansteuert. Ein Klick irgendwo im Fenster schließt ihn, sonst geht
+  er nach zehn Sekunden von selbst.
 
 Einstellungen und Fenstergröße stehen in `pixelkorn.json` neben dem Programm; ist der Ordner
 schreibgeschützt, im Benutzerordner. Erst beim ersten unerwarteten Fehler entsteht dort auch

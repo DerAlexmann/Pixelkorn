@@ -9,6 +9,7 @@ import logging
 import sys
 import time
 import tkinter as tk
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -32,6 +33,23 @@ def ruhen(wurzel, sekunden):
     while time.monotonic() < ende:
         wurzel.update()
         time.sleep(0.01)
+
+
+@pytest.fixture(autouse=True)
+def nachfragen(ui, monkeypatch):
+    """Modale Fragen würden die Tests anhalten: Stattdessen wird jede Frage notiert und
+    ohne Speichern weitergemacht. Tests der Nachfrage setzen ``antwort`` selbst
+    (None heißt Abbrechen)."""
+    protokoll = {"fragen": [], "antwort": "weiter"}
+
+    def fragen(_app, titel, inhalt, antworten):
+        protokoll["fragen"].append((titel, inhalt, [w for w, _s in antworten]))
+        if protokoll["antwort"] != "weiter":
+            return protokoll["antwort"]
+        return next(w for w, _s in antworten if w in ("verwerfen", "leeren"))
+
+    monkeypatch.setattr(ui.App, "_fragen", fragen)
+    return protokoll
 
 
 @pytest.fixture
@@ -674,17 +692,39 @@ def test_original_wird_aus_der_vorschaukopie_gezeichnet(app, monkeypatch):
 # ----------------------------------------------------------------- Grenzen und Fehlerwege
 
 
-def test_zoom_wird_bei_grossem_ergebnis_begrenzt(app, ui, monkeypatch, vorlage_pfad):
+def test_zoom_bietet_bei_grossem_ergebnis_nur_moegliches_an(app, ui, monkeypatch, vorlage_pfad):
     laden_und_warten(app, vorlage_pfad)  # Ergebnis 4 × 4
-    monkeypatch.setattr(ui, "VORSCHAU_MAX_PIXEL", 64 * 64)
     app.zoom.set("32")
+    monkeypatch.setattr(ui, "VORSCHAU_MAX_PIXEL", 20 * 20)  # erlaubt höchstens 5×
     app._vorschau_zeichnen()
-    assert (app._fotos["ergebnis"].width(), app._fotos["ergebnis"].height()) == (64, 64)
-    assert app.zoom_hinweis.cget("text") == "auf 16× begrenzt"
-    app.zoom.set("8")
-    app._vorschau_zeichnen()
-    assert app._fotos["ergebnis"].width() == 32
+    # Die Wahl rückt auf das Mögliche, und angezeigt wird, was man sieht.
+    assert app.zoom.get() == "5"
+    assert app.zoom_wahl.get() == "5×"
+    assert app._fotos["ergebnis"].width() == 20
+    assert list(app.zoom_wahl.cget("values")) == ["Einpassen", "1×", "2×", "3×", "4×", "5×"]
     assert app.zoom_hinweis.cget("text") == ""
+    app.zoomen(1)  # Strg+Plus und Mausrad stoßen an dieselbe Grenze
+    assert app.zoom.get() == "5"
+    app.zoomen(-1)
+    assert app.zoom.get() == "4"
+    app._zoom_setzen("fit")
+    ansicht = app.ansichten["ergebnis"]
+    _doppelt(ansicht, ansicht.winfo_width() // 2, ansicht.winfo_height() // 2)
+    assert app.zoom.get() == "5"
+    # Ohne Grenze steht wieder alles zur Wahl.
+    monkeypatch.setattr(ui, "VORSCHAU_MAX_PIXEL", 10**9)
+    app._vorschau_zeichnen()
+    assert app.zoom_wahl.cget("values")[-1] == f"{ui.ZOOM_STUFEN[-1]}×"
+    assert app.zoom.get() == "5"
+
+
+def test_zoom_aus_der_liste_waehlen(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    for name, wert in (("8×", "8"), ("Einpassen", "fit")):
+        app.zoom_wahl.set(name)
+        app.zoom_wahl.event_generate("<<ComboboxSelected>>")
+        app.root.update()
+        assert app.zoom.get() == wert
 
 
 def test_ungueltige_eingabe_verwirft_das_alte_ergebnis(app, ui, monkeypatch, vorlage_pfad):
@@ -914,6 +954,7 @@ def test_farbliste_zeigt_farben_mit_anteil(app, vorlage_pfad):
 
 def test_zeiger_zeigt_position_farbe_und_anteil(app, vorlage_pfad):
     laden_und_warten(app, vorlage_pfad)
+    app._pipette_umschalten(True)
     _zoom(app, 8)
     ansicht = app.ansichten["ergebnis"]
     x, y = _fenster(ansicht, _mitte_von(app, 3, 0))
@@ -927,6 +968,7 @@ def test_zeiger_zeigt_position_farbe_und_anteil(app, vorlage_pfad):
 
 def test_klick_haelt_farbe_fest_und_markiert_sie(app, vorlage_pfad):
     laden_und_warten(app, vorlage_pfad)
+    app._pipette_umschalten(True)
     _zoom(app, 8)
     ansicht = app.ansichten["original"]  # auch links: beide liegen deckungsgleich
     _klick(ansicht, _mitte_von(app, 0, 3))
@@ -941,6 +983,7 @@ def test_ziehen_verschiebt_beide_flaechen_ohne_festzuhalten(app, vorlage_pfad):
     app.vars["breite"].set("32")
     laden_und_warten(app, vorlage_pfad)
     _zoom(app, 32)  # 1024 Pixel: größer als die Fläche
+    app._pipette_umschalten(True)  # auch mit Pipette hält Ziehen nichts fest
     links, rechts = app.ansichten["original"], app.ansichten["ergebnis"]
     _klick(rechts, (200, 200), bis=(100, 120))
     assert app._festgehalten is None
@@ -951,6 +994,7 @@ def test_ziehen_verschiebt_beide_flaechen_ohne_festzuhalten(app, vorlage_pfad):
 
 def test_kleine_bewegung_gilt_noch_als_klick(app, ui, vorlage_pfad):
     laden_und_warten(app, vorlage_pfad)
+    app._pipette_umschalten(True)
     _zoom(app, 8)
     x, y = _mitte_von(app, 0, 0)
     _klick(app.ansichten["ergebnis"], (x, y), bis=(x + ui.KLICK_TOLERANZ_PX, y))
@@ -978,6 +1022,7 @@ def test_neue_vorlage_vergisst_die_festgehaltene_farbe(app, vorlage_pfad):
 
 def test_festgehaltene_farbe_verschwindet_mit_ihr_aus_dem_ergebnis(app, vorlage_pfad):
     laden_und_warten(app, vorlage_pfad)
+    app._pipette_umschalten(True)
     app._festhalten((0, 0))
     erstes = app.ergebnis
     app.vars["helligkeit"].set(50)
@@ -987,6 +1032,130 @@ def test_festgehaltene_farbe_verschwindet_mit_ihr_aus_dem_ergebnis(app, vorlage_
     assert (255, 0, 0) not in dict(app.ergebnis.haeufigkeit)
     assert app._festgehalten is None
     assert app.pipette_info.cget("text").startswith("Zeiger über das Bild")
+
+
+# ----------------------------------------------------------------- Pipette als Werkzeug
+
+
+def _ueber(ansicht, punkt):
+    x, y = _fenster(ansicht, punkt)
+    ansicht.event_generate("<Motion>", x=x, y=y)
+    ansicht.update()
+
+
+def test_ohne_pipette_kein_messen_und_kein_festhalten(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    assert not app.pipette.get()
+    ansicht = app.ansichten["ergebnis"]
+    _ueber(ansicht, _mitte_von(app, 3, 0))
+    assert app.pipette_info.cget("text") == ""
+    assert str(ansicht.cget("cursor")) == ""
+    _klick(ansicht, _mitte_von(app, 3, 0))
+    assert app._festgehalten is None
+    # Der Doppelklick zum Zoomen hält ohne Pipette auch nichts fest.
+    _doppelt(ansicht, *_fenster(ansicht, _mitte_von(app, 3, 0)))
+    assert app.zoom.get() != "8"
+    assert app._festgehalten is None
+
+
+def test_ohne_pipette_bleibt_die_markierung_aus_der_farbliste_lesbar(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.farbliste.event_generate("<ButtonRelease-1>", x=20, y=5)
+    app.farbliste.update()
+    assert app.pipette_info.cget("text").startswith("Festgehalten: ")
+
+
+def test_knopf_schaltet_die_pipette_mit_eigenem_zeiger(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    knopf, ansicht = app.pipette_knopf, app.ansichten["ergebnis"]
+    assert knopf.cget("bg") == app.farben["BTN_BG"]
+    knopf.invoke()
+    assert app.pipette.get()
+    assert knopf.cget("bg") == app.farben["ACCENT"]
+    _ueber(ansicht, _mitte_von(app, 3, 0))
+    assert ".cur" in str(ansicht.cget("cursor"))
+    assert app.pipette_info.cget("text").startswith("x 3, y 0 · #00ff00")
+    _ueber(ansicht, (2, 2))  # neben dem Bild: gewöhnlicher Zeiger
+    assert str(ansicht.cget("cursor")) == ""
+    _ueber(ansicht, _mitte_von(app, 3, 0))
+    knopf.invoke()
+    assert not app.pipette.get()
+    assert knopf.cget("bg") == app.farben["BTN_BG"]
+    assert app.pipette_info.cget("text") == ""
+
+
+def test_pipetten_zeiger_auch_aus_ordner_mit_leerzeichen(app, ui, tmp_path, monkeypatch):
+    ordner = tmp_path / "mit Leer zeichen"
+    ordner.mkdir()
+    monkeypatch.setattr(ui.tempfile, "gettempdir", lambda: str(ordner))
+    app._pipette_zeiger_spec = None
+    spec = app._pipette_zeiger()
+    assert "mit Leer zeichen" in spec and ".cur" in spec
+    app.ansichten["ergebnis"].configure(cursor=spec)  # ohne TclError
+
+
+def test_pipetten_zeiger_faellt_hoerbar_aufs_fadenkreuz_zurueck(
+    app, ui, tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setattr(ui.tempfile, "gettempdir", lambda: str(tmp_path / "fehlt" / "auch"))
+    app._pipette_zeiger_spec = None
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert app._pipette_zeiger() == "tcross"
+    assert "Pipetten-Zeiger" in caplog.text
+
+
+def _taste(app, widget, taste):
+    widget.focus_force()
+    app.root.update()
+    widget.event_generate(taste)
+    app.root.update()
+
+
+def test_taste_i_schaltet_und_esc_beendet(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    for taste, an in (
+        ("<KeyPress-i>", True),
+        ("<KeyPress-I>", False),
+        ("<KeyPress-i>", True),
+        ("<Escape>", False),
+        ("<Escape>", False),
+        ("<Control-KeyPress-i>", False),  # Strg+I bleibt frei
+    ):
+        _taste(app, app.root, taste)
+        assert app.pipette.get() is an, taste
+    # Eine feste Auswahlliste nimmt keine Buchstaben an: Dort schaltet I auch.
+    _taste(app, app.zoom_wahl, "<KeyPress-i>")
+    assert app.pipette.get()
+
+
+def test_i_im_zahlfeld_bleibt_ein_buchstabe(app):
+    feld = _sichtbar(app, "TSpinbox")
+    _taste(app, feld, "<KeyPress-i>")
+    assert not app.pipette.get()
+
+
+def test_pipette_ueberdauert_den_neuaufbau(app):
+    app._pipette_umschalten(True)
+    app._thema_setzen("dark")
+    app.root.update()
+    assert app.pipette.get()
+    assert app.pipette_knopf.cget("bg") == app.farben["ACCENT"]
+    assert str(app.pipette_knopf) in app._tipps
+
+
+def test_pipettenknopf_zeigt_beim_ueberfahren_tipp_und_farbe(app):
+    knopf = app.pipette_knopf
+    app._pipette_umschalten(True)
+    knopf.event_generate("<Enter>")
+    app.root.update()
+    assert knopf.cget("bg") == app.farben["ACCENT_DARK"]
+    tipp = _tipp_von(app, knopf)
+    warten(app.root, lambda: tipp.fenster is not None, 3)
+    knopf.event_generate("<Leave>")
+    app.root.update()
+    assert knopf.cget("bg") == app.farben["ACCENT"]
 
 
 def test_farbliste_laesst_sich_ausblenden(app):
@@ -1066,6 +1235,7 @@ def test_trennlinie_laesst_sich_ziehen(app, vorlage_pfad):
     app.ansicht.set("ueberblenden")
     app._ansicht_anwenden()
     _zoom(app, 8)
+    app._pipette_umschalten(True)  # sonst hielte ein Klick ohnehin nichts fest
     ansicht = app.ansichten["ergebnis"]
     lage = app._lage
     start = (lage["x"] + 16, lage["y"] + 5)
@@ -1223,6 +1393,40 @@ def test_tab_taste_zeigt_den_tipp_esc_verbirgt_ihn(app):
     feld.event_generate("<Escape>")
     app.root.update()
     assert tipp.fenster is None
+
+
+def test_fokus_nach_mausklick_zeigt_keinen_tipp_nach_taste_schon(app):
+    # Nach der Wahl aus einer Aufklappliste kehrt der Fokus ins Feld zurück; die
+    # letzte Eingabe war ein Mausklick. Simuliert wird er neben dem Feld, damit sich
+    # die Liste hier nicht öffnet.
+    feld = app.zoom_wahl
+    tipp = _tipp_von(app, feld)
+    app.ansichten["ergebnis"].event_generate("<ButtonPress-1>", x=5, y=5)
+    feld.event_generate("<FocusIn>")
+    ruhen(app.root, 0.8)
+    assert tipp.fenster is None
+    feld.focus_force()
+    feld.event_generate("<KeyPress>", keysym="Shift_L")
+    feld.event_generate("<FocusIn>")
+    warten(app.root, lambda: tipp.fenster is not None, 3)
+    tipp.verbergen()
+
+
+def test_klick_in_die_vorschau_schliesst_jeden_tipp(app):
+    tipp = _tipp_von(app, app.zoom_wahl)
+    tipp.zeigen()
+    assert tipp.fenster is not None
+    app.ansichten["ergebnis"].event_generate("<ButtonPress-1>", x=5, y=5)
+    app.root.update()
+    assert tipp.fenster is None
+
+
+def test_tipp_verschwindet_nach_einer_weile_von_selbst(app, ui, monkeypatch):
+    monkeypatch.setattr(ui, "TIPP_DAUER_MS", 200)
+    tipp = _tipp_von(app, app.zoom_wahl)
+    tipp.zeigen()
+    assert tipp.fenster is not None
+    warten(app.root, lambda: tipp.fenster is None, 3)
 
 
 def test_mit_gedrueckter_maustaste_erscheint_kein_tipp(app):
@@ -1429,6 +1633,7 @@ def test_griff_laesst_sich_neben_der_linie_greifen(app, vorlage_pfad):
     app._ansicht_anwenden()
     ruhen(app.root, 0.3)  # die Fläche wird breiter; ihr Neuzeichnen abwarten
     _zoom(app, 16)
+    app._pipette_umschalten(True)  # sonst hielte ein Klick ohnehin nichts fest
     ansicht = app.ansichten["ergebnis"]
     r = app._px(ui_konstante(app, "TRENNER_GRIFF_PX"))
     fang = app._px(ui_konstante(app, "TRENNER_FANG_PX"))
@@ -1488,6 +1693,7 @@ def test_doppelklick_wechselt_zwischen_einpassen_und_nahansicht(app, vorlage_pfa
     stufe = int(app.zoom.get())
     assert stufe >= ui_konstante(app, "DETAIL_ZOOM")
     assert app.zoom_wahl.get() == f"{stufe}×"
+    assert app._festgehalten is None  # Pipette aus: der erste Klick misst nicht
     # Die angeklickte Stelle bleibt unter dem Zeiger.
     assert _bildstelle(app, ansicht, x, y) == pytest.approx(vorher, abs=1 / 32)
     _doppelt(ansicht, x, y)
@@ -1628,3 +1834,449 @@ def test_mindestgriff_laesst_sich_ueber_die_ganze_strecke_ziehen(app):
         balken.event_generate("<ButtonRelease-1>", x=2, y=0)
     finally:
         fenster.destroy()
+
+
+# ----------------------------------------------------------------- Verlauf, Leeren, Nachfrage
+
+
+@pytest.fixture
+def schnell(ui, monkeypatch):
+    monkeypatch.setattr(ui, "VERLAUF_RUHE_MS", 50)
+
+
+def _gemerkt(app):
+    ruhen(app.root, 0.2)
+
+
+def _knopf_an(knopf):
+    return str(knopf.cget("state")) == "normal"
+
+
+def test_gezogener_regler_ist_ein_schritt(app, schnell):
+    hell = app.vars["helligkeit"]
+    assert not _knopf_an(app.rueckgaengig_knopf)
+    schieber = next(w for w in _alle(app.root) if w.winfo_class() == "TScale")
+    app._klick_irgendwo(SimpleNamespace(widget=schieber))  # der Regler wird gezogen
+    for wert in (110.4, 120.7, 130.2):
+        hell.set(wert)
+        _gemerkt(app)  # länger als die Ruhe – trotzdem kein Schritt
+    assert not app._verlauf.kann_zurueck()
+    app._loslassen_irgendwo()
+    _gemerkt(app)
+    assert app._verlauf.kann_zurueck() and len(app._verlauf.staende) == 2
+    assert _knopf_an(app.rueckgaengig_knopf) and not _knopf_an(app.wiederholen_knopf)
+    app.rueckgaengig()
+    assert app._ganz(hell) == 100
+    assert not _knopf_an(app.rueckgaengig_knopf) and _knopf_an(app.wiederholen_knopf)
+    app.wiederholen()
+    assert app._ganz(hell) == 130
+
+
+def test_maustaste_im_fenster_haelt_den_schritt_auf(app, schnell):
+    schieber = next(w for w in _alle(app.root) if w.winfo_class() == "TScale")
+    schieber.event_generate("<ButtonPress-1>", x=1, y=1)
+    app.vars["helligkeit"].set(140)
+    _gemerkt(app)
+    assert not app._verlauf.kann_zurueck()
+    schieber.event_generate("<ButtonRelease-1>", x=1, y=1)
+    app.vars["helligkeit"].set(140)  # der Regler meldet beim Loslassen seinen Wert
+    _gemerkt(app)
+    assert app._verlauf.kann_zurueck()
+
+
+def test_ruhe_trennt_schritte_und_strg_z_nimmt_auch_das_eben_geaenderte(app, schnell):
+    app.vars["kontrast"].set(80)
+    _gemerkt(app)
+    app.vars["kontrast"].set(60)  # sofort danach, noch nicht festgehalten
+    _taste(app, app.leeren_knopf, "<Control-z>")
+    assert app._ganz(app.vars["kontrast"]) == 80
+    _taste(app, app.leeren_knopf, "<Control-z>")
+    assert app._ganz(app.vars["kontrast"]) == 100
+    _taste(app, app.leeren_knopf, "<Control-y>")
+    assert app._ganz(app.vars["kontrast"]) == 80
+    # Nach dem Zurückgehen entsteht durch die Wiederherstellung kein neuer Schritt.
+    _gemerkt(app)
+    assert app._verlauf.kann_vor()
+
+
+def test_alles_zuruecksetzen_ist_ein_schritt_mit_palette(app, ui, schnell):
+    palette = pk.Palette(np.array([[1, 2, 3], [4, 5, 6]]), [], "Probe")
+    app.palette = palette
+    werte = {
+        "palette_pfad": "probe.gpl",
+        "farben_modus": "palette",
+        "helligkeit": 70,
+        "umriss_farbe": "#ff0000",
+        "skalieren": "8",
+    }
+    for name, wert in werte.items():
+        app.vars[name].set(wert)
+    _gemerkt(app)
+    app.vars["helligkeit"].set(60)
+    _gemerkt(app)
+    app.rueckgaengig()  # jetzt gäbe es etwas zu wiederholen – bis zum Zurücksetzen
+    app.alles_zuruecksetzen()
+    # Sofort ein eigener Schritt: Das Wiederholbare verfällt, ohne auf die Ruhe zu warten.
+    assert app._verlauf.aktuell.palette is None
+    assert not _knopf_an(app.wiederholen_knopf)
+    assert app.werte() == ui.VORGABEN
+    assert app.palette is None
+    assert app.palette_label.cget("text") == app.t("keine_palette")
+    assert app.umriss_muster.cget("bg") == "#000000"
+    app.rueckgaengig()
+    assert {n: app.werte()[n] for n in werte} == werte
+    assert app.palette is palette
+    assert app.umriss_muster.cget("bg") == "#ff0000"
+
+
+def test_neues_bild_beginnt_einen_neuen_verlauf(app, schnell, vorlage_pfad):
+    app.vars["helligkeit"].set(90)
+    _gemerkt(app)
+    assert _knopf_an(app.rueckgaengig_knopf)
+    laden_und_warten(app, vorlage_pfad)
+    assert not app._verlauf.kann_zurueck()
+    assert not _knopf_an(app.rueckgaengig_knopf)
+    assert app._ganz(app.vars["helligkeit"]) == 90  # die Regler bleiben
+
+
+def test_neuaufbau_behaelt_verlauf_und_knopfzustand(app, schnell):
+    app.vars["helligkeit"].set(90)
+    _gemerkt(app)
+    app._sprache_setzen("en")
+    assert _knopf_an(app.rueckgaengig_knopf) and not _knopf_an(app.wiederholen_knopf)
+    app.rueckgaengig()
+    assert app._ganz(app.vars["helligkeit"]) == 100
+
+
+def test_ohne_aenderung_wird_nicht_gefragt(app, nachfragen, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["skalieren"].set("8")  # ändert nur das Speichern, nicht das Ergebnis
+    laden_und_warten(app, vorlage_pfad)
+    assert nachfragen["fragen"] == []
+
+
+def test_geaendertes_ergebnis_fragt_vor_neuem_bild(app, nachfragen, vorlage_pfad, vier_felder):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    nachfragen["antwort"] = None  # Abbrechen
+    app.vorlage_setzen(vier_felder, "andere.png")
+    titel, inhalt, antworten = nachfragen["fragen"][-1]
+    assert titel == "Ergebnis speichern?"
+    assert "felder.png" in inhalt
+    assert antworten == ["speichern", "verwerfen"]
+    assert app.vorlage_name == "felder.png"
+    nachfragen["antwort"] = "verwerfen"
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert app.vorlage_name == "andere.png"
+    assert not app._ungespeichert()
+
+
+def test_nach_dem_speichern_wird_nicht_mehr_gefragt(
+    app, ui, monkeypatch, nachfragen, vorlage_pfad, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "a.png"))
+    app.bild_speichern()
+    warten(app.root, lambda: "Gespeichert" in app.status[1])
+    assert not app._ungespeichert()
+    app.vars["helligkeit"].set(110)
+    assert app._ungespeichert()
+    app.vars["helligkeit"].set(120)  # zurück auf den gespeicherten Stand
+    assert not app._ungespeichert()
+
+
+def test_palette_speichern_gilt_nicht_als_ergebnis_gespeichert(
+    app, ui, monkeypatch, vorlage_pfad, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "a.gpl"))
+    app.palette_speichern()
+    warten(app.root, lambda: "Gespeichert" in app.status[1])
+    assert app._ungespeichert()
+
+
+def test_antwort_speichern_speichert_erst_und_macht_dann_weiter(
+    app, ui, monkeypatch, nachfragen, vorlage_pfad, vier_felder, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    nachfragen["antwort"] = "speichern"
+    ziel = tmp_path / "gerettet.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert ziel.is_file()  # gespeichert, bevor das neue Bild kam
+    assert app.vorlage_name == "andere.png"
+
+
+def test_abgebrochenes_oder_gescheitertes_speichern_haelt_das_bild(
+    app, ui, monkeypatch, nachfragen, vorlage_pfad, vier_felder, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    nachfragen["antwort"] = "speichern"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: "")
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert app.vorlage_name == "felder.png"
+
+    def scheitern(*_a, **_k):
+        raise OSError("Datenträger voll")
+
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "x.png"))
+    monkeypatch.setattr(ui.pk, "png_speichern", scheitern)
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert app.vorlage_name == "felder.png"
+    assert app.status == ("fehler", "Datenträger voll")
+    assert app._ungespeichert()
+
+
+def test_schliessen_fragt_und_abbrechen_laesst_offen(app, nachfragen, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    nachfragen["antwort"] = None
+    app.schliessen()
+    assert not app._geschlossen
+    assert app.root.winfo_exists()
+    assert len(nachfragen["fragen"]) == 1
+
+
+def test_leeren_fragt_und_entfernt_vorlage_und_ergebnis(app, ui, nachfragen, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._festgehalten = (0, 0, 0)
+    app._zoom_setzen("2")
+    nachfragen["antwort"] = None
+    app.leeren()
+    assert nachfragen["fragen"][-1][0] == "Leeren?"
+    assert app.vorlage is not None
+    nachfragen["antwort"] = "leeren"
+    app.leeren()
+    assert app.vorlage is None and app.ergebnis is None and app._festgehalten is None
+    assert app.status == ("leer", ui.TEXTE["status_leer"][0])
+    assert app.vorlage_label.cget("text") == app.t("keine_vorlage")
+    assert app.zoom.get() == "fit"
+    assert app._lage is None and app._anteile == {}
+    assert app.farbliste_titel.cget("text") == app.t("farbliste")
+    app.leeren()  # ohne Vorlage: nichts zu fragen
+    assert len(nachfragen["fragen"]) == 2
+
+
+def test_leeren_mit_geaendertem_ergebnis_fragt_nach_dem_speichern(app, nachfragen, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    app.leeren()
+    assert nachfragen["fragen"][-1][2] == ["speichern", "verwerfen"]
+    assert app.vorlage is None
+
+
+def test_leeren_verwirft_eine_laufende_rechnung(app, zaehler, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    rechnungen = len(zaehler)
+    app.vars["helligkeit"].set(120)
+    app._rechnen_starten()  # die Rechnung läuft schon
+    app.leeren()
+    warten(app.root, lambda: len(zaehler) > rechnungen, 5)
+    ruhen(app.root, 0.6)
+    assert app.ergebnis is None
+    assert app.status[0] == "leer"
+
+
+def test_nachfrage_im_hausstil_mit_tasten(app):
+    ergebnisse, gebremst = [], []
+    for aktion in ("zweite", "esc", "schliessen", "enter"):
+
+        def antworten(aktion=aktion):
+            fenster = app._frage_fenster
+            knoepfe = [w for w in _alle(fenster) if w.winfo_class() == "Button"]
+            assert [k.cget("text") for k in knoepfe] == ["Speichern", "Verwerfen", "Abbrechen"]
+            assert fenster.focus_get() is knoepfe[0]
+            assert knoepfe[0].cget("bg") == app.farben["ACCENT"]
+            if aktion == "zweite":
+                knoepfe[1].invoke()
+            elif aktion == "esc":
+                fenster.event_generate("<Escape>")
+            elif aktion == "schliessen":
+                fenster.tk.call(fenster.protocol("WM_DELETE_WINDOW"))
+            else:
+                knoepfe[0].event_generate("<Return>")
+
+        app.root.after(300, antworten)
+        # Notbremse: Reagiert der Dialog nicht, schließt sie ihn, und der Test wird rot
+        # statt zu hängen.
+        notbremse = app.root.after(
+            5000, lambda a=aktion: (gebremst.append(a), app._frage_fenster.destroy())
+        )
+        ergebnisse.append(
+            app._nachfrage(
+                "Titel",
+                "Frage?",
+                [("speichern", "antwort_speichern"), ("verwerfen", "antwort_verwerfen")],
+            )
+        )
+        app.root.after_cancel(notbremse)
+    assert gebremst == []
+    assert ergebnisse == ["verwerfen", None, None, "speichern"]
+    assert app._frage_fenster is None
+
+
+# ----------------------------------------------------------------- Funde der Prüfung
+
+
+def test_speichern_vor_dem_neuen_ergebnis_gilt_nur_fuer_das_gezeigte_bild(
+    app, ui, monkeypatch, vorlage_pfad, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)  # das neue Ergebnis ist noch nicht da
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "a.png"))
+    assert app.bild_speichern(warten=True)
+    assert app._ungespeichert()  # gespeichert ist das alte Bild, nicht die neuen Regler
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    assert app._ungespeichert()
+
+
+def test_ergebnis_das_nach_weiteren_aenderungen_kommt_gilt_fuer_seinen_auftrag(
+    app, ui, monkeypatch, vorlage_pfad, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    vorher = app.ergebnis
+    app.vars["helligkeit"].set(120)
+    app.root.after_cancel(app._entprellen_id)
+    app._rechnen_starten()  # rechnet für 120 …
+    app.vars["helligkeit"].set(130)  # … während der Regler schon weiter ist
+    app.root.after_cancel(app._entprellen_id)
+    app._entprellen_id = None
+    warten(app.root, lambda: app.ergebnis is not vorher and fertig(app))
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "a.png"))
+    assert app.bild_speichern(warten=True)
+    assert app._ungespeichert()  # gespeichert ist das Bild zu 120
+    app.vars["helligkeit"].set(120)
+    assert not app._ungespeichert()
+
+
+def test_kuerzel_ruhen_bei_offener_nachfrage(app, vorlage_pfad, monkeypatch):
+    laden_und_warten(app, vorlage_pfad)
+    geoeffnet = []
+    monkeypatch.setattr(app, "oeffnen", lambda: geoeffnet.append(1))
+    app.vars["helligkeit"].set(120)
+    app._verlauf_festhalten(sofort=True)
+    gebremst = []
+
+    def tasten():
+        fokus = app._frage_fenster.focus_get()
+        for taste in ("<Control-o>", "<Control-z>"):
+            fokus.event_generate(taste)
+        app.root.update()
+        fokus.event_generate("<Escape>")
+
+    app.root.after(300, tasten)
+    notbremse = app.root.after(5000, lambda: (gebremst.append(1), app._frage_fenster.destroy()))
+    antwort = app._nachfrage("Titel", "Frage?", [("speichern", "antwort_speichern")])
+    app.root.after_cancel(notbremse)
+    assert gebremst == [] and antwort is None
+    assert geoeffnet == [] and app._ganz(app.vars["helligkeit"]) == 120
+    assert app._frage_fenster is None
+    _taste(app, app.leeren_knopf, "<Control-o>")  # danach wirken sie wieder
+    assert geoeffnet == [1]
+
+
+def test_klick_auf_eine_auswahlliste_haelt_keinen_schritt_auf(app, schnell):
+    # Die aufgeklappte Liste meldet ihr Loslassen nicht ans Hauptfenster.
+    app._klick_irgendwo(SimpleNamespace(widget=app.zoom_wahl))
+    assert not app._maus_unten
+    app.vars["helligkeit"].set(120)
+    _gemerkt(app)
+    assert app._verlauf.kann_zurueck() and _knopf_an(app.rueckgaengig_knopf)
+
+
+def test_ohne_ergebnis_wird_nicht_gefragt(app, nachfragen, vorlage_pfad, vier_felder):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    app.ergebnis = None  # etwa nach einer gescheiterten Rechnung
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert nachfragen["fragen"] == []
+    assert app.vorlage_name == "andere.png"
+
+
+def test_verlorene_zeigerdatei_faellt_aufs_fadenkreuz(app, vorlage_pfad, monkeypatch, caplog):
+    laden_und_warten(app, vorlage_pfad)
+    ansicht = app.ansichten["ergebnis"]
+    app.pipette.set(True)
+    app._pipette_zeiger_spec = "@C:/gibt/es/nicht.cur"  # von der Bereinigung gelöscht
+    monkeypatch.setattr(app, "_pixel_bei", lambda _a, _e: (0, 0))
+    with caplog.at_level(logging.ERROR):
+        app._zeiger(ansicht, SimpleNamespace(x=1, y=1))
+    assert str(ansicht.cget("cursor")) == "tcross"
+    assert app._pipette_zeiger_spec == "tcross"
+    assert "Pipetten-Zeiger verloren" in caplog.text
+
+
+def test_schliessen_klappt_auch_wenn_die_nachfrage_scheitert(app, monkeypatch, caplog):
+    def kaputt():
+        raise RuntimeError("Nachfrage kaputt")
+
+    monkeypatch.setattr(app, "_verwerfen_ok", kaputt)
+    monkeypatch.setattr(app.root, "destroy", lambda: None)
+    with caplog.at_level(logging.ERROR):
+        app.schliessen()
+    assert app._geschlossen
+    assert "Nachfrage vor dem Schließen gescheitert" in caplog.text
+
+
+def test_verspaetetes_gespeichert_gilt_nicht_fuer_das_neue_bild(
+    app, nachfragen, vorlage_pfad, vier_felder
+):
+    laden_und_warten(app, vorlage_pfad)
+    alte_vorlage = app.vorlage
+    app.vorlage_setzen(vier_felder, "andere.png")
+    warten(app.root, lambda: fertig(app))
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    # Das Speichern des alten Bildes meldet sich erst jetzt.
+    app._ereignis(("gespeichert", "alt.png", app._stand(), alte_vorlage))
+    assert app._ungespeichert()
+    assert "alt.png" in app.status[1]
+
+
+def test_gescheitertes_speichern_im_hintergrund_bleibt_ungespeichert(
+    app, ui, monkeypatch, vorlage_pfad, tmp_path
+):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+
+    def scheitern(*_a, **_k):
+        raise OSError("Datenträger voll")
+
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(tmp_path / "a.png"))
+    monkeypatch.setattr(ui.pk, "png_speichern", scheitern)
+    app.bild_speichern()
+    warten(app.root, lambda: app.status[0] == "fehler")
+    assert app.status == ("fehler", "Datenträger voll")
+    assert app._ungespeichert()
+
+
+def test_strg_z_nach_palettenwahl_und_strg_y(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    palettendatei = tmp_path / "zwei.hex"
+    palettendatei.write_text("000000\nffffff\n", encoding="utf-8")
+    monkeypatch.setattr(ui.filedialog, "askopenfilename", lambda **_o: str(palettendatei))
+    laden_und_warten(app, vorlage_pfad)
+    app.palette_waehlen()
+    gewaehlt = app.palette
+    app.rueckgaengig()
+    assert app.palette is None
+    assert app.vars["farben_modus"].get() == "anzahl"
+    assert app.palette_label.cget("text") == app.t("keine_palette")
+    app.wiederholen()
+    assert app.palette is gewaehlt
+    assert app.vars["farben_modus"].get() == "palette"
+    assert app.palette_label.cget("text") == "zwei (2 Farben)"
+
+
+def test_leeren_ohne_vorlage_tut_nichts(app, nachfragen):
+    vorher = app.status
+    app.leeren()
+    assert nachfragen["fragen"] == []
+    assert app.status == vorher
