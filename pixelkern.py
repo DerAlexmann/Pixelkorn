@@ -32,6 +32,9 @@ APP_VERSION = "0.0.1"
 # Riesendateien, die sonst vollständig in den Speicher gelesen würden.
 MAX_PALETTENDATEI = 1024 * 1024
 MAX_INDIZIERT = 256
+# Mehr Farben braucht keine Pixel-Art, und jede weitere kostet in der Farbwahl Speicher
+# (Abstände eindeutige Farben × Palette); 1 MiB Text fasst sonst rund 150 000.
+MAX_PALETTENFARBEN = MAX_INDIZIERT
 # Obergrenze für angehängte Nummern (bild_2.png …), damit die Suche endet.
 MAX_NUMMER = 9999
 # Pixel je Rechenstreifen beim Mittelwert: rund 128 MB Zwischenspeicher.
@@ -1174,6 +1177,13 @@ def palette_laden(pfad: str | Path) -> Palette:
         ) from fehler
     except PixelkornFehler as fehler:
         raise PixelkornFehler(f"{pfad}: {fehler}", f"{pfad}: {fehler.englisch}") from fehler
+    if len(palette.farben) > MAX_PALETTENFARBEN:
+        raise PixelkornFehler(
+            f"Die Palette hat {len(palette.farben)} Farben, höchstens {MAX_PALETTENFARBEN} "
+            f"gehen: {pfad}",
+            f"The palette has {len(palette.farben)} colours, at most {MAX_PALETTENFARBEN} "
+            f"are allowed: {pfad}",
+        )
     if not palette.titel:
         palette.titel = pfad.stem
     return palette
@@ -1194,6 +1204,15 @@ def palette_speichern(palette: Palette, pfad: str | Path) -> None:
             f"möglich: {', '.join(PALETTENFORMATE)}.",
             f"Unknown palette format {endung or '(no extension)'}; "
             f"possible: {', '.join(PALETTENFORMATE)}.",
+        )
+    # Sonst entstünde eine Datei, die palette_laden später ablehnt (etwa 256 Farben
+    # aus k-means plus die Umrissfarbe).
+    if len(palette.farben) > MAX_PALETTENFARBEN:
+        raise PixelkornFehler(
+            f"Die Palette hat {len(palette.farben)} Farben; gespeichert werden höchstens "
+            f"{MAX_PALETTENFARBEN}, damit sie sich wieder laden lässt – Farbzahl senken.",
+            f"The palette has {len(palette.farben)} colours; at most {MAX_PALETTENFARBEN} "
+            "are saved so it can be loaded again – lower the number of colours.",
         )
     daten = schreiber[endung](palette)
     sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))

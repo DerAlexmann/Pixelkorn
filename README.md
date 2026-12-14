@@ -17,7 +17,7 @@
   Raster bei Bildern, die nur nach Pixel-Art aussehen (etwa aus einem Bildgenerator).
 - **Vorbereiten**: Helligkeit, Kontrast, Sättigung und Schärfe vor dem Verkleinern anpassen.
 - **Farben begrenzen**: 2 bis 256 Farben per k-means im OKLab-Farbraum oder eine feste
-  Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei.
+  Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei (bis 256 Farben).
 - **Dithering**: Zwischentöne aus Mustern der Palettenfarben mischen – geordnet nach Bayer
   (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente

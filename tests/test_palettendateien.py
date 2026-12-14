@@ -183,3 +183,62 @@ def test_palette_speichern_erhaelt_alte_datei_bei_fehler(tmp_path, monkeypatch):
         pk.palette_speichern(pk.Palette(FARBEN), pfad)
     assert pfad.read_text() == "alt"
     assert [p.name for p in tmp_path.iterdir()] == ["p.hex"]
+
+
+def _farben(anzahl):
+    return pk.Palette(np.array([[i % 256, i // 256, 7] for i in range(anzahl)], np.uint8))
+
+
+@pytest.mark.parametrize("endung", pk.PALETTENFORMATE)
+def test_palette_hoechstens_256_farben(tmp_path, endung, monkeypatch):
+    gerade = tmp_path / f"p256{endung}"
+    pk.palette_speichern(_farben(256), gerade)
+    assert len(pk.palette_laden(gerade).farben) == 256
+    # Eine fremde Datei mit 257 Farben: Das Speichern lässt sie nur ohne Grenze entstehen.
+    monkeypatch.setattr(pk, "MAX_PALETTENFARBEN", 1000)
+    zu_viel = tmp_path / f"p257{endung}"
+    pk.palette_speichern(_farben(257), zu_viel)
+    monkeypatch.setattr(pk, "MAX_PALETTENFARBEN", 256)
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.palette_laden(zu_viel)
+    assert "257 Farben, höchstens 256" in info.value.text("de")
+    assert "257 colours, at most 256" in info.value.text("en")
+
+
+def test_riff_pal_mit_vielen_farben_wird_abgelehnt(tmp_path):
+    farben = 300
+    eintraege = b"".join(bytes((i % 256, i // 256, 7, 0)) for i in range(farben))
+    daten = struct.pack("<HH", 0x300, farben) + eintraege
+    riff = (
+        b"RIFF"
+        + struct.pack("<I", 12 + len(daten))
+        + b"PAL data"
+        + struct.pack("<I", len(daten))
+        + daten
+    )
+    (tmp_path / "riff.pal").write_bytes(riff)
+    with pytest.raises(pk.PixelkornFehler, match="300 Farben"):
+        pk.palette_laden(tmp_path / "riff.pal")
+
+
+@pytest.mark.parametrize("endung", pk.PALETTENFORMATE)
+def test_palette_mit_257_farben_wird_nicht_gespeichert(tmp_path, endung):
+    pfad = tmp_path / f"p{endung}"
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.palette_speichern(_farben(257), pfad)
+    assert "257 Farben" in info.value.text("de") and "257 colours" in info.value.text("en")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_256_farben_plus_umriss_meldet_sich_beim_speichern(tmp_path):
+    # 256 verschiedene Farben in der Mitte, ringsum durchsichtig: Raum für den Umriss.
+    bild = np.zeros((20, 20, 4), np.uint8)
+    bild[2:18, 2:18, 0] = np.arange(256).reshape(16, 16)
+    bild[2:18, 2:18, 1] = 9
+    bild[2:18, 2:18, 3] = 255
+    e = pk.Einstellungen(ziel_breite=20, farben=256, umriss_farbe=(0, 255, 0))
+    _, palette = pk.verarbeiten(bild, e)
+    assert len(palette) == 257
+    with pytest.raises(pk.PixelkornFehler, match="Farbzahl senken"):
+        pk.palette_speichern(pk.Palette(palette), tmp_path / "p.gpl")
+    assert list(tmp_path.iterdir()) == []

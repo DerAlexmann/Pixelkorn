@@ -36,7 +36,8 @@ Farben und Grenzen eines Systems der 80er und 90er.
 7. Export: PNG im echten Raster (auch indiziert) und ganzzahlig vergrößert;
    bei Systemen mit nicht quadratischen Pixeln auch „wie auf dem Bildschirm“
 
-Palettendateien: `.gpl`, `.hex`, `.pal`, `.ase` lesen und schreiben.
+Palettendateien: `.gpl`, `.hex`, `.pal`, `.ase` lesen und schreiben; geladen werden höchstens
+256 Farben (Schutz vor präparierten Dateien, mehr fasst auch kein indiziertes PNG).
 Kontrastprüfung der Palette (Farbpaare ≥ 3:1, Vorgabe aus Akte Lazarus).
 
 ## Fremdcode (Lizenzen am 13.12.2026 geprüft)

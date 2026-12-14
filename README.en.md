@@ -16,7 +16,7 @@
   automatically in images that only look like pixel art (for example from an image generator).
 - **Prepare**: adjust brightness, contrast, saturation and sharpness before downscaling.
 - **Limit colours**: 2 to 256 colours via k-means in the OKLab colour space, or a fixed palette
-  from a `.gpl`, `.hex`, `.pal` or `.ase` file.
+  from a `.gpl`, `.hex`, `.pal` or `.ase` file (up to 256 colours).
 - **Dithering**: mix in-between shades from patterns of the palette colours – ordered after
   Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
