@@ -152,6 +152,20 @@ def test_einstellungen_aus_auto(ui_modul):
         ({"farben": "1"}, "Anzahl Farben: bitte eine ganze Zahl von 2 bis 256", "Number of"),
         ({"farben": "257"}, "Anzahl Farben: bitte", "Number of colours: please"),
         ({"farben_modus": "palette"}, "Feste Palette: bitte erst", "Fixed palette: please"),
+        # Unlesbare Regler kommen als None aus werte() und werden gemeldet.
+        ({"helligkeit": None}, "Helligkeit: bitte eine ganze Zahl von 0 bis", "Brightness: please"),
+        ({"schaerfe": None}, "Schärfe: bitte", "Sharpness: please"),
+        ({"transparenz_an": True, "transparenz": None}, "Harte Transparenz", "Hard transparency"),
+        ({"helligkeit": -1}, "Helligkeit: bitte", "Brightness: please"),
+        ({"kontrast": 10_000}, "Kontrast: bitte", "Contrast: please"),
+        ({"transparenz_an": True, "transparenz": 0}, "Harte Transparenz", "Hard transparency"),
+        ({"transparenz_an": True, "transparenz": 256}, "Harte Transparenz", "Hard transparency"),
+        # Auswahlen und Schalter: None würde sonst still „aus“ oder „auto“.
+        ({"raster_modus": None}, "Eine Einstellung ließ sich nicht", "A setting could not"),
+        ({"verkleinern": None}, "Eine Einstellung", "A setting"),
+        ({"farben_modus": None}, "Eine Einstellung", "A setting"),
+        ({"einzelpixel": None}, "Eine Einstellung", "A setting"),
+        ({"umriss_an": True, "umriss_farbe": None}, "Eine Einstellung", "A setting"),
     ],
 )
 def test_einstellungen_aus_meldet_ungueltiges(ui_modul, aenderungen, deutsch, englisch):
@@ -822,3 +836,18 @@ def test_verlauf_haelt_hoechstens_die_grenze_und_vergisst_die_aeltesten(ui_modul
     assert [s.werte["helligkeit"] for s in v.staende] == [3, 4, 5]
     assert v.aktuell.werte["helligkeit"] == 5
     assert ui_modul.Verlauf(_stand(ui_modul)).groesse == ui_modul.VERLAUF_MAX == 200
+
+
+def test_einstellungen_aus_grenzen_und_abgeschaltetes(ui_modul):
+    hoch = ui_modul.PROZENT_MAX
+    e = ui_modul.einstellungen_aus(
+        _werte(ui_modul, helligkeit=0, kontrast=hoch, transparenz_an=True, transparenz=255), None
+    )
+    assert e.helligkeit == 0 and e.kontrast == hoch / 100 and e.transparenz_schwelle == 255
+    e = ui_modul.einstellungen_aus(_werte(ui_modul, transparenz_an=True, transparenz=1), None)
+    assert e.transparenz_schwelle == 1
+    # Abgeschaltet wird nicht geprüft – auch nicht die Umrissfarbe.
+    e = ui_modul.einstellungen_aus(
+        _werte(ui_modul, transparenz_an=False, transparenz=None, umriss_farbe=None), None
+    )
+    assert e.transparenz_schwelle is None

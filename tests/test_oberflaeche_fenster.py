@@ -803,10 +803,65 @@ def test_fehler_der_rechnung_wird_vor_dem_zeichnen_gemeldet(app, monkeypatch):
     assert app.statuszeile.cget("text") == "Rechnung schief"
 
 
-def test_unlesbarer_regler_faellt_auf_die_vorgabe(app, ui):
+def test_unlesbarer_regler_wird_gemeldet_statt_still_ersetzt(
+    app, ui, monkeypatch, nachfragen, vorlage_pfad
+):
+    laden_und_warten(app, vorlage_pfad)
     app.root.setvar(str(app.vars["helligkeit"]), "kaputt")
     assert app._ganz(app.vars["helligkeit"]) is None
-    assert app.werte()["helligkeit"] == ui.VORGABEN["helligkeit"]
+    assert app.werte()["helligkeit"] is None
+    warten(app.root, lambda: app.status[0] == "fehler")
+    assert app.status[1].startswith("Helligkeit: bitte eine ganze Zahl von 0 bis")
+    assert app.ergebnis is None  # nichts mit falschem Wert zu speichern
+    # In der Einstellungsdatei landet die Vorgabe.
+    gespeichert = {}
+    monkeypatch.setattr(ui, "config_speichern", gespeichert.update)
+    monkeypatch.setattr(app.root, "destroy", lambda: None)
+    app.schliessen()
+    assert gespeichert["werte"]["helligkeit"] == ui.VORGABEN["helligkeit"]
+
+
+def test_erkanntes_raster_gilt_fuer_den_seed_des_auftrags(app, ui, monkeypatch, vorlage_pfad):
+    original = ui.einstellungen_aus
+
+    def mit_seed(werte, palette):
+        e = original(werte, palette)
+        e.seed = 7
+        return e
+
+    monkeypatch.setattr(ui, "einstellungen_aus", mit_seed)
+    app.vars["raster_modus"].set("auto")
+    app.laden(vorlage_pfad)
+    warten(app.root, lambda: fertig(app))
+    # Auch ein Fehlschlag der Erkennung wird gemerkt – unter dem Seed des Auftrags.
+    assert list(app.erkannt_cache) == [7]
+
+
+def test_unlesbarer_regler_laesst_sich_wieder_einstellen(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.root.setvar(str(app.vars["helligkeit"]), "kaputt")
+    warten(app.root, lambda: app.status[0] == "fehler")
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: app.status[0] == "fertig" and app.ergebnis is not None)
+
+
+def test_erkanntes_raster_wird_beim_naechsten_auftrag_wiederverwendet(
+    app, ui, monkeypatch, tmp_path
+):
+    erkannt = []
+    original = ui.pk.raster_erkennen
+
+    def zaehlen(*a, **k):
+        erkannt.append(1)
+        return original(*a, **k)
+
+    monkeypatch.setattr(ui.pk, "raster_erkennen", zaehlen)
+    app.vars["raster_modus"].set("auto")
+    laden_und_warten(app, _bunt_pfad(tmp_path, kante=4))  # klare 4er-Blöcke
+    vorher = app.ergebnis
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: app.ergebnis is not vorher and fertig(app))
+    assert erkannt == [1]  # nur einmal erkannt, beim zweiten Mal aus dem Cache
 
 
 def test_verschwundene_palette_wird_gemeldet(ui, tk_wurzel, tmp_path):

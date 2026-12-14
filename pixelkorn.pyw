@@ -575,6 +575,10 @@ TEXTE: dict[str, tuple[str, str]] = {
         "{feld}: bitte eine ganze Zahl von {unten} bis {oben} eingeben.",
         "{feld}: please enter a whole number from {unten} to {oben}.",
     ),
+    "fehler_unlesbar": (
+        "Eine Einstellung ließ sich nicht lesen – bitte neu wählen oder alles zurücksetzen.",
+        "A setting could not be read – please choose it again or reset all.",
+    ),
     "fehler_block": (
         "Blockgröße: bitte eine Zahl ab 1 eingeben.",
         "Block size: please enter a number of at least 1.",
@@ -714,15 +718,32 @@ def _ganzzahl(werte: dict, name: str, unten: int, oben: int, sprache_feld: str) 
 
 def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellungen:
     """Reglerwerte in Kern-Einstellungen; ungültige Eingaben werden zu PixelkornFehler."""
+    # Auswahlen und Schalter, die immer gelten: None hieße sonst still „aus“ oder „auto“.
+    pflicht = ["raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
+    pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern"]
+    if werte.get("umriss_an"):
+        pflicht.append("umriss_farbe")
+    unlesbar = [name for name in pflicht if werte.get(name) is None]
+    if unlesbar:
+        log.error("Einstellung nicht lesbar: %s", ", ".join(unlesbar))
+        raise pk.PixelkornFehler(text("de", "fehler_unlesbar"), text("en", "fehler_unlesbar"))
     modus = werte["raster_modus"]
+
+    def prozent(name: str) -> float:
+        return _ganzzahl(werte, name, *_BEREICHE[name], name) / 100
+
     e = pk.Einstellungen(
-        helligkeit=werte["helligkeit"] / 100,
-        kontrast=werte["kontrast"] / 100,
-        saettigung=werte["saettigung"] / 100,
-        schaerfe=werte["schaerfe"] / 100,
+        helligkeit=prozent("helligkeit"),
+        kontrast=prozent("kontrast"),
+        saettigung=prozent("saettigung"),
+        schaerfe=prozent("schaerfe"),
         automatisch=modus == "auto",
         verkleinern=None if werte["verkleinern"] == "auto" else werte["verkleinern"],
-        transparenz_schwelle=werte["transparenz"] if werte["transparenz_an"] else None,
+        transparenz_schwelle=(
+            _ganzzahl(werte, "transparenz", *_BEREICHE["transparenz"], "transparenz")
+            if werte["transparenz_an"]
+            else None
+        ),
         einzelpixel=werte["einzelpixel"],
         umriss_erweitern=werte["umriss_erweitern"],
     )
@@ -1485,6 +1506,8 @@ class App:
         # Einstellungen des laufenden Auftrags und des gezeigten Ergebnisses: Gespeichert
         # wird das gezeigte Bild, auch wenn die Regler schon weiter sind.
         self._auftrag_stand: Stand | None = None
+        # Das erkannte Raster gilt für den Seed, mit dem es erkannt wurde.
+        self._auftrag_seed = pk.Einstellungen().seed
         self._ergebnis_stand: Stand | None = None
         # Lage der Trennlinie beim Überblenden, Anteil des sichtbaren Bildteils von links:
         # So bleibt sie beim Zoomen und Verschieben im Blick statt aus dem Bild zu wandern.
@@ -2688,8 +2711,11 @@ class App:
             try:
                 wert = self._ganz(var) if isinstance(var, tk.IntVar) else var.get()
             except tk.TclError:
+                log.warning("Einstellung %s nicht lesbar", name)
                 wert = None
-            werte[name] = VORGABEN[name] if wert is None else wert
+            # None statt Vorgabe: einstellungen_aus meldet es, statt still anders zu rechnen;
+            # beim Speichern der Einstellungsdatei setzt werte_bereinigen die Vorgabe.
+            werte[name] = wert
         return werte
 
     def _rechnen_starten(self) -> None:
@@ -2708,6 +2734,7 @@ class App:
             return
         self._status_setzen("rechnet", self.t("status_rechnet"))
         self._auftrag_stand = self._stand()
+        self._auftrag_seed = e.seed
         self.rechner.auftrag(Auftrag(self.vorlage, e, self.erkannt_cache.get(e.seed)))
 
     def _ergebnis_melden(self, generation: int, ok: bool, ergebnis: object) -> None:
@@ -2752,7 +2779,7 @@ class App:
             self.fehler_zeigen(ereignis[1])
 
     def _ergebnis_uebernehmen(self, ok: bool, inhalt: object) -> None:
-        seed = pk.Einstellungen().seed
+        seed = self._auftrag_seed
         self._fotos.pop("ergebnis", None)
         if not ok:
             if isinstance(inhalt, ErkennungsFehler):
@@ -3538,7 +3565,7 @@ class App:
         self.config.update(
             sprache=self.sprache,
             thema=self.thema,
-            werte=self.werte(),
+            werte=werte_bereinigen(self.werte()),
             geometrie=self.root.geometry(),
             ansicht=self.ansicht.get(),
             rasterlinien=self.rasterlinien.get(),
