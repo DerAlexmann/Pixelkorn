@@ -45,7 +45,7 @@ Kontrastprüfung der Palette (Farbpaare ≥ 3:1, Vorgabe aus Akte Lazarus).
 |---|---|---|
 | Rastererkennung | Hugo-Dz/spritefusion-pixel-snapper (MIT, Rust) | Python-Nachbau mit MIT-Vermerk Hugo Duprez |
 | | Retro-Diffusion/pixel-art-fixer (MIT) | **nicht bündeln**: Detektoren brauchen OpenCV und SciPy; nur Vergleich in der Entwicklung, Ideen nach NumPy |
-| Dithering | hbldh/hitherdither (MIT, Pillow+NumPy) | übernehmen mit Vermerk, um OKLab und NumPy-Beschleunigung erweitern |
+| Dithering | – | selbst geschrieben (Entscheidung 14.12.2026 statt hbldh/hitherdither: Lehrbuchverfahren, gleich in OKLab und vektorisiert, kein Download) |
 | Quantisierung, Aufräumen, Palettendateien | – | selbst schreiben |
 
 Meiden: libimagequant (GPLv3, auch Pillow `Quantize.LIBIMAGEQUANT`), didder
@@ -95,7 +95,7 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 13.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen.
+Stand: 14.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithering.
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
@@ -144,8 +144,20 @@ Stand: 13.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen.
   aus denen das gezeigte Ergebnis gerechnet wurde. Speicheroptionen und das
   Speichern der Palette zählen nicht. „Speichern“ speichert dann sofort und
   macht nur bei Erfolg weiter. Solange der Dialog offen ist, ruhen die Kürzel.
+- **Dithering** (Etappe 4): eigene Karte „5 Dithering“ und `--dithering`/`--dither-staerke`;
+  ersetzt nach der Farbwahl die Zuordnung zur nächsten Farbe, die Palette selbst kommt weiter
+  aus dem unveränderten Bild. Alles in OKLab. Bayer 2/4/8 (Matrix nach Formel) mischt je Farbe
+  die nächste Palettenfarbe mit dem besten Partner aus den acht nächsten; ein Strafmaß für
+  unruhige Muster verhindert, dass ein leichter Farbstich vereinzelte Pixel einer fernen
+  Farbe einstreut.
+  Floyd-Steinberg und Atkinson verteilen den Fehler Front für Front (x + 2y gleich), also
+  vektorisiert und doch gleich dem zeilenweisen Durchgang; die aufgelaufene Farbe bleibt im
+  Bereich von Palette und Ausgangsfarbe. Durchsichtige Pixel nehmen und geben keinen Fehler.
+  Stärke 0 ergibt genau das Bild ohne Dithering.
+  Weil die Fronten nacheinander laufen, lehnt die Fehlerverteilung Ergebnisse mit
+  Breite + 2 × Höhe über 12 290 ab (4096 × 4096 geht noch) und rät zu Bayer.
 - **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
-  Dithering, Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
+  Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
   Bildschirm“.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei

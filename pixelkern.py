@@ -486,6 +486,183 @@ def palette_anwenden(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
+# Schritt 5: Dithering
+#
+# Eigene Umsetzung der Lehrbuchverfahren (Bayer 1973, Floyd-Steinberg 1976,
+# Atkinson) in OKLab, wie die Farbwahl.
+# ---------------------------------------------------------------------------
+
+DITHERING = ("aus", "bayer2", "bayer4", "bayer8", "floyd-steinberg", "atkinson")
+
+# (dy, dx, Gewicht) – Atkinson verteilt absichtlich nur 6/8 des Fehlers.
+_FEHLERKERNE = {
+    "floyd-steinberg": ((0, 1, 7 / 16), (1, -1, 3 / 16), (1, 0, 5 / 16), (1, 1, 1 / 16)),
+    "atkinson": tuple(
+        (dy, dx, 1 / 8) for dy, dx in ((0, 1), (0, 2), (1, -1), (1, 0), (1, 1), (2, 0))
+    ),
+}
+# Paarsuche des geordneten Ditherings: so viele nächste Palettenfarben kommen als
+# Partner in Frage, und so stark zählt die Unruhe eines Musters (Varianz des
+# Mischens) gegen seine Farbtreue – ohne sie streut schon ein leichter Farbstich
+# vereinzelte Pixel einer fernen Palettenfarbe ein.
+_PARTNER = 8
+_MUSTER_GEWICHT = 0.1
+# Die Fehlerverteilung rechnet ihre Fronten (Breite + 2 × Höhe) nacheinander; ein
+# 4096 × 4096 großes Ergebnis hat 12 286. Lange, schmale Ergebnisse (1 × 1 Mio.)
+# bräuchten sonst Minuten.
+MAX_FRONTEN = 3 * 4096
+
+
+def bayer_matrix(n: int) -> np.ndarray:
+    """Schwellen der Bayer-Matrix n × n (n Zweierpotenz) als (Rang + ½) / n², nach Formel."""
+    if n < 1 or n & (n - 1):
+        raise PixelkornFehler(
+            f"Bayer-Matrix braucht eine Zweierpotenz, nicht {n}.",
+            f"A Bayer matrix needs a power of two, not {n}.",
+        )
+    m = np.zeros((1, 1), np.int64)
+    while m.shape[0] < n:
+        m = np.block([[4 * m, 4 * m + 2], [4 * m + 3, 4 * m + 1]])
+    return (m + 0.5) / (n * n)
+
+
+def dithern(
+    bild: np.ndarray, palette: np.ndarray, verfahren: str = "aus", staerke: float = 1.0
+) -> np.ndarray:
+    """Wie ``palette_anwenden``, aber mit Dithering; Deckkraft bleibt.
+
+    ``staerke`` 0–1; bei 0 ist das Ergebnis gleich ``palette_anwenden``. Durchsichtige
+    Pixel (Deckkraft 0) nehmen keinen Fehler an und geben keinen weiter.
+    """
+    _pruefe_bild(bild)
+    _pruefe_palette(palette)
+    if verfahren not in DITHERING:
+        raise PixelkornFehler(
+            f"Unbekanntes Dithering: {verfahren}", f"Unknown dithering: {verfahren}"
+        )
+    if not (math.isfinite(staerke) and 0.0 <= staerke <= 1.0):
+        raise PixelkornFehler(
+            "Die Dithering-Stärke liegt zwischen 0 und 1.",
+            "The dithering strength lies between 0 and 1.",
+        )
+    if verfahren == "aus":
+        return palette_anwenden(bild, palette)
+    farben, inverse = _rgb_eindeutig(bild[..., :3])
+    lab = srgb_zu_oklab(farben)
+    pal_lab = srgb_zu_oklab(palette)
+    form = bild.shape[:2]
+    sichtbar = bild[..., 3] > 0
+    # Durchsichtige Pixel bekommen wie bei ``palette_anwenden`` die nächste Farbe.
+    naechste = _abstand2(lab, pal_lab).argmin(1)[inverse].reshape(form)
+    if verfahren.startswith("bayer"):
+        index = _geordnet(lab, inverse, pal_lab, form, int(verfahren[5:]), staerke)
+        index = np.where(sichtbar, index, naechste)
+    else:
+        fronten = form[1] + 2 * form[0] - 2
+        if fronten > MAX_FRONTEN:
+            raise PixelkornFehler(
+                f"Für {verfahren} ist das Ergebnis zu lang ({form[1]} × {form[0]} Pixel; "
+                f"Breite + 2 × Höhe höchstens {MAX_FRONTEN + 2}) – Bayer wählen oder "
+                "kleiner rechnen.",
+                f"The result is too long for {verfahren} ({form[1]} × {form[0]} pixels; "
+                f"width + 2 × height at most {MAX_FRONTEN + 2}) – choose Bayer or "
+                "make it smaller.",
+            )
+        index = _fehler_verteilen(
+            lab[inverse].reshape(form + (3,)),
+            sichtbar,
+            pal_lab,
+            _FEHLERKERNE[verfahren],
+            staerke,
+            naechste,
+        )
+    return np.concatenate([palette[index], bild[..., 3:4]], axis=-1)
+
+
+def _geordnet(
+    lab: np.ndarray,
+    inverse: np.ndarray,
+    pal_lab: np.ndarray,
+    form: tuple[int, int],
+    n: int,
+    staerke: float,
+) -> np.ndarray:
+    """Je Farbe die nächste Palettenfarbe a und den besten Partner b samt Mischanteil t;
+    die Bayer-Schwelle wählt je Pixel a oder b. Weil a die nächste Farbe ist, ergibt die
+    Schwelle ½ (Stärke 0) genau ``palette_anwenden``."""
+    abstand = _abstand2(lab, pal_lab)
+    a = abstand.argmin(1)
+    if len(pal_lab) > _PARTNER:
+        # Nur die nächsten Partner zählen; ihre Reihenfolge ist gleich, die beste gewinnt.
+        partner = np.argpartition(abstand, _PARTNER - 1, axis=1)[:, :_PARTNER]
+    else:
+        partner = np.broadcast_to(np.arange(len(pal_lab)), abstand.shape)
+    pa = pal_lab[a]
+    bester_b = a.copy()
+    bestes_t = np.zeros(len(lab))
+    beste_kosten = abstand[np.arange(len(lab)), a]
+    for spalte in partner.T:
+        strecke = pal_lab[spalte] - pa
+        laenge2 = (strecke**2).sum(1)
+        t = np.clip(((lab - pa) * strecke).sum(1) / np.maximum(laenge2, 1e-12), 0.0, 1.0)
+        rest = lab - (pa + t[:, None] * strecke)
+        kosten = (rest**2).sum(1) + _MUSTER_GEWICHT * t * (1 - t) * laenge2
+        besser = kosten < beste_kosten
+        bester_b[besser] = spalte[besser]
+        bestes_t[besser] = t[besser]
+        beste_kosten[besser] = kosten[besser]
+    h, w = form
+    matrix = bayer_matrix(n)
+    schwelle = 0.5 + (np.tile(matrix, (-(-h // n), -(-w // n)))[:h, :w] - 0.5) * staerke
+    t_pixel = bestes_t[inverse].reshape(form)
+    return np.where(t_pixel > schwelle, bester_b[inverse].reshape(form), a[inverse].reshape(form))
+
+
+def _fehler_verteilen(
+    lab: np.ndarray,
+    sichtbar: np.ndarray,
+    pal_lab: np.ndarray,
+    kern: tuple[tuple[int, int, float], ...],
+    staerke: float,
+    vorbelegt: np.ndarray,
+) -> np.ndarray:
+    """Fehlerverteilung in OKLab, Front für Front statt Pixel für Pixel.
+
+    Alle Kerne geben den Fehler nur an Pixel mit größerem x + 2y weiter; die Pixel einer
+    Front x + 2y = t hängen also nicht voneinander ab, und NumPy rechnet sie gemeinsam.
+    Das Ergebnis gleicht dem zeilenweisen Durchgang. Die aufgelaufene Farbe wird auf den
+    Bereich von Palette und Ausgangsfarbe begrenzt, damit sich kein Fehler aufschaukelt.
+    Unsichtbare Pixel behalten ihren Eintrag aus ``vorbelegt``.
+    """
+    h, w = sichtbar.shape
+    flach = lab.reshape(-1, 3).copy()
+    unten = np.minimum(flach, pal_lab.min(0))
+    oben = np.maximum(flach, pal_lab.max(0))
+    sichtbar_flach = sichtbar.ravel()
+    index = vorbelegt.ravel().copy()
+    ys, xs = np.divmod(np.arange(h * w), w)
+    front = xs + 2 * ys
+    ordnung = np.argsort(front, kind="stable")
+    grenzen = np.searchsorted(front[ordnung], np.arange(front.max() + 2))
+    for t in range(front.max() + 1):
+        teil = ordnung[grenzen[t] : grenzen[t + 1]]
+        teil = teil[sichtbar_flach[teil]]
+        if not len(teil):
+            continue
+        farbe = np.clip(flach[teil], unten[teil], oben[teil])
+        k = _abstand2(farbe, pal_lab).argmin(1)
+        index[teil] = k
+        fehler = (farbe - pal_lab[k]) * staerke
+        y, x = ys[teil], xs[teil]
+        for dy, dx, gewicht in kern:
+            ny, nx = y + dy, x + dx
+            ok = (ny < h) & (nx >= 0) & (nx < w)
+            # Je Versatz trifft jede Quelle ein anderes Ziel; += ist hier also eindeutig.
+            flach[ny[ok] * w + nx[ok]] += fehler[ok] * gewicht
+    return index.reshape(h, w)
+
+
+# ---------------------------------------------------------------------------
 # Schritt 2b: Rastererkennung für Pseudo-Pixel-Bilder
 #
 # Nachbau des Verfahrens aus spritefusion-pixel-snapper (MIT, Copyright (c) 2025
@@ -1193,6 +1370,8 @@ class Einstellungen:
     kontrast: float = 1.0
     saettigung: float = 1.0
     schaerfe: float = 1.0
+    dithering: str = "aus"
+    dither_staerke: float = 1.0
 
 
 def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None) -> Raster:
@@ -1242,7 +1421,7 @@ def verarbeiten(
             "The result has no visible pixels – lower the transparency threshold?",
         )
     palette = e.palette if e.palette is not None else kmeans_palette(klein, e.farben, e.seed)
-    klein = palette_anwenden(klein, palette)
+    klein = dithern(klein, palette, e.dithering, e.dither_staerke)
     if e.einzelpixel:
         klein = einzelpixel_entfernen(klein)
     if e.umriss_farbe is not None:
@@ -1346,6 +1525,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     farben.add_argument("--palette", type=Path, help="feste Palette (.gpl/.hex/.pal/.ase)")
     p.add_argument("--seed", type=int, default=0, help="Startwert für k-means")
+    p.add_argument("--dithering", choices=DITHERING, default="aus", help="Vorgabe: aus")
+    p.add_argument(
+        "--dither-staerke",
+        type=_zahl_im_bereich(0, 100),
+        default=100,
+        metavar="PROZENT",
+        help="Stärke des Ditherings in Prozent (Vorgabe 100)",
+    )
     p.add_argument(
         "--transparenz",
         type=_zahl_im_bereich(1, 255),
@@ -1432,6 +1619,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             kontrast=args.kontrast,
             saettigung=args.saettigung,
             schaerfe=args.schaerfe,
+            dithering=args.dithering,
+            dither_staerke=args.dither_staerke / 100,
         )
     except PixelkornFehler as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)

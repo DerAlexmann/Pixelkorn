@@ -280,6 +280,15 @@ TEXTE: dict[str, tuple[str, str]] = {
     "palette_waehlen": ("Palette wählen …", "Choose palette …"),
     "keine_palette": ("keine gewählt", "none chosen"),
     "palette_info": ("{name} ({anzahl} Farben)", "{name} ({anzahl} colours)"),
+    "karte_dithering": ("5  Dithering", "5  Dithering"),
+    "dithering": ("Verfahren", "Method"),
+    "dithering_aus": ("Aus", "Off"),
+    "dithering_bayer2": ("Bayer 2 × 2", "Bayer 2 × 2"),
+    "dithering_bayer4": ("Bayer 4 × 4", "Bayer 4 × 4"),
+    "dithering_bayer8": ("Bayer 8 × 8", "Bayer 8 × 8"),
+    "dithering_floyd-steinberg": ("Floyd-Steinberg", "Floyd-Steinberg"),
+    "dithering_atkinson": ("Atkinson", "Atkinson"),
+    "dither_staerke": ("Stärke", "Strength"),
     "karte_aufraeumen": ("6  Aufräumen", "6  Clean up"),
     "transparenz": ("Harte Transparenz ab Deckkraft", "Hard transparency from opacity"),
     "einzelpixel": ("Einzelpixel entfernen", "Remove single pixels"),
@@ -378,6 +387,20 @@ TEXTE: dict[str, tuple[str, str]] = {
     "tipp_palette_waehlen": (
         "Eine Palettendatei öffnen (GPL, HEX, PAL oder ASE).",
         "Open a palette file (GPL, HEX, PAL or ASE).",
+    ),
+    "tipp_dithering": (
+        "Mischt Zwischentöne, die die Palette nicht hat, aus Mustern ihrer Farben. Bayer "
+        "setzt ein gleichmäßiges Raster (2, 4 oder 8 Pixel groß), Floyd-Steinberg und "
+        "Atkinson streuen die Pixel; Atkinson wirkt heller und kontrastreicher. "
+        "„Einzelpixel entfernen“ glättet die Muster wieder.",
+        "Mixes in-between shades the palette lacks from patterns of its colours. Bayer "
+        "lays an even grid (2, 4 or 8 pixels large), Floyd-Steinberg and Atkinson scatter "
+        "the pixels; Atkinson looks brighter and more contrasty. "
+        "“Remove single pixels” smooths the patterns away again.",
+    ),
+    "tipp_dither_staerke": (
+        "Wie stark gemischt wird (0 bis 100 %). Bei 0 % gibt es kein Muster.",
+        "How strongly colours are mixed (0 to 100 %). At 0 % there is no pattern.",
     ),
     "tipp_transparenz": (
         "Halb durchsichtige Pixel werden ganz durchsichtig oder ganz deckend – Pixel-Art "
@@ -661,6 +684,8 @@ VORGABEN: dict[str, object] = {
     "farben_modus": "anzahl",
     "farben": "16",
     "palette_pfad": "",
+    "dithering": "aus",
+    "dither_staerke": 100,
     "transparenz_an": False,
     "transparenz": 128,
     "einzelpixel": False,
@@ -675,6 +700,7 @@ _AUSWAHL = {
     "raster_modus": RASTER_MODI,
     "verkleinern": VERKLEINERN_MODI,
     "farben_modus": FARBEN_MODI,
+    "dithering": pk.DITHERING,
 }
 _BEREICHE = {
     "helligkeit": (0, PROZENT_MAX),
@@ -682,6 +708,7 @@ _BEREICHE = {
     "saettigung": (0, PROZENT_MAX),
     "schaerfe": (0, PROZENT_MAX),
     "transparenz": (1, 255),
+    "dither_staerke": (0, 100),
 }
 
 
@@ -728,6 +755,9 @@ def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellung
         log.error("Einstellung nicht lesbar: %s", ", ".join(unlesbar))
         raise pk.PixelkornFehler(text("de", "fehler_unlesbar"), text("en", "fehler_unlesbar"))
     modus = werte["raster_modus"]
+    if werte["dithering"] not in pk.DITHERING:
+        log.error("Unbekanntes Dithering: %r", werte["dithering"])
+        raise pk.PixelkornFehler(text("de", "fehler_unlesbar"), text("en", "fehler_unlesbar"))
 
     def prozent(name: str) -> float:
         return _ganzzahl(werte, name, *_BEREICHE[name], name) / 100
@@ -746,7 +776,10 @@ def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellung
         ),
         einzelpixel=werte["einzelpixel"],
         umriss_erweitern=werte["umriss_erweitern"],
+        dithering=werte["dithering"],
     )
+    if e.dithering != "aus":
+        e.dither_staerke = prozent("dither_staerke")
     if modus == "breite":
         e.ziel_breite = _ganzzahl(werte, "breite", 1, 4096, "breite")
     elif modus == "hoehe":
@@ -1848,6 +1881,7 @@ class App:
         self._karte_raster(karten)
         self._karte_verkleinern(karten)
         self._karte_farben(karten)
+        self._karte_dithering(karten)
         self._karte_aufraeumen(karten)
         self._karte_speichern(karten)
         # Bei Windows-Skalierung über 100 % wächst die Schrift, feste Pixel nicht:
@@ -2095,7 +2129,7 @@ class App:
         )
         self.vorlage_label.pack(fill="x", pady=(6, 0))
 
-    def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> None:
+    def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> ttk.Scale:
         f = self.farben
         zeile = self._zeile(eltern)
         titel = self._beschriftung(zeile, name)
@@ -2115,6 +2149,7 @@ class App:
         schieber = ttk.Scale(eltern, from_=unten, to=oben, orient="horizontal", variable=var)
         schieber.pack(fill="x", pady=(0, 4))
         self._tipp(name, titel, schieber)
+        return schieber
 
     def _ganz(self, var: tk.Variable) -> int | None:
         # ttk.Scale schreibt Kommazahlen in die Variable; IntVar.get() würde sie
@@ -2205,6 +2240,32 @@ class App:
         )
         self.palette_label.pack(fill="x", pady=(4, 0))
         self._palette_zeigen()
+
+    def _karte_dithering(self, eltern) -> None:
+        innen = self._karte(eltern, "karte_dithering")
+        zeile = self._zeile(innen)
+        self._tipp("dithering", self._beschriftung(zeile, "dithering"))
+        var = self.vars["dithering"]
+        namen = {v: self.t(f"dithering_{v}") for v in pk.DITHERING}
+        verfahren_von = {name: v for v, name in namen.items()}
+        wahl = ttk.Combobox(
+            zeile, values=list(namen.values()), state="readonly", width=16, font=FONT_SMALL
+        )
+        wahl.pack(side="right")
+        self._tipp("dithering", wahl)
+        wahl.bind("<<ComboboxSelected>>", lambda _e: var.set(verfahren_von[wahl.get()]))
+        schieber = self._schieber(innen, "dither_staerke", 0, 100)
+
+        def zeigen(*_a):
+            # Auch Rückgängig und Zurücksetzen schreiben die Variable: Anzeige folgt ihr.
+            wert = var.get()
+            wahl.set(namen.get(wert, ""))
+            schieber.state(["disabled" if wert == "aus" else "!disabled"])
+
+        zeigen()
+        spur = var.trace_add("write", zeigen)
+        wahl.bind("<Destroy>", lambda _e: var.trace_remove("write", spur))
+        self.dither_wahl, self.dither_schieber = wahl, schieber
 
     def _karte_aufraeumen(self, eltern) -> None:
         innen = self._karte(eltern, "karte_aufraeumen")

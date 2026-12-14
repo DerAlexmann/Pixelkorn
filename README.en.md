@@ -17,13 +17,15 @@
 - **Prepare**: adjust brightness, contrast, saturation and sharpness before downscaling.
 - **Limit colours**: 2 to 256 colours via k-means in the OKLab colour space, or a fixed palette
   from a `.gpl`, `.hex`, `.pal` or `.ase` file.
+- **Dithering**: mix in-between shades from patterns of the palette colours – ordered after
+  Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
 - **Window and command line**: a window with a preview of source and result, plus a command
   line for single images and batches.
 
-Planned are, among other things, dithering and the palettes and limits of systems from the
+Planned are, among other things, the palettes and limits of systems from the
 1980s and 1990s (see [docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
@@ -62,10 +64,11 @@ py -3 pixelkorn.pyw
 py -3 pixelkern.py foto.jpg --breite 64 --farben 16
 py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
+py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
 ```
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
-`--indiziert` indexed). Without `-o` the result is saved next to the source as
+`--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as
 `<name>_pixelkorn.png`; existing files are not overwritten but get `_2`, `_3` and so on.
 `py -3 pixelkern.py --help` lists all options.
 

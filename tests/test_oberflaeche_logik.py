@@ -81,6 +81,13 @@ def test_werte_bereinigen_behaelt_gueltiges(ui_modul):
         ("umriss_farbe", "rot"),
         ("umriss_farbe", "#12345"),
         ("breite", 64),
+        ("dithering", "bayer16"),
+        ("dithering", None),
+        ("dither_staerke", 101),
+        ("dither_staerke", -1),
+        ("dither_staerke", "50"),
+        ("dither_staerke", 50.0),
+        ("dither_staerke", True),
     ],
 )
 def test_werte_bereinigen_ersetzt_ungueltiges(ui_modul, name, wert):
@@ -166,6 +173,11 @@ def test_einstellungen_aus_auto(ui_modul):
         ({"farben_modus": None}, "Eine Einstellung", "A setting"),
         ({"einzelpixel": None}, "Eine Einstellung", "A setting"),
         ({"umriss_an": True, "umriss_farbe": None}, "Eine Einstellung", "A setting"),
+        ({"dithering": None}, "Eine Einstellung", "A setting"),
+        ({"dithering": "bayer16"}, "Eine Einstellung", "A setting"),
+        ({"dithering": "atkinson", "dither_staerke": None}, "Stärke: bitte eine", "Strength:"),
+        ({"dithering": "bayer2", "dither_staerke": 101}, "Stärke: bitte", "Strength: please"),
+        ({"dithering": "bayer2", "dither_staerke": -1}, "Stärke: bitte", "Strength: please"),
     ],
 )
 def test_einstellungen_aus_meldet_ungueltiges(ui_modul, aenderungen, deutsch, englisch):
@@ -851,3 +863,26 @@ def test_einstellungen_aus_grenzen_und_abgeschaltetes(ui_modul):
         _werte(ui_modul, transparenz_an=False, transparenz=None, umriss_farbe=None), None
     )
     assert e.transparenz_schwelle is None
+
+
+@pytest.mark.parametrize("verfahren", ["bayer2", "bayer4", "bayer8", "floyd-steinberg", "atkinson"])
+def test_einstellungen_aus_dithering(ui_modul, verfahren):
+    e = ui_modul.einstellungen_aus(_werte(ui_modul, dithering=verfahren, dither_staerke=35), None)
+    assert (e.dithering, e.dither_staerke) == (verfahren, 0.35)
+    for grenze in (0, 100):
+        e = ui_modul.einstellungen_aus(
+            _werte(ui_modul, dithering=verfahren, dither_staerke=grenze), None
+        )
+        assert e.dither_staerke == grenze / 100
+
+
+def test_dithering_vorgabe_aus_und_staerke_dann_ungeprueft(ui_modul):
+    e = ui_modul.einstellungen_aus(_werte(ui_modul), None)
+    assert (e.dithering, e.dither_staerke) == ("aus", 1.0)
+    e = ui_modul.einstellungen_aus(_werte(ui_modul, dither_staerke=None), None)
+    assert e.dithering == "aus"
+    assert ui_modul.werte_bereinigen({"dithering": "atkinson", "dither_staerke": 0}) == {
+        **ui_modul.VORGABEN,
+        "dithering": "atkinson",
+        "dither_staerke": 0,
+    }

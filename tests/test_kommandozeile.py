@@ -150,6 +150,10 @@ def test_fehlende_palettendatei(vorlage, tmp_path, capsys):
         ["--breite", "4", "--umriss", "12345"],
         ["--breite", "4", "--umriss", "gggggg"],
         ["--breite", "4", "--transparenz", "0"],
+        ["--breite", "4", "--dithering", "bayer16"],
+        ["--breite", "4", "--dither-staerke", "101"],
+        ["--breite", "4", "--dither-staerke", "-1"],
+        ["--breite", "4", "--dither-staerke", "0.5"],
     ],
 )
 def test_ungueltige_argumente(vorlage, argumente):
@@ -372,3 +376,28 @@ def test_auto_ohne_raster_meldet_fehler_und_speichert_nichts(tmp_path, capsys):
     assert pk.main([str(tmp_path / "foto.png"), "--auto"]) == 1
     assert "Kein Raster erkannt" in capsys.readouterr().err
     assert not (tmp_path / "foto_pixelkorn.png").exists()
+
+
+@pytest.mark.parametrize(
+    ("argumente", "erwartet"),
+    [
+        ([], ("aus", 1.0)),
+        (["--dithering", "atkinson"], ("atkinson", 1.0)),
+        (["--dithering", "bayer4", "--dither-staerke", "35"], ("bayer4", 0.35)),
+        (["--dithering", "floyd-steinberg", "--dither-staerke", "0"], ("floyd-steinberg", 0.0)),
+    ],
+)
+def test_dithering_wird_durchgereicht(vorlage, tmp_path, monkeypatch, argumente, erwartet):
+    gesehen = []
+    echt = pk.dithern
+    monkeypatch.setattr(
+        pk,
+        "dithern",
+        lambda bild, palette, verfahren, staerke: (
+            gesehen.append((verfahren, staerke)) or echt(bild, palette, verfahren, staerke)
+        ),
+    )
+    ziel = tmp_path / "a.png"
+    assert pk.main([str(vorlage), "--breite", "4", "-o", str(ziel), *argumente]) == 0
+    assert gesehen == [erwartet]
+    assert ziel.exists()

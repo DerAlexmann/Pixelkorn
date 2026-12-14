@@ -2335,3 +2335,64 @@ def test_leeren_ohne_vorlage_tut_nichts(app, nachfragen):
     app.leeren()
     assert nachfragen["fragen"] == []
     assert app.status == vorher
+
+
+# ----------------------------------------------------------------- Dithering
+
+
+def test_dithering_auswahl_setzt_verfahren_und_schaltet_staerke(app):
+    wahl, schieber = app.dither_wahl, app.dither_schieber
+    assert list(app.root.tk.splitlist(wahl.cget("values"))) == [
+        "Aus", "Bayer 2 × 2", "Bayer 4 × 4", "Bayer 8 × 8", "Floyd-Steinberg", "Atkinson"
+    ]  # fmt: skip
+    assert wahl.get() == "Aus" and schieber.instate(["disabled"])
+    wahl.set("Atkinson")
+    wahl.event_generate("<<ComboboxSelected>>")
+    assert app.vars["dithering"].get() == "atkinson"
+    assert not schieber.instate(["disabled"])
+    # Von außen gesetzt (Rückgängig, Zurücksetzen): Anzeige und Schieber folgen.
+    app.vars["dithering"].set("bayer4")
+    assert wahl.get() == "Bayer 4 × 4"
+    app.vars["dithering"].set("aus")
+    assert wahl.get() == "Aus" and schieber.instate(["disabled"])
+
+
+def test_dithering_geht_in_die_rechnung(app, zaehler, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["dithering"].set("bayer2")
+    app.vars["dither_staerke"].set(40)
+    warten(app.root, lambda: zaehler[-1].einstellungen.dithering == "bayer2" and fertig(app))
+    e = zaehler[-1].einstellungen
+    assert (e.dithering, e.dither_staerke) == ("bayer2", 0.4)
+    assert app.status[0] == "fertig"
+
+
+def test_dithering_ist_rueckgaengig_zu_machen(app, schnell):
+    app.vars["dithering"].set("floyd-steinberg")
+    _gemerkt(app)
+    app.rueckgaengig()
+    assert app.vars["dithering"].get() == "aus"
+    assert app.dither_wahl.get() == "Aus" and app.dither_schieber.instate(["disabled"])
+    app.wiederholen()
+    assert app.dither_wahl.get() == "Floyd-Steinberg"
+
+
+def test_dithering_nach_neuaufbau_englisch_ohne_alte_verknuepfung(app):
+    var = app.vars["dithering"]
+    var.set("atkinson")
+    vorher = len(var.trace_info())
+    app._sprache_setzen("en")
+    app.root.update()
+    assert len(var.trace_info()) == vorher
+    assert app.dither_wahl.get() == "Atkinson"
+    var.set("aus")
+    assert app.dither_wahl.get() == "Off" and app.dither_schieber.instate(["disabled"])
+
+
+def test_alles_zuruecksetzen_stellt_dithering_ab(app, schnell):
+    app.vars["dithering"].set("bayer8")
+    app.vars["dither_staerke"].set(30)
+    _gemerkt(app)
+    app.alles_zuruecksetzen()
+    assert (app.vars["dithering"].get(), app._ganz(app.vars["dither_staerke"])) == ("aus", 100)
+    assert app.dither_wahl.get() == "Aus" and app.dither_schieber.instate(["disabled"])

@@ -18,6 +18,8 @@
 - **Vorbereiten**: Helligkeit, Kontrast, Sättigung und Schärfe vor dem Verkleinern anpassen.
 - **Farben begrenzen**: 2 bis 256 Farben per k-means im OKLab-Farbraum oder eine feste
   Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei.
+- **Dithering**: Zwischentöne aus Mustern der Palettenfarben mischen – geordnet nach Bayer
+  (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
   Kanten hart machen.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
@@ -25,7 +27,7 @@
 - **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
   eine Kommandozeile für einzelne Bilder und Stapel.
 
-Geplant sind unter anderem Dithering und die Paletten und Grenzen von Systemen der 80er und
+Geplant sind unter anderem die Paletten und Grenzen von Systemen der 80er und
 90er Jahre (siehe [docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
@@ -64,6 +66,7 @@ py -3 pixelkorn.pyw
 py -3 pixelkern.py foto.jpg --breite 64 --farben 16
 py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
+py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
 ```
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
