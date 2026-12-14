@@ -95,7 +95,7 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 13.12.2026, Etappen 1, 2 und 3a abgeschlossen.
+Stand: 13.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen.
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
@@ -114,7 +114,21 @@ Stand: 13.12.2026, Etappen 1, 2 und 3a abgeschlossen.
   werden verworfen, das erkannte Raster je Vorlage zwischengespeichert. Fehler
   erscheinen in der Statuszeile, Unerwartetes zusätzlich in
   `pixelkorn_fehler.log`.
-- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus), alles aus 3b,
+- **Vorschau** (3b): Ansicht „Nebeneinander“ (beide Flächen verschieben sich
+  gemeinsam) oder „Überblenden“ mit ziehbarer Trennlinie; Rasterlinien auf dem
+  Ergebnis (Pixelgrenzen) und dem Original (verwendetes Raster aus
+  `raster_waehlen`) ab 4 Bildschirmpixeln je Zelle; Pipette beim Überfahren,
+  Klick hält die Farbe fest; ausblendbare Farbliste nach Häufigkeit. Bei
+  erweitertem Umriss liegt das Original um den Rand versetzt, damit beide
+  Zelle für Zelle übereinanderliegen. Ansicht, Rasterlinien und Farbliste
+  stehen in `pixelkorn.json`.
+- **Bedienung** (nach 3b): Tooltips an allen Bedienelementen; schmale eigene
+  Rollbalken statt ttk (schneller beim Ziehen der Fenstergröße, folgen dem
+  Farbschema); Trennlinie als Bruchteil des sichtbaren Bildteils mit rundem
+  Griff, Doppelklick setzt sie in die Mitte; Zoom mit dem Mausrad um den
+  Zeiger, Doppelklick Einpassen ↔ Nahansicht, Strg+0; ein neues Bild setzt die
+  Ansicht zurück, die Regler bleiben.
+- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
   Dithering, Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
   Bildschirm“.
 

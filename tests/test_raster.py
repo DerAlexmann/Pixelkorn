@@ -60,3 +60,30 @@ def test_blockgroesse_muss_positiv_sein(block):
 def test_blockgroesse_muss_endlich_und_mindestens_eins_sein(block):
     with pytest.raises(pk.PixelkornFehler, match="ab 1"):
         pk.raster_aus_blockgroesse(10, 10, block)
+
+
+# ----------------------------------------------------------------- Rasterwahl
+
+
+def test_raster_waehlen_nach_blockgroesse_und_zielbreite():
+    bild = np.zeros((20, 30, 4), np.uint8)
+    block = pk.raster_waehlen(bild, pk.Einstellungen(block=10))
+    assert (block.spalten, block.zeilen) == (3, 2)
+    ziel = pk.raster_waehlen(bild, pk.Einstellungen(ziel_breite=6))
+    assert (ziel.spalten, ziel.kanten_x[-1], ziel.kanten_y[-1]) == (6, 30, 20)
+
+
+def test_raster_waehlen_nutzt_erkanntes_nur_bei_automatik(monkeypatch):
+    bild = np.zeros((20, 20, 4), np.uint8)
+    gemerkt = pk.raster_aus_blockgroesse(20, 20, 5)
+    monkeypatch.setattr(pk, "raster_erkennen", lambda *_a: pytest.fail("erneut erkannt"))
+    assert pk.raster_waehlen(bild, pk.Einstellungen(automatisch=True), gemerkt) is gemerkt
+    fest = pk.raster_waehlen(bild, pk.Einstellungen(block=10), gemerkt)
+    assert fest.spalten == 2
+
+
+def test_raster_waehlen_weist_automatik_mit_fester_groesse_ab():
+    with pytest.raises(pk.PixelkornFehler, match="schließen sich aus"):
+        pk.raster_waehlen(
+            np.zeros((8, 8, 4), np.uint8), pk.Einstellungen(automatisch=True, block=2)
+        )

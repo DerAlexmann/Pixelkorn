@@ -4,9 +4,11 @@ Ohne Bildschirm werden diese Tests übersprungen; mit PIXELKORN_UI_PFLICHT=1
 (z. B. in CI) wird daraus ein Fehler.
 """
 
+import itertools
 import logging
 import sys
 import time
+import tkinter as tk
 
 import numpy as np
 import pytest
@@ -655,13 +657,13 @@ def test_ablage_wird_beim_schliessen_geloest(ui, tk_wurzel):
 
 def test_original_wird_aus_der_vorschaukopie_gezeichnet(app, monkeypatch):
     gezeigt = {}
-    echt = app._bild_zeigen
+    echt = app._foto
 
     def merken(name, bild, groesse, verfahren):
         gezeigt[name] = bild
-        echt(name, bild, groesse, verfahren)
+        return echt(name, bild, groesse, verfahren)
 
-    monkeypatch.setattr(app, "_bild_zeigen", merken)
+    monkeypatch.setattr(app, "_foto", merken)
     gross = np.full((4100, 8, 4), 255, np.uint8)
     app.vorlage_setzen(gross, "hoch")
     assert gezeigt["original"].shape == (2050, 4, 4)
@@ -824,3 +826,805 @@ def test_unlesbare_ablage_wird_gemeldet(ui, tk_wurzel, monkeypatch, vorlage_pfad
         assert app.statuszeile.cget("text") == "Die abgelegten Dateien ließen sich nicht lesen."
     finally:
         app.schliessen()
+
+
+# ----------------------------------------------------------------- Vorschau (Etappe 3b)
+
+
+def _zoom(app, faktor):
+    app.zoom.set(str(faktor))
+    app._vorschau_zeichnen()
+    app.root.update()
+
+
+def _mitte_von(app, spalte, zeile):
+    """Leinwandpunkt in der Mitte eines Ergebnispixels."""
+    lage = app._lage
+    return (
+        lage["x"] + spalte * lage["faktor"] + lage["faktor"] // 2,
+        lage["y"] + zeile * lage["faktor"] + lage["faktor"] // 2,
+    )
+
+
+def _fenster(ansicht, punkt):
+    """Leinwandpunkt → Fensterkoordinaten, wie ein Mausereignis sie liefert."""
+    return round(punkt[0] - ansicht.canvasx(0)), round(punkt[1] - ansicht.canvasy(0))
+
+
+# Tk erkennt Doppelklicks an den Zeitstempeln; ohne eigene hätten alle Ereignisse
+# dieselbe Zeit, und jeder zweite Klick wäre ein Doppelklick.
+_uhr = itertools.count(1_000_000, 1_000)
+
+
+def _klick(ansicht, punkt, bis=None):
+    """Drücken, wahlweise Ziehen, Loslassen – Punkte in Leinwandkoordinaten."""
+    zeit = next(_uhr)
+    x, y = _fenster(ansicht, punkt)
+    ansicht.event_generate("<ButtonPress-1>", x=x, y=y, time=zeit)
+    if bis is not None:
+        x, y = _fenster(ansicht, bis)
+        ansicht.event_generate("<B1-Motion>", x=x, y=y, state=0x100, time=zeit + 10)
+    ansicht.event_generate("<ButtonRelease-1>", x=x, y=y, time=zeit + 20)
+    ansicht.update()
+
+
+def _linien(ansicht):
+    return [ansicht.coords(i) for i in ansicht.find_withtag("raster")]
+
+
+def _bunt_pfad(tmp_path, zellen=16, kante=2):
+    """Lauter verschiedene Farben: eine je Zelle."""
+    bild = np.zeros((zellen * kante, zellen * kante, 4), np.uint8)
+    bild[..., 3] = 255
+    for y in range(zellen):
+        for x in range(zellen):
+            bild[y * kante : (y + 1) * kante, x * kante : (x + 1) * kante, :3] = (
+                x * 16,
+                y * 16,
+                77,
+            )
+    pfad = tmp_path / "bunt.png"
+    pk.png_speichern(bild, pfad)
+    return pfad
+
+
+def _ungleich_pfad(tmp_path):
+    """10 Pixel breit: Bei 3 Spalten werden die Zellen ungleich (3/4 Pixel)."""
+    bild = np.zeros((10, 10, 4), np.uint8)
+    bild[..., 3] = 255
+    bild[..., 0] = np.arange(10, dtype=np.uint8)[None, :] * 25
+    pfad = tmp_path / "ungleich.png"
+    pk.png_speichern(bild, pfad)
+    return pfad
+
+
+def test_farbliste_zeigt_farben_mit_anteil(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    liste = app.farbliste
+    texte = [liste.itemcget(i, "text") for i in liste.find_all() if liste.type(i) == "text"]
+    assert sorted(t for t in texte if t.startswith("#")) == [
+        "#0000ff",
+        "#00ff00",
+        "#ff0000",
+        "#ffffff",
+    ]
+    assert texte.count("25,0 %") == 4
+    assert app.farbliste_titel.cget("text") == "4 Farben"
+
+
+def test_zeiger_zeigt_position_farbe_und_anteil(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    ansicht = app.ansichten["ergebnis"]
+    x, y = _fenster(ansicht, _mitte_von(app, 3, 0))
+    ansicht.event_generate("<Motion>", x=x, y=y)
+    ansicht.update()
+    assert app.pipette_info.cget("text") == "x 3, y 0 · #00ff00 · RGB 0, 255, 0 · 25,0 %"
+    ansicht.event_generate("<Leave>")
+    ansicht.update()
+    assert app.pipette_info.cget("text").startswith("Zeiger über das Bild")
+
+
+def test_klick_haelt_farbe_fest_und_markiert_sie(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    ansicht = app.ansichten["original"]  # auch links: beide liegen deckungsgleich
+    _klick(ansicht, _mitte_von(app, 0, 3))
+    assert app._festgehalten == (0, 0, 255)
+    assert app.pipette_info.cget("text") == "Festgehalten: #0000ff · RGB 0, 0, 255 · 25,0 %"
+    assert app.farbliste.find_withtag("markierung")
+    _klick(ansicht, (2, 2))  # neben dem Bild: aufheben
+    assert app._festgehalten is None and not app.farbliste.find_withtag("markierung")
+
+
+def test_ziehen_verschiebt_beide_flaechen_ohne_festzuhalten(app, vorlage_pfad):
+    app.vars["breite"].set("32")
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 32)  # 1024 Pixel: größer als die Fläche
+    links, rechts = app.ansichten["original"], app.ansichten["ergebnis"]
+    _klick(rechts, (200, 200), bis=(100, 120))
+    assert app._festgehalten is None
+    assert rechts.xview()[0] > 0 and rechts.yview()[0] > 0
+    # Gleiche Stelle oben links; die Flächen können 1 px verschieden breit sein.
+    assert links.xview()[0] == rechts.xview()[0] and links.yview()[0] == rechts.yview()[0]
+
+
+def test_kleine_bewegung_gilt_noch_als_klick(app, ui, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    x, y = _mitte_von(app, 0, 0)
+    _klick(app.ansichten["ergebnis"], (x, y), bis=(x + ui.KLICK_TOLERANZ_PX, y))
+    assert app._festgehalten == (255, 0, 0)
+
+
+def test_klick_in_die_farbliste_markiert_und_hebt_wieder_auf(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    liste = app.farbliste
+    erste = app.ergebnis.haeufigkeit[0][0]
+    for erwartet in (erste, None):
+        liste.event_generate("<ButtonRelease-1>", x=20, y=5)
+        liste.update()
+        assert app._festgehalten == erwartet
+
+
+def test_neue_vorlage_vergisst_die_festgehaltene_farbe(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._festhalten((0, 0))
+    assert app._festgehalten == (255, 0, 0)
+    # Dieselbe Vorlage noch einmal: Rot gibt es weiter, gemerkt bleibt es trotzdem nicht.
+    laden_und_warten(app, vorlage_pfad)
+    assert app._festgehalten is None
+
+
+def test_festgehaltene_farbe_verschwindet_mit_ihr_aus_dem_ergebnis(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._festhalten((0, 0))
+    erstes = app.ergebnis
+    app.vars["helligkeit"].set(50)
+    warten(
+        app.root, lambda: fertig(app) and app.ergebnis is not None and app.ergebnis is not erstes
+    )
+    assert (255, 0, 0) not in dict(app.ergebnis.haeufigkeit)
+    assert app._festgehalten is None
+    assert app.pipette_info.cget("text").startswith("Zeiger über das Bild")
+
+
+def test_farbliste_laesst_sich_ausblenden(app):
+    assert app.farbliste_rahmen.winfo_ismapped()
+    app.farbliste_zeigen.set(False)
+    app._farbliste_umschalten()
+    app.root.update()
+    assert not app.farbliste_rahmen.winfo_ismapped()
+
+
+def test_mausrad_rollt_die_farbliste(app, vorlage_pfad, tmp_path):
+    app.vars["breite"].set("16")
+    app.vars["farben"].set("256")
+    laden_und_warten(app, _bunt_pfad(tmp_path))
+    assert len(app.ergebnis.haeufigkeit) == 256
+    vorher = app.farbliste.yview()[0]
+    _drehen(app, app.farbliste, app.farbliste)
+    assert app.farbliste.yview()[0] > vorher
+
+
+def test_rasterlinien_auf_beiden_flaechen_deckungsgleich(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.rasterlinien.set(True)
+    _zoom(app, 8)
+    links, rechts = _linien(app.ansichten["original"]), _linien(app.ansichten["ergebnis"])
+    assert len(rechts) == 2 * (4 + 1)
+    assert links == rechts
+    lage = app._lage
+    senkrecht = sorted(c[0] for c in rechts if c[0] == c[2])
+    assert senkrecht == [lage["x"] + 8 * i for i in range(5)]
+
+
+def test_rasterlinien_zeigen_das_raster_der_vorlage(app, tmp_path):
+    app.vars["breite"].set("3")
+    laden_und_warten(app, _ungleich_pfad(tmp_path))
+    app.rasterlinien.set(True)
+    _zoom(app, 32)
+    raster = app.ergebnis.raster
+    lage = app._lage
+    senkrecht = sorted({c[0] for c in _linien(app.ansichten["original"]) if c[0] == c[2]})
+    erwartet = [round(lage["x"] + k * 3 * 32 / 10) for k in raster.kanten_x]
+    assert senkrecht == erwartet
+    # Die Zellen der Vorlage sind ungleich breit – sonst prüfte der Test nichts.
+    assert erwartet != [lage["x"] + 32 * i for i in range(4)]
+
+
+def test_rasterlinien_erst_ab_mindestzoom_und_nur_eingeschaltet(app, ui, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, ui.RASTER_MIN_PX)
+    assert not _linien(app.ansichten["ergebnis"])  # ausgeschaltet
+    app.rasterlinien.set(True)
+    _zoom(app, ui.RASTER_MIN_PX)
+    assert _linien(app.ansichten["ergebnis"])
+    _zoom(app, ui.RASTER_MIN_PX - 1)
+    assert not _linien(app.ansichten["ergebnis"])
+    assert app.zoom_hinweis.cget("text") == f"Rasterlinien ab {ui.RASTER_MIN_PX}×"
+
+
+def test_ueberblenden_zeigt_eine_flaeche_mit_trennlinie(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 8)
+    assert not app.ansichten["original"].winfo_ismapped()
+    ansicht = app.ansichten["ergebnis"]
+    lage = app._lage
+    (linie,) = ansicht.find_withtag("trennlinie")
+    assert ansicht.coords(linie)[0] == lage["x"] + 16
+    # Rechts der Linie liegt der Ausschnitt des Ergebnisses, links nur das Original.
+    rechts = app._fotos["ergebnis_rechts"]
+    assert (rechts.width(), rechts.height()) == (16, 32)
+    assert rechts.get(0, 0) == (0, 255, 0)
+
+
+def test_trennlinie_laesst_sich_ziehen(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 8)
+    ansicht = app.ansichten["ergebnis"]
+    lage = app._lage
+    start = (lage["x"] + 16, lage["y"] + 5)
+    _klick(ansicht, start, bis=(lage["x"] + 8, lage["y"] + 5))
+    assert app._trenner == 0.25
+    assert app._festgehalten is None
+    assert ansicht.coords(ansicht.find_withtag("trennlinie")[0])[0] == lage["x"] + 8
+    # Fern von Linie und Griff verschiebt Ziehen das Bild und lässt die Linie stehen.
+    weit = (lage["x"] + lage["groesse"][0] + 40, lage["y"] + 5)
+    _klick(ansicht, weit, bis=(lage["x"] - 50, lage["y"] + 5))
+    assert app._trenner == 0.25
+    _klick(ansicht, (lage["x"] + 8, lage["y"] + 5), bis=(lage["x"] + 500, lage["y"] + 5))
+    assert app._trenner == 1.0
+    # Ganz rechts bleibt nur die Linie mit Griff, kein Ergebnisausschnitt.
+    teile = ansicht.find_withtag("trenner")
+    assert "image" not in {ansicht.type(i) for i in teile}
+
+
+def test_ueberblenden_zeichnet_rasterlinien_je_seite(app, tmp_path):
+    app.vars["breite"].set("3")
+    laden_und_warten(app, _ungleich_pfad(tmp_path))
+    app.rasterlinien.set(True)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 32)
+    lage = app._lage
+    trenner = app._trenner_x()
+    senkrecht = sorted({c[0] for c in _linien(app.ansichten["ergebnis"]) if c[0] == c[2]})
+    vorlage = [round(lage["x"] + k * 3 * 32 / 10) for k in app.ergebnis.raster.kanten_x]
+    ergebnis = [lage["x"] + 32 * i for i in range(4)]
+    links = {k for k in vorlage if k <= trenner}
+    rechts = {k for k in ergebnis if k >= trenner}
+    assert senkrecht == sorted(links | rechts)
+    assert links != {k for k in ergebnis if k <= trenner}
+
+
+def test_umriss_erweitern_haelt_original_und_ergebnis_deckungsgleich(app, vorlage_pfad):
+    app.vars["umriss_an"].set(True)
+    app.vars["umriss_erweitern"].set(True)
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    lage = app._lage
+    assert app.ergebnis.bild.shape[:2] == (6, 6)
+    assert lage["original"] == (lage["x"] + 8, lage["y"] + 8, 4, 4)
+    assert app._fotos["original"].width() == 32
+
+
+def test_ansicht_raster_und_farbliste_ueberleben_den_neustart(ui, tk_wurzel):
+    erste = ui.App(tk_wurzel, ablage_aktiv=False)
+    erste.ansicht.set("ueberblenden")
+    erste.rasterlinien.set(True)
+    erste.farbliste_zeigen.set(False)
+    erste.schliessen()
+    gespeichert = ui.config_laden()
+    assert (gespeichert["ansicht"], gespeichert["rasterlinien"], gespeichert["farbliste"]) == (
+        "ueberblenden",
+        True,
+        False,
+    )
+
+    import tkinter as tk
+
+    wurzel = tk.Tk()
+    try:
+        zweite = ui.App(wurzel, ablage_aktiv=False)
+        assert zweite.ansicht.get() == "ueberblenden"
+        assert zweite.rasterlinien.get() is True
+        assert zweite.farbliste_zeigen.get() is False
+        assert zweite.ansicht_wahl.get() == "Überblenden"
+    finally:
+        wurzel.destroy()
+
+
+@pytest.mark.parametrize("ansicht", ["kaputt", 3, None])
+def test_unbekannte_ansicht_faellt_auf_nebeneinander(ui, tk_wurzel, ansicht):
+    ui.config_speichern({"ansicht": ansicht, "rasterlinien": "ja", "farbliste": 0})
+    app = ui.App(tk_wurzel, ablage_aktiv=False)
+    assert app.ansicht.get() == "nebeneinander"
+    assert app.rasterlinien.get() is False
+    assert app.farbliste_zeigen.get() is True
+
+
+# --------------------------------------------------------------- Tooltips
+
+_BEDIENELEMENTE = {"Button", "TCheckbutton", "TRadiobutton", "TCombobox", "TSpinbox", "TScale"}
+
+
+def _alle(widget):
+    yield widget
+    for kind in widget.winfo_children():
+        yield from _alle(kind)
+
+
+def _tipp_von(app, widget):
+    return app._tipps[str(widget)]
+
+
+def _tipp_text(tipp):
+    return tipp.fenster.winfo_children()[0].cget("text")
+
+
+def test_jedes_bedienelement_hat_einen_tipp(app):
+    ohne = [
+        f"{w.winfo_class()} {w}"
+        for w in _alle(app.root)
+        if w.winfo_class() in _BEDIENELEMENTE and str(w) not in app._tipps
+    ]
+    assert ohne == []
+    # Auch Beschriftungen neben Reglern erklären, was der Regler tut.
+    assert len(app._tipps) > 40
+
+
+def test_tipp_erscheint_nach_kurzer_ruhe_und_geht_beim_verlassen(app, ui):
+    knopf = next(w for w in _alle(app.root) if w.winfo_class() == "Button")
+    tipp = _tipp_von(app, knopf)
+    knopf.event_generate("<Enter>")
+    app.root.update()
+    assert tipp.fenster is None
+    warten(app.root, lambda: tipp.fenster is not None, 3)
+    assert _tipp_text(tipp) == ui.TEXTE["tipp_oeffnen"][0]
+    # Unter dem Element, nicht darauf: Sonst verdeckt er, worauf man zeigt.
+    assert tipp.fenster.winfo_rooty() >= knopf.winfo_rooty() + knopf.winfo_height()
+    knopf.event_generate("<Leave>")
+    app.root.update()
+    assert tipp.fenster is None
+
+
+def test_tipp_bricht_lange_texte_um(app, ui):
+    tipp = next(t for t in app._tipps.values() if t.inhalt == ui.TEXTE["tipp_indiziert"][0])
+    tipp.zeigen()
+    app.root.update()
+    assert tipp.fenster.winfo_width() <= app._px(ui.TIPP_BREITE_PX) + app._px(40)
+    assert tipp.fenster.winfo_height() > 3 * app._px(16)
+    tipp.verbergen()
+
+
+def test_klick_verbirgt_den_tipp_und_der_fokus_danach_ruft_ihn_nicht(app):
+    feld = next(w for w in _alle(app.root) if w.winfo_class() == "TSpinbox")
+    tipp = _tipp_von(app, feld)
+    tipp.zeigen()
+    feld.event_generate("<ButtonPress-1>")
+    app.root.update()
+    assert tipp.fenster is None
+    feld.event_generate("<FocusIn>")
+    ruhen(app.root, 0.8)
+    assert tipp.fenster is None
+
+
+def test_tab_taste_zeigt_den_tipp_esc_verbirgt_ihn(app):
+    feld = next(w for w in _alle(app.root) if w.winfo_class() == "TSpinbox")
+    tipp = _tipp_von(app, feld)
+    # Tasten gehen an das Element mit dem Fokus – wie nach der Tab-Taste.
+    feld.focus_force()
+    warten(app.root, lambda: tipp.fenster is not None, 3)
+    feld.event_generate("<Escape>")
+    app.root.update()
+    assert tipp.fenster is None
+
+
+def test_mit_gedrueckter_maustaste_erscheint_kein_tipp(app):
+    schieber = next(w for w in _alle(app.root) if w.winfo_class() == "TScale")
+    tipp = _tipp_von(app, schieber)
+    schieber.event_generate("<Enter>", state=0x100)
+    ruhen(app.root, 0.8)
+    assert tipp.fenster is None
+
+
+def test_tipp_folgt_sprache_und_farbschema(app, ui):
+    app._thema_setzen("dark")
+    app._sprache_setzen("en")
+    knopf = next(w for w in _alle(app.root) if w.winfo_class() == "Button")
+    tipp = _tipp_von(app, knopf)
+    tipp.zeigen()
+    beschriftung = tipp.fenster.winfo_children()[0]
+    assert beschriftung.cget("text") == ui.TEXTE["tipp_oeffnen"][1]
+    assert beschriftung.cget("bg") == ui.THEMES["dark"]["CARD"]
+    tipp.verbergen()
+
+
+def test_offener_tipp_verschwindet_beim_neuaufbau(app):
+    knopf = next(w for w in _alle(app.root) if w.winfo_class() == "Button")
+    tipp = _tipp_von(app, knopf)
+    tipp.zeigen()
+    fenster = tipp.fenster
+    app._thema_setzen("dark")
+    app.root.update()
+    assert not fenster.winfo_exists()
+    assert tipp.fenster is None
+    # Nur die neuen Elemente haben Tipps; die alten sind mit dem Abbau vergessen.
+    assert all(t.widget.winfo_exists() for t in app._tipps.values())
+
+
+# ----------------------------------------------------------------- Rollbalken
+
+
+def _balken_von(app, leinwand):
+    return next(b for b in app._rollbalken_liste if b.leinwand is leinwand)
+
+
+def _volle_farbliste(app, tmp_path):
+    app.vars["breite"].set("16")
+    app.vars["farben"].set("256")
+    laden_und_warten(app, _bunt_pfad(tmp_path))
+    app.root.update()
+    return _balken_von(app, app.farbliste)
+
+
+def test_keine_ttk_rollbalken_mehr(app):
+    assert not [w for w in _alle(app.root) if w.winfo_class() == "TScrollbar"]
+    assert {b.leinwand for b in app._rollbalken_liste} == {app._rollspalte, app.farbliste}
+
+
+def test_rollbalken_zeigt_griff_nur_bei_ueberlauf(app, tmp_path):
+    balken = _balken_von(app, app.farbliste)
+    app.root.update()
+    assert balken.griff() is None
+    assert not balken.find_withtag("griff")
+    balken = _volle_farbliste(app, tmp_path)
+    oben, unten = balken.griff()
+    assert oben == 0
+    assert 0 < unten < balken.winfo_height()
+    (griff,) = balken.find_withtag("griff")
+    assert balken.itemcget(griff, "fill") == app.farben["MUTED"]
+
+
+def test_rollbalken_folgt_der_leinwand(app, tmp_path):
+    balken = _volle_farbliste(app, tmp_path)
+    app.farbliste.yview_moveto(1.0)
+    app.root.update()
+    oben, unten = balken.griff()
+    assert unten == pytest.approx(balken.winfo_height())
+    assert oben > 0
+    (griff,) = balken.find_withtag("griff")
+    assert balken.coords(griff)[1::2] == pytest.approx([oben, unten])
+
+
+def test_klick_neben_den_griff_blaettert(app, tmp_path):
+    balken = _volle_farbliste(app, tmp_path)
+    oben, unten = balken.griff()
+    hoehe_sichtbar = app.farbliste.yview()[1] - app.farbliste.yview()[0]
+    balken.event_generate("<ButtonPress-1>", x=2, y=balken.winfo_height() - 2)
+    balken.event_generate("<ButtonRelease-1>", x=2, y=balken.winfo_height() - 2)
+    app.root.update()
+    assert app.farbliste.yview()[0] == pytest.approx(hoehe_sichtbar, abs=0.02)
+    neu = balken.griff()
+    balken.event_generate("<ButtonPress-1>", x=2, y=1)
+    app.root.update()
+    assert app.farbliste.yview()[0] == 0
+    assert balken.griff()[0] < neu[0]
+
+
+def test_griff_ziehen_rollt_und_leuchtet(app, tmp_path):
+    balken = _volle_farbliste(app, tmp_path)
+    oben, unten = balken.griff()
+    mitte = round((oben + unten) / 2)
+    balken.event_generate("<ButtonPress-1>", x=2, y=mitte)
+    app.root.update()
+    (griff,) = balken.find_withtag("griff")
+    assert balken.itemcget(griff, "fill") == app.farben["ACCENT"]
+    balken.event_generate("<B1-Motion>", x=2, y=balken.winfo_height() + 50, state=0x100)
+    app.root.update()
+    assert app.farbliste.yview()[1] == pytest.approx(1.0)
+    balken.event_generate("<ButtonRelease-1>", x=2, y=balken.winfo_height())
+    app.root.update()
+    (griff,) = balken.find_withtag("griff")
+    assert balken.itemcget(griff, "fill") == app.farben["MUTED"]
+
+
+def test_mausrad_ueber_dem_rollbalken_rollt(app, tmp_path):
+    balken = _volle_farbliste(app, tmp_path)
+    _drehen(app, balken, balken)
+    assert app.farbliste.yview()[0] > 0
+
+
+def test_rollbalken_folgt_dem_farbschema(app, tmp_path):
+    _volle_farbliste(app, tmp_path)
+    app._thema_setzen("dark")
+    app.root.update()
+    balken = _balken_von(app, app.farbliste)
+    assert balken.cget("bg") == app.farben["BG"]
+    (griff,) = balken.find_withtag("griff")
+    assert balken.itemcget(griff, "fill") == app.farben["MUTED"]
+
+
+def test_farbliste_zeichnet_nur_bei_neuer_breite_neu(app, monkeypatch):
+    aufrufe = []
+    monkeypatch.setattr(app, "_farbliste_zeichnen", lambda: aufrufe.append(1))
+
+    class Groesse:
+        def __init__(self, breite, hoehe):
+            self.width, self.height = breite, hoehe
+
+    app._liste_breite = None
+    app._farbliste_breite(Groesse(200, 300))
+    app._farbliste_breite(Groesse(200, 500))
+    assert len(aufrufe) == 1
+    app._farbliste_breite(Groesse(220, 500))
+    assert len(aufrufe) == 2
+
+
+# ----------------------------------------------------------------- Trennlinie und Zoom
+
+
+def _gross_ueberblendet(app, vorlage_pfad):
+    """Ergebnis 32 × 32 bei Zoom 32: viel breiter als die Ansicht."""
+    app.vars["breite"].set("32")
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    ruhen(app.root, 0.3)  # die Fläche wird breiter; ihr Neuzeichnen abwarten
+    _zoom(app, 32)
+    return app.ansichten["ergebnis"]
+
+
+def _sichtbar_x(ansicht):
+    return ansicht.canvasx(0), ansicht.canvasx(ansicht.winfo_width())
+
+
+def test_trennlinie_bleibt_beim_verschieben_im_blick(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    for anteil in (0.0, 0.4, 1.0):
+        ansicht.xview_moveto(anteil)
+        app._gleichlauf(ansicht)
+        app._trenner_zeichnen()
+        app.root.update()
+        links, rechts = _sichtbar_x(ansicht)
+        (linie,) = ansicht.find_withtag("trennlinie")
+        assert ansicht.coords(linie)[0] == pytest.approx((links + rechts) / 2, abs=1)
+
+
+def test_trennlinie_beim_ziehen_des_bildes_mitgefuehrt(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    lage = app._lage
+    start = (lage["x"] + 40, lage["y"] + 40)
+    _klick(ansicht, start, bis=(lage["x"] + 400, lage["y"] + 40))
+    links, rechts = _sichtbar_x(ansicht)
+    (linie,) = ansicht.find_withtag("trennlinie")
+    assert ansicht.coords(linie)[0] == pytest.approx((links + rechts) / 2, abs=1)
+
+
+def test_trennlinie_hat_runden_griff_in_der_sichtbaren_mitte(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    teile = ansicht.find_withtag("griff")
+    kreis = [i for i in teile if ansicht.type(i) == "oval"][-1]  # der innere, obenauf
+    assert sum(ansicht.type(i) == "polygon" for i in teile) == 2
+    x0, y0, x1, y1 = ansicht.coords(kreis)
+    assert (x0 + x1) / 2 == pytest.approx(app._trenner_x())
+    oben, unten = ansicht.canvasy(0), ansicht.canvasy(ansicht.winfo_height())
+    assert (y0 + y1) / 2 == pytest.approx((oben + unten) / 2, abs=1)
+    assert x1 - x0 == 2 * app._px(ui_konstante(app, "TRENNER_GRIFF_PX"))
+
+
+def ui_konstante(app, name):
+    return getattr(sys.modules[type(app).__module__], name)
+
+
+def test_griff_laesst_sich_neben_der_linie_greifen(app, vorlage_pfad):
+    app.vars["breite"].set("4")
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    ruhen(app.root, 0.3)  # die Fläche wird breiter; ihr Neuzeichnen abwarten
+    _zoom(app, 16)
+    ansicht = app.ansichten["ergebnis"]
+    r = app._px(ui_konstante(app, "TRENNER_GRIFF_PX"))
+    fang = app._px(ui_konstante(app, "TRENNER_FANG_PX"))
+    x, y = app._trenner_x(), app._griff_y()
+    seitlich = x + (fang + r) / 2  # außerhalb des Fangs der Linie, im Kreis
+    assert fang < seitlich - x < r
+    _klick(ansicht, (seitlich, y))  # nur greifen, nicht ziehen: hält keine Farbe fest
+    assert app._festgehalten is None
+    assert app._trenner == 0.5
+    _klick(ansicht, (seitlich, y), bis=(app._lage["x"] - 20, y))
+    assert app._trenner == 0.0
+    assert app._festgehalten is None
+
+
+def test_doppelklick_auf_die_linie_setzt_sie_in_die_mitte(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 8)
+    ansicht = app.ansichten["ergebnis"]
+    lage = app._lage
+    _klick(ansicht, (lage["x"] + 16, lage["y"] + 5), bis=(lage["x"] + 8, lage["y"] + 5))
+    assert app._trenner == 0.25
+    _doppelt(ansicht, *_fenster(ansicht, (lage["x"] + 8, lage["y"] + 5)))
+    assert app._trenner == 0.5
+    assert app.zoom.get() == "8"
+
+
+def _doppelt(ansicht, x, y):
+    """Zwei schnelle Klicks; Tk meldet den zweiten als Doppelklick."""
+    zeit = next(_uhr)
+    for schritt in (0, 40):
+        ansicht.event_generate("<ButtonPress-1>", x=x, y=y, time=zeit + schritt)
+        ansicht.event_generate("<ButtonRelease-1>", x=x, y=y, time=zeit + schritt + 10)
+    ansicht.update()
+
+
+def _bildstelle(app, ansicht, x, y):
+    lage = app._lage
+    return (
+        (ansicht.canvasx(x) - lage["x"]) / lage["groesse"][0],
+        (ansicht.canvasy(y) - lage["y"]) / lage["groesse"][1],
+    )
+
+
+def test_doppelklick_wechselt_zwischen_einpassen_und_nahansicht(app, vorlage_pfad):
+    app.vars["breite"].set("32")
+    laden_und_warten(app, vorlage_pfad)
+    ansicht = app.ansichten["ergebnis"]
+    assert app.zoom.get() == "fit"
+    lage = app._lage
+    x, y = _fenster(
+        ansicht, (lage["x"] + lage["groesse"][0] // 3, lage["y"] + lage["groesse"][1] // 2)
+    )
+    vorher = _bildstelle(app, ansicht, x, y)
+    _doppelt(ansicht, x, y)
+    stufe = int(app.zoom.get())
+    assert stufe >= ui_konstante(app, "DETAIL_ZOOM")
+    assert app.zoom_wahl.get() == f"{stufe}×"
+    # Die angeklickte Stelle bleibt unter dem Zeiger.
+    assert _bildstelle(app, ansicht, x, y) == pytest.approx(vorher, abs=1 / 32)
+    _doppelt(ansicht, x, y)
+    assert app.zoom.get() == "fit"
+    assert app.zoom_wahl.get() == app.t("einpassen")
+
+
+def test_mausrad_ueber_der_vorschau_zoomt_um_den_zeiger(app, tmp_path):
+    app.vars["breite"].set("64")
+    laden_und_warten(app, _bunt_pfad(tmp_path, kante=4))
+    _zoom(app, 24)  # schon bei 24× ragt das Bild in beide Richtungen hinaus
+    ansicht = app.ansichten["ergebnis"]
+    lage = app._lage
+    assert lage["groesse"][1] > ansicht.winfo_height()
+    x, y = ansicht.winfo_width() * 3 // 4, ansicht.winfo_height() // 3
+    vorher = _bildstelle(app, ansicht, x, y)
+    app.root.attributes("-topmost", True)
+    app.root.update()
+    rx, ry = ansicht.winfo_rootx() + x, ansicht.winfo_rooty() + y
+    ansicht.event_generate("<MouseWheel>", delta=120, rootx=rx, rooty=ry, x=x, y=y)
+    app.root.update()
+    assert app.zoom.get() == "32"
+    assert _bildstelle(app, ansicht, x, y) == pytest.approx(vorher, abs=1 / 32)
+    ansicht.event_generate("<MouseWheel>", delta=-120, rootx=rx, rooty=ry, x=x, y=y)
+    app.root.update()
+    assert app.zoom.get() == "24"
+
+
+def test_neuzeichnen_haelt_die_mitte_der_ansicht(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    ansicht.xview_moveto(0.3)
+    ansicht.yview_moveto(0.6)
+    app._gleichlauf(ansicht)
+    app.root.update()
+    vorher = (ansicht.xview()[0], ansicht.yview()[0])
+    app._vorschau_zeichnen()
+    app.root.update()
+    assert (ansicht.xview()[0], ansicht.yview()[0]) == pytest.approx(vorher, abs=0.01)
+
+
+def test_strg_0_passt_ein(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    app.root.focus_force()
+    app.root.update()
+    app.root.event_generate("<Control-Key-0>")
+    app.root.update()
+    assert app.zoom.get() == "fit"
+    assert app.zoom_wahl.get() == app.t("einpassen")
+
+
+def test_neues_bild_setzt_die_ansicht_zurueck_und_behaelt_regler(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    app.vars["umriss_an"].set(True)  # ein Regler, der das Ergebnis nicht umfärbt
+    app._trenner = 0.2
+    app._festgehalten = next(iter(app._anteile))
+    ansicht.xview_moveto(0.5)
+    # Dieselbe Datei noch einmal: Grün kommt wieder vor und bliebe sonst festgehalten.
+    laden_und_warten(app, vorlage_pfad)
+    app.root.update()
+    assert app.zoom.get() == "fit"
+    assert app.zoom_wahl.get() == app.t("einpassen")
+    assert app._trenner == 0.5
+    assert app._festgehalten is None
+    assert ansicht.xview()[0] == 0
+    assert app.vars["umriss_an"].get()
+    assert app.vars["breite"].get() == "32"
+
+
+def test_neues_ergebnis_behaelt_zoom_stelle_und_trennlinie(app, vorlage_pfad, zaehler):
+    # Gegenprobe zum neuen Bild: Ein Regler rechnet neu, die Ansicht bleibt.
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    app._trenner = 0.2
+    ansicht.xview_moveto(0.5)
+    ansicht.yview_moveto(0.3)
+    app._gleichlauf(ansicht)
+    app.root.update()
+    vorher = (ansicht.xview()[0], ansicht.yview()[0])
+    zahl = len(zaehler)
+    app.vars["helligkeit"].set(30)
+    warten(app.root, lambda: len(zaehler) > zahl)
+    warten(app.root, lambda: fertig(app))
+    ruhen(app.root, 0.2)
+    assert app.zoom.get() == "32"
+    assert app._trenner == 0.2
+    assert (ansicht.xview()[0], ansicht.yview()[0]) == pytest.approx(vorher, abs=0.01)
+
+
+def test_trennlinie_folgt_beim_ziehen_dem_sichtbaren_teil(app, vorlage_pfad):
+    ansicht = _gross_ueberblendet(app, vorlage_pfad)
+    ansicht.xview_moveto(0.4)
+    app._gleichlauf(ansicht)
+    app._trenner_zeichnen()
+    app.root.update()
+    links, rechts = _sichtbar_x(ansicht)
+    y = app._griff_y()
+    ziel = links + (rechts - links) / 4
+    _klick(ansicht, (app._trenner_x(), y), bis=(ziel, y))
+    assert app._trenner == pytest.approx(0.25, abs=0.01)
+    (linie,) = ansicht.find_withtag("trennlinie")
+    assert ansicht.coords(linie)[0] == pytest.approx(ziel, abs=1)
+
+
+def _hoher_balken(app, hoehe_inhalt):
+    """Ein Rollbalken an einer Leinwand, deren Inhalt viel höher ist als sie."""
+    fenster = tk.Toplevel(app.root)
+    leinwand = tk.Canvas(fenster, width=100, height=200, highlightthickness=0, bd=0)
+    balken = ui_konstante(app, "Rollbalken")(fenster, leinwand, app.farben, 10)
+    balken.pack(side="right", fill="y")
+    leinwand.pack(side="left", fill="both", expand=True)
+    leinwand.configure(scrollregion=(0, 0, 100, hoehe_inhalt))
+    fenster.update()
+    return fenster, leinwand, balken
+
+
+def test_mindestgriff_laesst_sich_ueber_die_ganze_strecke_ziehen(app):
+    fenster, leinwand, balken = _hoher_balken(app, 200_000)
+    try:
+        hoehe = balken.winfo_height()
+        mindest = ui_konstante(app, "ROLLGRIFF_MIN_PX")
+        oben, unten = balken.griff()
+        assert (oben, unten - oben) == (0, mindest)
+        strecke = hoehe - mindest
+        balken.event_generate("<ButtonPress-1>", x=2, y=5)
+        balken.event_generate("<B1-Motion>", x=2, y=5 + strecke // 2, state=0x100)
+        fenster.update()
+        # Der Griff bleibt unter dem Zeiger, die Leinwand steht in der Mitte.
+        assert balken.griff()[0] == pytest.approx(strecke // 2, abs=1)
+        assert leinwand.yview()[0] == pytest.approx(0.5, abs=0.01)
+        balken.event_generate("<B1-Motion>", x=2, y=hoehe + 50, state=0x100)
+        fenster.update()
+        assert leinwand.yview()[1] == pytest.approx(1.0)
+        assert balken.griff()[1] == pytest.approx(hoehe)
+        balken.event_generate("<B1-Motion>", x=2, y=-50, state=0x100)
+        fenster.update()
+        assert leinwand.yview()[0] == 0
+        assert balken.griff()[0] == 0
+        balken.event_generate("<ButtonRelease-1>", x=2, y=0)
+    finally:
+        fenster.destroy()

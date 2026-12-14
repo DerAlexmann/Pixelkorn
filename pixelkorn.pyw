@@ -50,6 +50,23 @@ VORSCHAU_MAX_PIXEL = 1 << 23
 # So lange wartet das Schließen auf ein noch laufendes Speichern.
 SPEICHERN_WARTEN_S = 60
 ZOOM_STUFEN = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32)
+ANSICHTEN = ("nebeneinander", "ueberblenden")
+# Rasterlinien erst, wenn eine Zelle so viele Bildschirmpixel breit ist – darunter
+# bestünde die Vorschau nur noch aus Linien.
+RASTER_MIN_PX = 4
+RASTER_FARBE = "#808080"
+# Bis zu dieser Mausbewegung gilt ein Druck als Klick (Pipette), darüber als Ziehen.
+KLICK_TOLERANZ_PX = 4
+# So nah muss der Zeiger an der Trennlinie sein, um sie zu greifen (wie Silberkorn).
+TRENNER_FANG_PX = 9
+# Halbmesser des runden Griffs in der Mitte der Trennlinie.
+TRENNER_GRIFF_PX = 13
+# Doppelklick aus „Einpassen“ zoomt mindestens so weit, dass Pixel deutlich zu sehen sind.
+DETAIL_ZOOM = 8
+FARBLISTE_ZEILE_PX = 22
+ROLLBALKEN_PX = 10
+ROLLGRIFF_MIN_PX = 24
+FARBLISTE_BREITE_PX = 170
 BILDENDUNGEN = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".jfif")
 
 
@@ -263,10 +280,198 @@ TEXTE: dict[str, tuple[str, str]] = {
     "indiziert": ("Indiziertes PNG", "Indexed PNG"),
     "bild_speichern": ("Bild speichern …", "Save image …"),
     "palette_speichern": ("Palette speichern …", "Save palette …"),
+    # Tooltips: ganze Sätze für Laien, Kürzel in Klammern (Vorbild Silberkorn).
+    "tipp_darstellung": (
+        "Helles oder dunkles Farbschema für das Fenster.",
+        "Light or dark colour scheme for the window.",
+    ),
+    "tipp_sprache": ("Sprache der Oberfläche.", "Language of the interface."),
+    "tipp_oeffnen": (
+        "Eine Bilddatei als Vorlage öffnen (Strg+O). Die Datei selbst wird nie verändert.",
+        "Open an image file as the source (Ctrl+O). The file itself is never changed.",
+    ),
+    "tipp_einfuegen": (
+        "Ein kopiertes Bild aus der Zwischenablage als Vorlage nehmen (Strg+V).",
+        "Use a copied image from the clipboard as the source (Ctrl+V).",
+    ),
+    "tipp_helligkeit": (
+        "Macht die Vorlage vor dem Umwandeln heller oder dunkler. 100 % lässt sie, wie sie ist.",
+        "Makes the source lighter or darker before converting. 100 % leaves it as it is.",
+    ),
+    "tipp_kontrast": (
+        "Verstärkt oder mildert den Unterschied zwischen hellen und dunklen Stellen. "
+        "100 % lässt die Vorlage, wie sie ist.",
+        "Strengthens or softens the difference between light and dark areas. "
+        "100 % leaves the source as it is.",
+    ),
+    "tipp_saettigung": (
+        "Macht die Farben kräftiger oder blasser; 0 % ergibt Graustufen. "
+        "100 % lässt die Vorlage, wie sie ist.",
+        "Makes colours stronger or paler; 0 % gives greyscale. 100 % leaves the source as it is.",
+    ),
+    "tipp_schaerfe": (
+        "Schärft Kanten nach oder zeichnet sie weich, bevor das Bild verkleinert wird. "
+        "100 % lässt die Vorlage, wie sie ist.",
+        "Sharpens or softens edges before the image is downscaled. "
+        "100 % leaves the source as it is.",
+    ),
+    "tipp_zuruecksetzen": (
+        "Setzt Helligkeit, Kontrast, Sättigung und Schärfe wieder auf 100 %.",
+        "Sets brightness, contrast, saturation and sharpness back to 100 %.",
+    ),
+    "tipp_breite": (
+        "So viele Pixel breit wird die Pixel-Art. Die Höhe folgt dem Seitenverhältnis.",
+        "The pixel art becomes this many pixels wide. The height follows the aspect ratio.",
+    ),
+    "tipp_hoehe": (
+        "So viele Pixel hoch wird die Pixel-Art. Die Breite folgt dem Seitenverhältnis.",
+        "The pixel art becomes this many pixels high. The width follows the aspect ratio.",
+    ),
+    "tipp_block": (
+        "So viele Pixel der Vorlage werden zu einem Pixel zusammengefasst, etwa 8 für "
+        "Blöcke von 8 × 8. Halbe Werte wie 7,5 sind erlaubt.",
+        "This many source pixels become one pixel, e.g. 8 for blocks of 8 × 8. "
+        "Half values such as 7.5 are allowed.",
+    ),
+    "tipp_auto": (
+        "Für Bilder, die schon nach Pixel-Art aussehen, aber vergrößert oder unscharf "
+        "sind: Pixelkorn sucht das Raster selbst und stellt jedes Pixel wieder her.",
+        "For images that already look like pixel art but are scaled up or blurred: "
+        "Pixelkorn finds the grid itself and restores every pixel.",
+    ),
+    "tipp_verkleinern_auto": (
+        "Wählt das Verfahren selbst: Mehrheitsfarbe bei automatisch erkanntem Raster, "
+        "sonst Mittelwert.",
+        "Picks the method itself: majority colour with a detected grid, average otherwise.",
+    ),
+    "tipp_verkleinern_mittelwert": (
+        "Jedes neue Pixel bekommt den Durchschnitt seiner Fläche – gut für Fotos und Verläufe.",
+        "Each new pixel gets the average of its area – good for photos and gradients.",
+    ),
+    "tipp_verkleinern_mehrheit": (
+        "Jedes neue Pixel bekommt die häufigste Farbe seiner Fläche – hält Kanten hart und "
+        "erfindet keine Zwischentöne.",
+        "Each new pixel gets the most frequent colour of its area – keeps edges crisp and "
+        "invents no in-between shades.",
+    ),
+    "tipp_farben": (
+        "Mit so vielen Farben (2 bis 256) kommt das Ergebnis aus. Pixelkorn sucht die "
+        "passendsten Farben selbst.",
+        "The result uses this many colours (2 to 256). Pixelkorn finds the best-fitting "
+        "colours itself.",
+    ),
+    "tipp_feste_palette": (
+        "Nur die Farben einer Palettendatei verwenden, etwa die eines alten Spielsystems.",
+        "Use only the colours from a palette file, e.g. those of an old games system.",
+    ),
+    "tipp_palette_waehlen": (
+        "Eine Palettendatei öffnen (GPL, HEX, PAL oder ASE).",
+        "Open a palette file (GPL, HEX, PAL or ASE).",
+    ),
+    "tipp_transparenz": (
+        "Halb durchsichtige Pixel werden ganz durchsichtig oder ganz deckend – Pixel-Art "
+        "kennt kein „halb“. Der Wert ist die Grenze: ab dieser Deckkraft (1 bis 255) bleibt "
+        "ein Pixel sichtbar.",
+        "Semi-transparent pixels become fully transparent or fully opaque – pixel art has "
+        "no “half”. The value is the limit: from this opacity (1 to 255) a pixel stays "
+        "visible.",
+    ),
+    "tipp_einzelpixel": (
+        "Einzelne Pixel, die keinem Nachbarn gleichen, nehmen die häufigste Farbe ringsum "
+        "an. Das beseitigt Rauschen und Krümel.",
+        "Single pixels that match no neighbour take the most frequent colour around them. "
+        "This removes noise and specks.",
+    ),
+    "tipp_umriss": (
+        "Zieht eine 1 Pixel breite Linie um alle Formen. Wirkt nur bei Bildern mit "
+        "durchsichtigem Hintergrund.",
+        "Draws a 1 pixel line around all shapes. Only works on images with a transparent "
+        "background.",
+    ),
+    "tipp_umriss_farbe": ("Farbe des Umrisses wählen.", "Choose the outline colour."),
+    "tipp_umriss_erweitern": (
+        "Macht das Bild an jeder Seite 1 Pixel größer, damit der Umriss auch am Bildrand "
+        "Platz hat.",
+        "Makes the image 1 pixel larger on each side so the outline also fits at the edge.",
+    ),
+    "tipp_skalieren": (
+        "Speichert jedes Pixel als Quadrat dieser Größe (1 bis 64), damit die kleine "
+        "Pixel-Art auf dem Bildschirm gut zu sehen ist. Kanten bleiben scharf.",
+        "Saves each pixel as a square of this size (1 to 64) so the small pixel art is "
+        "easy to see on screen. Edges stay crisp.",
+    ),
+    "tipp_indiziert": (
+        "Speichert die Farben einmal als Tabelle; jedes Pixel verweist nur auf eine Nummer "
+        "darin. Die Datei wird kleiner, und viele Spiele-Werkzeuge und alte Systeme "
+        "erwarten genau das. Geht nur bis 256 Farben.",
+        "Stores the colours once as a table; each pixel only refers to a number in it. "
+        "The file gets smaller, and many game tools and old systems expect exactly this. "
+        "Only works up to 256 colours.",
+    ),
+    "tipp_bild_speichern": (
+        "Das Ergebnis als PNG speichern (Strg+S). Die Vorlage wird nie überschrieben.",
+        "Save the result as PNG (Ctrl+S). The source is never overwritten.",
+    ),
+    "tipp_palette_speichern": (
+        "Die Farben des Ergebnisses als Palettendatei speichern, etwa für ein "
+        "Zeichenprogramm (Strg+Umschalt+S).",
+        "Save the colours of the result as a palette file, e.g. for a drawing program "
+        "(Ctrl+Shift+S).",
+    ),
+    "tipp_zoom": (
+        "Vergrößerung der Vorschau. „Einpassen“ zeigt das ganze Bild (Strg+0). "
+        "Das Mausrad über der Vorschau zoomt um den Zeiger, ein Doppelklick wechselt "
+        "zwischen Einpassen und Nahansicht, Ziehen verschiebt.",
+        "Magnification of the preview. “Fit” shows the whole image (Ctrl+0). "
+        "The mouse wheel over the preview zooms around the pointer, a double-click "
+        "switches between fit and close-up, dragging moves.",
+    ),
+    "tipp_ansicht": (
+        "Nebeneinander: Original links, Ergebnis rechts. Überblenden: beide übereinander, "
+        "eine Trennlinie zeigt links das Original und rechts das Ergebnis. Den runden "
+        "Griff ziehen; ein Doppelklick darauf setzt ihn in die Mitte.",
+        "Side by side: source left, result right. Split: both on top of each other, a "
+        "divider shows the source on the left and the result on the right. Drag the round "
+        "handle; a double-click on it puts it back in the middle.",
+    ),
+    "tipp_rasterlinien": (
+        "Zeigt in der Vorschau, wo die Pixel-Grenzen liegen – im Original und im Ergebnis. "
+        "Erst ab starkem Zoom zu sehen.",
+        "Shows in the preview where the pixel borders are – in the source and the result. "
+        "Only visible at high zoom.",
+    ),
+    "tipp_farbliste": (
+        "Zeigt rechts alle Farben des Ergebnisses mit ihrem Anteil. Ein Klick auf eine "
+        "Farbe hebt sie im Bild hervor.",
+        "Shows all colours of the result on the right with their share. A click on a "
+        "colour highlights it in the image.",
+    ),
     "original": ("Original", "Original"),
     "ergebnis": ("Ergebnis", "Result"),
     "zoom": ("Zoom", "Zoom"),
     "einpassen": ("Einpassen", "Fit"),
+    "ansicht": ("Ansicht", "View"),
+    "ansicht_nebeneinander": ("Nebeneinander", "Side by side"),
+    "ansicht_ueberblenden": ("Überblenden", "Split"),
+    "ueberblendung_titel": (
+        "Original  ◂ Trennlinie ziehen ▸  Ergebnis",
+        "Source  ◂ drag the divider ▸  Result",
+    ),
+    "rasterlinien": ("Rasterlinien", "Grid lines"),
+    "raster_ab": ("Rasterlinien ab {zoom}×", "grid lines from {zoom}×"),
+    "farbliste": ("Farbliste", "Colour list"),
+    "farbliste_titel": ("{anzahl} Farben", "{anzahl} colours"),
+    "pipette_hinweis": (
+        "Zeiger über das Bild führen – ein Klick hält die Farbe fest.",
+        "Move the pointer over the image – a click pins the colour.",
+    ),
+    "pipette_pos": ("x {x}, y {y}", "x {x}, y {y}"),
+    "pipette_farbe": (
+        "{hex} · RGB {r}, {g}, {b} · {anteil} %",
+        "{hex} · RGB {r}, {g}, {b} · {anteil} %",
+    ),
+    "pipette_durchsichtig": ("durchsichtig", "transparent"),
+    "pipette_fest": ("Festgehalten: {inhalt}", "Pinned: {inhalt}"),
     "leer_hinweis": (
         "Bild hierher ziehen,\nmit Strg+O öffnen oder mit Strg+V einfügen",
         "Drop an image here,\nopen it with Ctrl+O or paste it with Ctrl+V",
@@ -330,11 +535,12 @@ TEXTE: dict[str, tuple[str, str]] = {
         "eine begrenzte Palette, auf Wunsch mit erkanntem Raster bei Bildern im "
         "Pixel-Look.\n\n"
         "Tastatur: Strg+O öffnen, Strg+V einfügen, Strg+S Bild speichern, "
-        "Strg+Umschalt+S Palette speichern, Strg+Plus und Strg+Minus zoomen.",
+        "Strg+Umschalt+S Palette speichern, Strg+Plus und Strg+Minus zoomen, "
+        "Strg+0 einpassen.",
         "Pixelkorn turns images into true pixel art: every pixel one pixel, a limited "
         "palette, optionally with a detected grid for images in pixel-art style.\n\n"
         "Keyboard: Ctrl+O open, Ctrl+V paste, Ctrl+S save image, Ctrl+Shift+S save "
-        "palette, Ctrl+Plus and Ctrl+Minus zoom.",
+        "palette, Ctrl+Plus and Ctrl+Minus zoom, Ctrl+0 fit.",
     ),
     "info_fremd": (
         "Die Rastererkennung ist ein Nachbau von spritefusion-pixel-snapper "
@@ -538,11 +744,16 @@ class Auftrag:
     erkannt: pk.Raster | pk.PixelkornFehler | None = None
 
 
-@dataclass
+# Ohne Gleichheit: Sie verglich NumPy-Felder und wäre mehrdeutig; zählt ist die Identität.
+@dataclass(eq=False)
 class Ergebnis:
     bild: np.ndarray
     palette: np.ndarray
     erkannt: pk.Raster | None
+    # Das verwendete Raster (für die Rasterlinien auf dem Original) und die
+    # sichtbaren Farben mit Pixelzahl, häufigste zuerst (für die Farbliste).
+    raster: pk.Raster | None = None
+    haeufigkeit: tuple[tuple[tuple[int, int, int], int], ...] = ()
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -561,8 +772,9 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
             erkannt = pk.raster_erkennen(auftrag.vorlage, e.seed)
         except pk.PixelkornFehler as fehler:
             raise ErkennungsFehler(str(fehler), fehler.englisch) from fehler
+    raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
     bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt)
-    return Ergebnis(bild, palette, erkannt)
+    return Ergebnis(bild, palette, erkannt, raster, tuple(farb_haeufigkeit(bild)))
 
 
 class Rechner:
@@ -757,6 +969,46 @@ def vorschau_faktor_grenze(breite: int, hoehe: int, grenze: int | None = None) -
     return max(1, math.isqrt(grenze // max(breite * hoehe, 1)))
 
 
+def farb_haeufigkeit(bild: np.ndarray) -> list[tuple[tuple[int, int, int], int]]:
+    """Sichtbare Farben mit ihrer Pixelzahl, häufigste zuerst (bei Gleichstand nach Farbwert)."""
+    rgb = bild[..., :3][bild[..., 3] > 0].astype(np.uint32)
+    if not len(rgb):
+        return []
+    schluessel = (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2]
+    werte, anzahl = np.unique(schluessel, return_counts=True)
+    folge = np.lexsort((werte, -anzahl))
+    return [
+        (((int(w) >> 16) & 255, (int(w) >> 8) & 255, int(w) & 255), int(n))
+        for w, n in zip(werte[folge], anzahl[folge], strict=True)
+    ]
+
+
+def hex_farbe(rgb: tuple[int, int, int]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
+
+def anteil_text(anzahl: int, gesamt: int, sprache: str) -> str:
+    """Anteil in Prozent mit einer Nachkommastelle, im Deutschen mit Komma."""
+    zahl = f"{100 * anzahl / max(gesamt, 1):.1f}"
+    return zahl.replace(".", ",") if sprache == "de" else zahl
+
+
+def pixel_unter(
+    x: float, y: float, ursprung: tuple[int, int], faktor: int, breite: int, hoehe: int
+) -> tuple[int, int] | None:
+    """Ergebnispixel (Spalte, Zeile) unter einem Leinwandpunkt – oder None daneben."""
+    spalte = math.floor((x - ursprung[0]) / faktor)
+    zeile = math.floor((y - ursprung[1]) / faktor)
+    if 0 <= spalte < breite and 0 <= zeile < hoehe:
+        return spalte, zeile
+    return None
+
+
+def linien(kanten, massstab: float, versatz: float) -> list[int]:
+    """Bildschirmlage von Zellgrenzen: Grenze ``k`` liegt bei ``versatz + k * massstab``."""
+    return [round(versatz + float(k) * massstab) for k in kanten]
+
+
 def passender_zoom(bild_groesse: tuple[int, int], flaeche: tuple[int, int]) -> int:
     """Größter ganzzahlige Faktor, mit dem das Bild in die Fläche passt (mindestens 1)."""
     (bw, bh), (fw, fh) = bild_groesse, flaeche
@@ -766,6 +1018,212 @@ def passender_zoom(bild_groesse: tuple[int, int], flaeche: tuple[int, int]) -> i
 # ---------------------------------------------------------------------------
 # Oberfläche
 # ---------------------------------------------------------------------------
+
+
+class Rollbalken(tk.Canvas):
+    """Schlanker senkrechter Rollbalken in den Hausfarben.
+
+    ttk.Scrollbar kostete beim Ziehen am Fensterrand ein Siebtel jedes Schritts,
+    tk.Scrollbar folgt unter Windows keinem Farbschema – daher selbst gezeichnet.
+    """
+
+    def __init__(self, eltern, leinwand: tk.Canvas, farben: dict, breite: int) -> None:
+        super().__init__(
+            eltern, width=breite, bg=farben["BG"], highlightthickness=0, bd=0, takefocus=0
+        )
+        self.leinwand = leinwand
+        self._farben = farben
+        self._anteil = (0.0, 1.0)
+        # Abstand des Zeigers zur Oberkante des Griffs, solange er gezogen wird.
+        self._greift: float | None = None
+        self._ueber = False
+        leinwand.configure(yscrollcommand=self.set)
+        self.bind("<Configure>", self._zeichnen)
+        self.bind("<ButtonPress-1>", self._druecken)
+        self.bind("<B1-Motion>", self._ziehen)
+        self.bind("<ButtonRelease-1>", self._loslassen)
+        self.bind("<Enter>", lambda _e: self._hover(True))
+        self.bind("<Leave>", lambda _e: self._hover(False))
+
+    def set(self, erster, letzter) -> None:
+        anteil = (float(erster), float(letzter))
+        if anteil != self._anteil:
+            self._anteil = anteil
+            self._zeichnen()
+
+    def griff(self) -> tuple[float, float] | None:
+        """Ober- und Unterkante des Griffs; None, wenn alles hineinpasst."""
+        erster, letzter = self._anteil
+        if erster <= 0 and letzter >= 1:
+            return None
+        hoehe = max(self.winfo_height(), 1)
+        laenge = min(max((letzter - erster) * hoehe, ROLLGRIFF_MIN_PX), hoehe)
+        # Ein Mindestgriff verkürzt die Laufstrecke; der Anteil wird darauf umgerechnet.
+        rest = 1 - (letzter - erster)
+        oben = (hoehe - laenge) * (erster / rest if rest > 0 else 0)
+        return oben, oben + laenge
+
+    def _zeichnen(self, _ereignis=None) -> None:
+        self.delete("griff")
+        lage = self.griff()
+        if lage is None:
+            return
+        f = self._farben
+        farbe = f["ACCENT"] if self._greift is not None or self._ueber else f["MUTED"]
+        rand = max(1, self.winfo_width() // 5)
+        self.create_rectangle(
+            rand, lage[0], self.winfo_width() - rand, lage[1], fill=farbe, outline="", tags="griff"
+        )
+
+    def _hover(self, ueber: bool) -> None:
+        self._ueber = ueber
+        self._zeichnen()
+
+    def _druecken(self, ereignis) -> None:
+        lage = self.griff()
+        if lage is None:
+            return
+        if lage[0] <= ereignis.y <= lage[1]:
+            self._greift = ereignis.y - lage[0]
+            self._zeichnen()
+        else:
+            self.leinwand.yview_scroll(-1 if ereignis.y < lage[0] else 1, "pages")
+
+    def _ziehen(self, ereignis) -> None:
+        lage = self.griff()
+        if self._greift is None or lage is None:
+            return
+        laenge = lage[1] - lage[0]
+        strecke = self.winfo_height() - laenge
+        erster, letzter = self._anteil
+        rest = 1 - (letzter - erster)
+        if strecke > 0:
+            oben = min(max(ereignis.y - self._greift, 0), strecke)
+            self.leinwand.yview_moveto(oben / strecke * rest)
+
+    def _loslassen(self, _ereignis=None) -> None:
+        self._greift = None
+        self._zeichnen()
+
+
+TIPP_VERZOEGERUNG_MS = 500
+TIPP_BREITE_PX = 320
+TIPP_ABSTAND_PX = 6
+# Maustasten 1 bis 3 im Zustand eines Ereignisses: gedrückt heißt Ziehen, kein Zeigen.
+_MAUSTASTEN = 0x100 | 0x200 | 0x400
+
+
+def tipp_lage(
+    anker: tuple[int, int, int, int],
+    groesse: tuple[int, int],
+    bildschirm: tuple[int, int, int, int],
+    abstand: int,
+) -> tuple[int, int]:
+    """Tipp unter das Element, passt er dort nicht, darüber; immer ganz auf dem Bildschirm."""
+    ax, ay, aw, ah = anker
+    breite, hoehe = groesse
+    bx, by, bw, bh = bildschirm
+    x = max(bx, min(ax, bx + bw - breite))
+    y = ay + ah + abstand
+    if y + hoehe > by + bh:
+        y = ay - abstand - hoehe
+    return x, max(by, y)
+
+
+class Tipp:
+    """Hinweis zu einem Bedienelement: erscheint nach kurzer Ruhe unter dem Zeiger oder
+    beim Ansteuern mit der Tab-Taste; verschwindet beim Verlassen, Klicken und mit Esc."""
+
+    def __init__(
+        self, widget: tk.Widget, inhalt: str, farben: dict, breite: int, abstand: int
+    ) -> None:
+        self.widget = widget
+        self.inhalt = inhalt
+        self._farben = farben
+        self._breite = breite
+        self._abstand = abstand
+        self.fenster: tk.Toplevel | None = None
+        self._plan: str | None = None
+        # Ein Klick gibt manchen Feldern den Fokus; der Tipp soll dann nicht beim Tippen stören.
+        self._maus = False
+        for folge, rueckruf in (
+            ("<Enter>", self._betreten),
+            ("<Leave>", self._verlassen),
+            ("<ButtonPress>", self._gedrueckt),
+            ("<FocusIn>", self._fokus),
+            ("<FocusOut>", self.verbergen),
+            ("<Escape>", self.verbergen),
+            ("<Destroy>", self.verbergen),
+        ):
+            widget.bind(folge, rueckruf, add="+")
+
+    def _betreten(self, ereignis) -> None:
+        if isinstance(ereignis.state, int) and ereignis.state & _MAUSTASTEN:
+            return
+        self._planen()
+
+    def _planen(self) -> None:
+        self._abbrechen()
+        self._plan = self.widget.after(TIPP_VERZOEGERUNG_MS, self.zeigen)
+
+    def _verlassen(self, _ereignis=None) -> None:
+        self._maus = False
+        self.verbergen()
+
+    def _gedrueckt(self, _ereignis=None) -> None:
+        self._maus = True
+        self.verbergen()
+
+    def _fokus(self, _ereignis=None) -> None:
+        if not self._maus:
+            self._planen()
+
+    def _abbrechen(self) -> None:
+        if self._plan is not None:
+            self.widget.after_cancel(self._plan)
+            self._plan = None
+
+    def zeigen(self) -> None:
+        self._plan = None
+        if self.fenster is not None or not self.widget.winfo_viewable():
+            return
+        f = self._farben
+        # Am Hauptfenster statt am Element: So bleibt das Schließen beim Abbau des
+        # Elements in eigener Hand.
+        fenster = tk.Toplevel(self.widget.winfo_toplevel())
+        fenster.withdraw()
+        fenster.overrideredirect(True)
+        fenster.attributes("-topmost", True)
+        tk.Label(
+            fenster,
+            text=self.inhalt,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["TEXT"],
+            justify="left",
+            wraplength=self._breite,
+            padx=8,
+            pady=5,
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+        ).pack()
+        fenster.update_idletasks()
+        w = self.widget
+        x, y = tipp_lage(
+            (w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()),
+            (fenster.winfo_reqwidth(), fenster.winfo_reqheight()),
+            virtueller_bildschirm(w),
+            self._abstand,
+        )
+        fenster.geometry(f"+{x}+{y}")
+        fenster.deiconify()
+        self.fenster = fenster
+
+    def verbergen(self, _ereignis=None) -> None:
+        self._abbrechen()
+        if self.fenster is not None:
+            self.fenster.destroy()
+            self.fenster = None
 
 
 class App:
@@ -788,6 +1246,19 @@ class App:
             typ = {bool: tk.BooleanVar, int: tk.IntVar}.get(type(wert), tk.StringVar)
             self.vars[name] = typ(root, value=wert)
         self.zoom = tk.StringVar(root, value="fit")
+        ansicht = self.config.get("ansicht")
+        self.ansicht = tk.StringVar(root, value=ansicht if ansicht in ANSICHTEN else ANSICHTEN[0])
+        self.rasterlinien = tk.BooleanVar(root, value=self.config.get("rasterlinien") is True)
+        self.farbliste_zeigen = tk.BooleanVar(root, value=self.config.get("farbliste") is not False)
+        # Lage der Trennlinie beim Überblenden, Anteil des sichtbaren Bildteils von links:
+        # So bleibt sie beim Zoomen und Verschieben im Blick statt aus dem Bild zu wandern.
+        self._trenner = 0.5
+        self._festgehalten: tuple[int, int, int] | None = None
+        # Wo die Bilder in der Vorschau liegen (für Pipette, Linien, Trennlinie).
+        self._lage: dict | None = None
+        self._ziehen: dict = {}
+        self._liste_fuer: object = None
+        self._anteile: dict[tuple[int, int, int], int] = {}
 
         self.vorlage: np.ndarray | None = None
         self._vorschau_quelle: np.ndarray | None = None
@@ -805,6 +1276,8 @@ class App:
         self._entprellen_id: str | None = None
         self._ereignisse: queue.Queue = queue.Queue()
         self._fotos: dict[str, ImageTk.PhotoImage] = {}
+        # Tooltips je Widget-Pfad; der Neuaufbau (Sprache, Farbschema) legt sie neu an.
+        self._tipps: dict[str, Tipp] = {}
         self._geschlossen = False
         # Bildpunkte je Zoll gegenüber 96 – Windows-Skalierung, z. B. 1,5 bei 150 %.
         self._skala = max(1.0, root.winfo_fpixels("1i") / 96)
@@ -898,6 +1371,9 @@ class App:
                 indicatorbackground=[("selected", f["ACCENT"]), ("pressed", f["BTN_HOVER"])],
                 foreground=[("disabled", f["BTN_DISABLED"])],
             )
+        # Haken in der Vorschauleiste stehen auf dem Fenster-, nicht dem Kartenhintergrund.
+        stil.configure("Leiste.TCheckbutton", background=f["BG"])
+        stil.map("Leiste.TCheckbutton", background=[("active", f["BG"])])
         stil.configure(
             "Horizontal.TScale",
             background=f["ACCENT"],
@@ -928,17 +1404,12 @@ class App:
             background=[("selected", f["CARD"])],
             foreground=[("selected", f["ACCENT"])],
         )
-        stil.configure(
-            "Vertical.TScrollbar",
-            background=f["BTN_BG"],
-            troughcolor=f["BG"],
-            bordercolor=f["BG"],
-            arrowcolor=f["MUTED"],
-        )
 
     def _aufbauen(self) -> None:
         for kind in self.root.winfo_children():
             kind.destroy()
+        self._tipps = {}
+        self._rollbalken_liste: list[Rollbalken] = []
         self.farben = THEMES[self.thema]
         f = self.farben
         self._stil()
@@ -992,6 +1463,7 @@ class App:
         schluessel_von = {v: k for k, v in optionen.items()}
         wahl.bind("<<ComboboxSelected>>", lambda _e: setzen(schluessel_von[wahl.get()]))
         wahl.pack()
+        self._tipp(schluessel, wahl)
         return wahl
 
     def _karte(self, eltern, titel: str) -> tk.Frame:
@@ -1040,7 +1512,24 @@ class App:
         knopf.bind("<Enter>", lambda _e: knopf.configure(bg=hover))
         knopf.bind("<Leave>", lambda _e: knopf.configure(bg=bg))
         knopf.bind("<Return>", lambda _e: knopf.invoke())
+        self._tipp(schluessel, knopf)
         return knopf
+
+    def _rollbalken(self, eltern, leinwand: tk.Canvas) -> Rollbalken:
+        balken = Rollbalken(eltern, leinwand, self.farben, self._px(ROLLBALKEN_PX))
+        self._rollbalken_liste.append(balken)
+        return balken
+
+    def _tipp(self, schluessel: str, *widgets: tk.Widget) -> None:
+        inhalt = self.t(f"tipp_{schluessel}")
+        for widget in widgets:
+            self._tipps[str(widget)] = Tipp(
+                widget,
+                inhalt,
+                self.farben,
+                self._px(TIPP_BREITE_PX),
+                self._px(TIPP_ABSTAND_PX),
+            )
 
     def _px(self, wert: int) -> int:
         return round(wert * self._skala)
@@ -1052,9 +1541,8 @@ class App:
         spalte.pack(side="left", fill="y", pady=(8, 0))
         spalte.pack_propagate(False)
         leinwand = tk.Canvas(spalte, bg=f["BG"], highlightthickness=0, width=320)
-        rollen = ttk.Scrollbar(spalte, orient="vertical", command=leinwand.yview)
-        leinwand.configure(yscrollcommand=rollen.set)
-        rollen.pack(side="right", fill="y")
+        rollen = self._rollbalken(spalte, leinwand)
+        rollen.pack(side="right", fill="y", padx=(self._px(4), 0))
         leinwand.pack(side="left", fill="both", expand=True)
         karten = tk.Frame(leinwand, bg=f["BG"])
         fenster = leinwand.create_window(0, 0, window=karten, anchor="nw")
@@ -1074,15 +1562,16 @@ class App:
         karten.update_idletasks()
         breite = max(self._px(320), karten.winfo_reqwidth())
         leinwand.configure(width=breite)
-        spalte.configure(width=breite + rollen.winfo_reqwidth())
+        spalte.configure(width=breite + rollen.winfo_reqwidth() + self._px(4))
 
         rechts = tk.Frame(eltern, bg=f["BG"])
         rechts.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(8, 0))
         leiste = tk.Frame(rechts, bg=f["BG"])
-        leiste.pack(fill="x", pady=(0, 6))
-        tk.Label(leiste, text=self.t("zoom"), font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"]).pack(
-            side="left"
+        leiste.pack(fill="x")
+        zoom_titel = tk.Label(
+            leiste, text=self.t("zoom"), font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"]
         )
+        zoom_titel.pack(side="left")
         zoom_namen = {"fit": self.t("einpassen"), **{str(z): f"{z}×" for z in ZOOM_STUFEN}}
         self.zoom_wahl = ttk.Combobox(
             leiste, values=list(zoom_namen.values()), state="readonly", width=10, font=FONT_SMALL
@@ -1091,23 +1580,70 @@ class App:
         zoom_von = {v: k for k, v in zoom_namen.items()}
 
         def zoom_gewaehlt(_e=None):
-            self.zoom.set(zoom_von[self.zoom_wahl.get()])
-            self._vorschau_zeichnen()
+            self._zoom_setzen(zoom_von[self.zoom_wahl.get()])
 
         self.zoom_wahl.bind("<<ComboboxSelected>>", zoom_gewaehlt)
         self.zoom_wahl.pack(side="left", padx=(6, 0))
-        self.zoom_hinweis = tk.Label(leiste, text="", font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"])
-        self.zoom_hinweis.pack(side="left", padx=(8, 0))
+        self._tipp("zoom", zoom_titel, self.zoom_wahl)
+
+        haken = ttk.Checkbutton(
+            leiste,
+            text=self.t("farbliste"),
+            variable=self.farbliste_zeigen,
+            style="Leiste.TCheckbutton",
+            command=self._farbliste_umschalten,
+        )
+        haken.pack(side="right", padx=(12, 0))
+        self._tipp("farbliste", haken)
+        haken = ttk.Checkbutton(
+            leiste,
+            text=self.t("rasterlinien"),
+            variable=self.rasterlinien,
+            style="Leiste.TCheckbutton",
+            command=self._vorschau_zeichnen,
+        )
+        haken.pack(side="right", padx=(12, 0))
+        self._tipp("rasterlinien", haken)
+        ansicht_namen = {name: self.t(f"ansicht_{name}") for name in ANSICHTEN}
+        self.ansicht_wahl = ttk.Combobox(
+            leiste, values=list(ansicht_namen.values()), state="readonly", width=15, font=FONT_SMALL
+        )
+        self.ansicht_wahl.set(ansicht_namen[self.ansicht.get()])
+        ansicht_von = {v: k for k, v in ansicht_namen.items()}
+
+        def ansicht_gewaehlt(_e=None):
+            self.ansicht.set(ansicht_von[self.ansicht_wahl.get()])
+            self._ansicht_anwenden()
+
+        self.ansicht_wahl.bind("<<ComboboxSelected>>", ansicht_gewaehlt)
+        self.ansicht_wahl.pack(side="right")
+        ansicht_titel = tk.Label(
+            leiste, text=self.t("ansicht"), font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"]
+        )
+        ansicht_titel.pack(side="right", padx=(0, 6))
+        self._tipp("ansicht", ansicht_titel, self.ansicht_wahl)
+
+        info = tk.Frame(rechts, bg=f["BG"])
+        info.pack(fill="x", pady=(4, 6))
+        self.pipette_info = tk.Label(
+            info, text="", font=FONT_SMALL, bg=f["BG"], fg=f["TEXT"], anchor="w"
+        )
+        self.pipette_info.pack(side="left", fill="x", expand=True)
+        self.zoom_hinweis = tk.Label(info, text="", font=FONT_SMALL, bg=f["BG"], fg=f["MUTED"])
+        self.zoom_hinweis.pack(side="right")
 
         flaechen = tk.Frame(rechts, bg=f["BG"])
         flaechen.pack(fill="both", expand=True)
         flaechen.columnconfigure((0, 1), weight=1, uniform="vorschau")
         flaechen.rowconfigure(1, weight=1)
         self.ansichten: dict[str, tk.Canvas] = {}
+        self._ansicht_titel: dict[str, tk.Label] = {}
         for spalte_nr, name in enumerate(("original", "ergebnis")):
-            tk.Label(
+            titel = tk.Label(
                 flaechen, text=self.t(name), font=FONT_BOLD, bg=f["BG"], fg=f["TEXT"], anchor="w"
-            ).grid(row=0, column=spalte_nr, sticky="w", padx=(0 if spalte_nr == 0 else 6, 0))
+            )
+            titel.grid(row=0, column=spalte_nr, sticky="w", padx=(0 if spalte_nr == 0 else 6, 0))
+            self._ansicht_titel[name] = titel
             ansicht = tk.Canvas(
                 flaechen,
                 bg=f["VIEWER_BG"],
@@ -1124,27 +1660,102 @@ class App:
                 pady=(4, 0),
             )
             ansicht.bind("<Configure>", lambda _e: self._vorschau_spaeter())
-            ansicht.bind("<ButtonPress-1>", lambda e, a=ansicht: a.scan_mark(e.x, e.y))
-            ansicht.bind("<B1-Motion>", lambda e, a=ansicht: a.scan_dragto(e.x, e.y, gain=1))
+            ansicht.bind("<ButtonPress-1>", lambda e, a=ansicht: self._druecken(a, e))
+            ansicht.bind("<B1-Motion>", lambda e, a=ansicht: self._ziehen_bewegen(a, e))
+            ansicht.bind("<ButtonRelease-1>", lambda e, a=ansicht: self._loslassen(a, e))
+            ansicht.bind("<Double-Button-1>", lambda e, a=ansicht: self._doppelklick(a, e))
+            ansicht.bind("<Motion>", lambda e, a=ansicht: self._zeiger(a, e))
+            ansicht.bind("<Leave>", lambda _e, a=ansicht: self._zeiger_weg(a))
             self.ansichten[name] = ansicht
 
+        self.farbliste_rahmen = tk.Frame(flaechen, bg=f["BG"])
+        self.farbliste_rahmen.grid(row=0, column=2, rowspan=2, sticky="ns", padx=(12, 0))
+        self.farbliste_titel = tk.Label(
+            self.farbliste_rahmen,
+            text=self.t("farbliste"),
+            font=FONT_BOLD,
+            bg=f["BG"],
+            fg=f["TEXT"],
+            anchor="w",
+        )
+        self.farbliste_titel.pack(fill="x")
+        innen = tk.Frame(self.farbliste_rahmen, bg=f["BG"])
+        innen.pack(fill="both", expand=True, pady=(4, 0))
+        self.farbliste = tk.Canvas(
+            innen,
+            bg=f["CARD"],
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+            width=self._px(FARBLISTE_BREITE_PX),
+            takefocus=0,
+        )
+        self._rollbalken(innen, self.farbliste).pack(side="right", fill="y", padx=(self._px(4), 0))
+        self.farbliste.pack(side="left", fill="both", expand=True)
+        self.farbliste.bind("<ButtonRelease-1>", self._farbliste_klick)
+        self.farbliste.bind("<Configure>", self._farbliste_breite)
+        self._liste_fuer = None
+        self._liste_breite = None
+        if not self.farbliste_zeigen.get():
+            self.farbliste_rahmen.grid_remove()
+        self._ansicht_anwenden(zeichnen=False)
+
+    def _ansicht_anwenden(self, zeichnen: bool = True) -> None:
+        """Nebeneinander: zwei Flächen. Überblenden: eine Fläche über beide Spalten."""
+        original, ergebnis = self.ansichten["original"], self.ansichten["ergebnis"]
+        titel_o, titel_e = self._ansicht_titel["original"], self._ansicht_titel["ergebnis"]
+        if self.ansicht.get() == "ueberblenden":
+            titel_o.grid_remove()
+            original.grid_remove()
+            titel_e.configure(text=self.t("ueberblendung_titel"))
+            titel_e.grid(column=0, columnspan=2, padx=(0, 0))
+            ergebnis.grid(column=0, columnspan=2, padx=(0, 0))
+        else:
+            titel_o.grid()
+            original.grid()
+            titel_e.configure(text=self.t("ergebnis"))
+            titel_e.grid(column=1, columnspan=1, padx=(6, 0))
+            ergebnis.grid(column=1, columnspan=1, padx=(6, 0))
+        if zeichnen:
+            self._vorschau_spaeter()
+
+    def _farbliste_umschalten(self) -> None:
+        if self.farbliste_zeigen.get():
+            self.farbliste_rahmen.grid()
+            self._liste_fuer = None
+        else:
+            self.farbliste_rahmen.grid_remove()
+        self._vorschau_spaeter()
+
     def _mausrad(self, ereignis) -> str | None:
-        """Rollt die Kartenspalte, wo immer der Zeiger in ihr steht.
+        """Rollt die Kartenspalte oder die Farbliste, wo immer der Zeiger in ihr steht.
 
         Eine Bindung über <Enter>/<Leave> der Spalte reißt ab, sobald der Zeiger
         auf einen Regler wechselt; deshalb wird hier bei jedem Dreh nachgesehen.
         """
-        leinwand = self._rollspalte
         try:
             unter = self.root.winfo_containing(ereignis.x_root, ereignis.y_root)
         except (tk.TclError, KeyError):
             unter = None
-        if leinwand is None or unter is None or not leinwand.winfo_exists():
+        if unter is None or not ereignis.delta:
             return "break"
-        pfad, spalte = str(unter), str(leinwand)
-        if ereignis.delta and (pfad == spalte or pfad.startswith(spalte + ".")):
-            schritte = ereignis.delta // 120 or (1 if ereignis.delta > 0 else -1)
-            leinwand.yview_scroll(-schritte, "units")
+        if unter in getattr(self, "ansichten", {}).values():
+            punkt = (
+                unter,
+                ereignis.x_root - unter.winfo_rootx(),
+                ereignis.y_root - unter.winfo_rooty(),
+            )
+            self.zoomen(1 if ereignis.delta > 0 else -1, punkt)
+            return "break"
+        pfad = str(unter)
+        zu_balken = {str(b): b.leinwand for b in self._rollbalken_liste}
+        for leinwand in (self._rollspalte, getattr(self, "farbliste", None)):
+            if leinwand is None or not leinwand.winfo_exists():
+                continue
+            name = str(leinwand)
+            if pfad == name or pfad.startswith(name + ".") or zu_balken.get(pfad) is leinwand:
+                schritte = ereignis.delta // 120 or (1 if ereignis.delta > 0 else -1)
+                leinwand.yview_scroll(-schritte, "units")
+                break
         # Auch außerhalb: Eingabefelder und Listen verstellen ihren Wert nicht
         # beim bloßen Drehen – das führte beim Rollen zu ungewollten Änderungen.
         return "break"
@@ -1176,7 +1787,7 @@ class App:
     def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> None:
         f = self.farben
         zeile = self._zeile(eltern)
-        self._beschriftung(zeile, name)
+        titel = self._beschriftung(zeile, name)
         anzeige = tk.Label(zeile, font=FONT_MONO, bg=f["CARD"], fg=f["MUTED"], width=6, anchor="e")
         anzeige.pack(side="right")
         var = self.vars[name]
@@ -1190,9 +1801,9 @@ class App:
         # Verknüpfung muss mit ihr verschwinden.
         spur = var.trace_add("write", zeigen)
         anzeige.bind("<Destroy>", lambda _e: var.trace_remove("write", spur))
-        ttk.Scale(eltern, from_=unten, to=oben, orient="horizontal", variable=var).pack(
-            fill="x", pady=(0, 4)
-        )
+        schieber = ttk.Scale(eltern, from_=unten, to=oben, orient="horizontal", variable=var)
+        schieber.pack(fill="x", pady=(0, 4))
+        self._tipp(name, titel, schieber)
 
     def _ganz(self, var: tk.Variable) -> int | None:
         # ttk.Scale schreibt Kommazahlen in die Variable; IntVar.get() würde sie
@@ -1213,7 +1824,7 @@ class App:
             self.vars[name].set(100)
 
     def _zahlfeld(self, eltern, name: str, unten, oben, schritt=1) -> ttk.Spinbox:
-        return ttk.Spinbox(
+        feld = ttk.Spinbox(
             eltern,
             from_=unten,
             to=oben,
@@ -1222,6 +1833,8 @@ class App:
             width=7,
             font=FONT_SMALL,
         )
+        self._tipp(name, feld)
+        return feld
 
     def _karte_raster(self, eltern) -> None:
         innen = self._karte(eltern, "karte_raster")
@@ -1231,38 +1844,48 @@ class App:
             ("block", 1, 512, 0.5),
         ):
             zeile = self._zeile(innen)
-            ttk.Radiobutton(
+            wahl = ttk.Radiobutton(
                 zeile, text=self.t(modus), value=modus, variable=self.vars["raster_modus"]
-            ).pack(side="left")
+            )
+            wahl.pack(side="left")
+            self._tipp(modus, wahl)
             self._zahlfeld(zeile, modus, unten, oben, schritt).pack(side="right")
-        ttk.Radiobutton(
+        wahl = ttk.Radiobutton(
             self._zeile(innen),
             text=self.t("auto"),
             value="auto",
             variable=self.vars["raster_modus"],
-        ).pack(side="left")
+        )
+        wahl.pack(side="left")
+        self._tipp("auto", wahl)
 
     def _karte_verkleinern(self, eltern) -> None:
         innen = self._karte(eltern, "karte_verkleinern")
         for modus in VERKLEINERN_MODI:
-            ttk.Radiobutton(
+            wahl = ttk.Radiobutton(
                 self._zeile(innen),
                 text=self.t(f"verkleinern_{modus}"),
                 value=modus,
                 variable=self.vars["verkleinern"],
-            ).pack(side="left")
+            )
+            wahl.pack(side="left")
+            self._tipp(f"verkleinern_{modus}", wahl)
 
     def _karte_farben(self, eltern) -> None:
         innen = self._karte(eltern, "karte_farben")
         zeile = self._zeile(innen)
-        ttk.Radiobutton(
+        wahl = ttk.Radiobutton(
             zeile, text=self.t("farbanzahl"), value="anzahl", variable=self.vars["farben_modus"]
-        ).pack(side="left")
+        )
+        wahl.pack(side="left")
+        self._tipp("farben", wahl)
         self._zahlfeld(zeile, "farben", 2, 256).pack(side="right")
         zeile = self._zeile(innen)
-        ttk.Radiobutton(
+        wahl = ttk.Radiobutton(
             zeile, text=self.t("feste_palette"), value="palette", variable=self.vars["farben_modus"]
-        ).pack(side="left")
+        )
+        wahl.pack(side="left")
+        self._tipp("feste_palette", wahl)
         zeile = self._zeile(innen)
         self._knopf(zeile, "palette_waehlen", self.palette_waehlen).pack(side="left")
         f = self.farben
@@ -1274,36 +1897,42 @@ class App:
 
     def _karte_aufraeumen(self, eltern) -> None:
         innen = self._karte(eltern, "karte_aufraeumen")
-        ttk.Checkbutton(
-            self._zeile(innen), text=self.t("transparenz"), variable=self.vars["transparenz_an"]
-        ).pack(side="left")
-        self._schieber(innen, "transparenz", 1, 255, einheit="")
-        ttk.Checkbutton(
-            self._zeile(innen), text=self.t("einzelpixel"), variable=self.vars["einzelpixel"]
-        ).pack(side="left")
+        for schluessel, var in (("transparenz", "transparenz_an"), ("einzelpixel", "einzelpixel")):
+            haken = ttk.Checkbutton(
+                self._zeile(innen), text=self.t(schluessel), variable=self.vars[var]
+            )
+            haken.pack(side="left")
+            self._tipp(schluessel, haken)
+            if schluessel == "transparenz":
+                self._schieber(innen, "transparenz", 1, 255, einheit="")
         zeile = self._zeile(innen)
-        ttk.Checkbutton(zeile, text=self.t("umriss"), variable=self.vars["umriss_an"]).pack(
-            side="left"
-        )
+        haken = ttk.Checkbutton(zeile, text=self.t("umriss"), variable=self.vars["umriss_an"])
+        haken.pack(side="left")
+        self._tipp("umriss", haken)
         self.umriss_muster = tk.Label(
             zeile, width=3, bg=self.vars["umriss_farbe"].get(), relief="solid", bd=1
         )
         self.umriss_muster.pack(side="right")
+        self._tipp("umriss_farbe", self.umriss_muster)
         self._knopf(zeile, "umriss_farbe", self.umrissfarbe_waehlen).pack(side="right", padx=(0, 6))
-        ttk.Checkbutton(
+        haken = ttk.Checkbutton(
             self._zeile(innen),
             text=self.t("umriss_erweitern"),
             variable=self.vars["umriss_erweitern"],
-        ).pack(side="left", padx=(20, 0))
+        )
+        haken.pack(side="left", padx=(20, 0))
+        self._tipp("umriss_erweitern", haken)
 
     def _karte_speichern(self, eltern) -> None:
         innen = self._karte(eltern, "karte_speichern")
         zeile = self._zeile(innen)
-        self._beschriftung(zeile, "skalieren")
+        self._tipp("skalieren", self._beschriftung(zeile, "skalieren"))
         self._zahlfeld(zeile, "skalieren", 1, 64).pack(side="right")
-        ttk.Checkbutton(
+        haken = ttk.Checkbutton(
             self._zeile(innen), text=self.t("indiziert"), variable=self.vars["indiziert"]
-        ).pack(side="left")
+        )
+        haken.pack(side="left")
+        self._tipp("indiziert", haken)
         zeile = self._zeile(innen)
         self._knopf(zeile, "bild_speichern", self.bild_speichern, "primary").pack(side="left")
         self._knopf(zeile, "palette_speichern", self.palette_speichern).pack(
@@ -1344,6 +1973,8 @@ class App:
             r.bind_all(taste, lambda _e: self.zoomen(1))
         for taste in ("<Control-minus>", "<Control-KP_Subtract>"):
             r.bind_all(taste, lambda _e: self.zoomen(-1))
+        for taste in ("<Control-Key-0>", "<Control-KP_0>", "<Control-KP_Insert>"):
+            r.bind_all(taste, lambda _e: self._zoom_setzen("fit"))
 
     def _einfuegen_taste(self, ereignis) -> str | None:
         # In Eingabefeldern bleibt Strg+V das normale Einfügen von Text.
@@ -1467,6 +2098,13 @@ class App:
         self.erkannt_cache.clear()
         self.ergebnis = None
         self._fotos.clear()
+        # Ein neues Bild beginnt mit frischer Ansicht; die Regler bleiben, damit sich
+        # mehrere Bilder gleich behandeln lassen.
+        self._lage = None
+        self._trenner = 0.5
+        self.zoom.set("fit")
+        if hasattr(self, "zoom_wahl"):
+            self.zoom_wahl.set(self._zoom_name("fit"))
         self._vorlage_zeigen()
         self._vorschau_zeichnen()
         self.neu_rechnen()
@@ -1625,7 +2263,9 @@ class App:
         self._vorschau_zeichnen()
 
     # ------------------------------------------------------------- Vorschau
-    def zoomen(self, richtung: int) -> None:
+    def zoomen(self, richtung: int, punkt: tuple | None = None) -> None:
+        """Eine Stufe hinein oder hinaus; der Bildpunkt unter ``punkt`` (Fläche, x, y)
+        bleibt stehen, ohne ``punkt`` die Mitte der Ansicht."""
         if self.ergebnis is None:
             return
         aktuell = self._zoomfaktor()
@@ -1634,10 +2274,59 @@ class App:
             neu = next((z for z in stufen if z > aktuell), stufen[-1])
         else:
             neu = next((z for z in reversed(stufen) if z < aktuell), stufen[0])
-        self.zoom.set(str(neu))
+        self._zoom_setzen(str(neu), punkt)
+
+    def _zoom_setzen(self, wert: str, punkt: tuple | None = None) -> None:
+        anker = self._anker(punkt)
+        self.zoom.set(wert)
         if hasattr(self, "zoom_wahl"):
-            self.zoom_wahl.set(f"{neu}×")
-        self._vorschau_zeichnen()
+            self.zoom_wahl.set(self._zoom_name(wert))
+        self._vorschau_zeichnen(anker)
+
+    def _zoom_name(self, wert: str) -> str:
+        return self.t("einpassen") if wert == "fit" else f"{wert}×"
+
+    def _anker(self, punkt: tuple | None = None) -> tuple[float, float, float, float] | None:
+        """Fensterpunkt und die Bildstelle darunter (als Anteil des Bildes), die nach
+        dem Neuzeichnen wieder übereinanderliegen sollen."""
+        lage = self._lage
+        if lage is None or not hasattr(self, "ansichten"):
+            return None
+        if punkt is None:
+            ansicht = self.ansichten["ergebnis"]
+            punkt = (ansicht, ansicht.winfo_width() / 2, ansicht.winfo_height() / 2)
+        quelle, wx, wy = punkt
+        gw, gh = lage["groesse"]
+        fx = (quelle.canvasx(wx) - lage["x"]) / gw
+        fy = (quelle.canvasy(wy) - lage["y"]) / gh
+        return wx, wy, min(max(fx, 0.0), 1.0), min(max(fy, 0.0), 1.0)
+
+    def _ansicht_ruecken(self, anker: tuple[float, float, float, float] | None) -> None:
+        lage = self._lage
+        if anker is None or lage is None:
+            return
+        wx, wy, fx, fy = anker
+        ansicht = self.ansichten["ergebnis"]
+        gw, gh = lage["groesse"]
+        links = lage["x"] + fx * gw - wx
+        oben = lage["y"] + fy * gh - wy
+        ansicht.xview_moveto(max(0.0, links) / max(ansicht.winfo_width(), gw))
+        ansicht.yview_moveto(max(0.0, oben) / max(ansicht.winfo_height(), gh))
+        self._gleichlauf(ansicht)
+
+    def _doppelklick(self, ansicht: tk.Canvas, e) -> None:
+        if self._am_trenner(ansicht, e):
+            self._trenner = 0.5
+            self._trenner_zeichnen()
+            return
+        if self.ergebnis is None:
+            return
+        if self.zoom.get() != "fit":
+            ziel = "fit"
+        else:
+            mindestens = max(2 * self._zoomfaktor(), DETAIL_ZOOM)
+            ziel = str(next((z for z in ZOOM_STUFEN if z >= mindestens), ZOOM_STUFEN[-1]))
+        self._zoom_setzen(ziel, (ansicht, e.x, e.y))
 
     def _zoomfaktor(self) -> int:
         if self.zoom.get() != "fit":
@@ -1652,17 +2341,27 @@ class App:
             self.root.after_cancel(self._vorschau_id)
         self._vorschau_id = self.root.after(80, self._vorschau_zeichnen)
 
-    def _vorschau_zeichnen(self) -> None:
+    def _vorschau_zeichnen(self, anker: tuple | None = None) -> None:
+        """Zeichnet beide Flächen neu. Die Stelle in der Mitte der Ansicht (oder
+        ``anker``) bleibt dabei stehen – nach einem neuen Ergebnis, einer neuen
+        Fenstergröße oder einem Zoom muss man nicht neu suchen."""
         self._vorschau_id = None
         if not hasattr(self, "ansichten"):
             return
+        if anker is None:
+            anker = self._anker()
         f = self.farben
+        self._lage = None
         for ansicht in self.ansichten.values():
             ansicht.delete("all")
             ansicht.xview_moveto(0)
             ansicht.yview_moveto(0)
+        ueberblenden = self.ansicht.get() == "ueberblenden"
+        if self._liste_fuer is not self.ergebnis:
+            self._farbliste_zeichnen()
+        hinweise = []
         if self.vorlage is None:
-            ansicht = self.ansichten["original"]
+            ansicht = self.ansichten["ergebnis" if ueberblenden else "original"]
             ansicht.create_text(
                 max(ansicht.winfo_width(), 200) // 2,
                 max(ansicht.winfo_height(), 200) // 2,
@@ -1673,27 +2372,75 @@ class App:
                 font=FONT,
                 justify="center",
             )
-            return
-        hinweis = ""
-        if self.ergebnis is not None:
-            gewaehlt = self._zoomfaktor()
-            h, w = self.ergebnis.bild.shape[:2]
-            faktor = min(gewaehlt, vorschau_faktor_grenze(w, h))
-            if faktor < gewaehlt:
-                hinweis = self.t("zoom_begrenzt", faktor=faktor)
-            groesse = (w * faktor, h * faktor)
-            self._bild_zeigen("ergebnis", self.ergebnis.bild, groesse, Image.Resampling.NEAREST)
-        else:
+        elif self.ergebnis is None:
             ansicht = self.ansichten["ergebnis"]
             vh, vw = self.vorlage.shape[:2]
             fw, fh = max(ansicht.winfo_width() - 8, 1), max(ansicht.winfo_height() - 8, 1)
             massstab = min(fw / vw, fh / vh)
             groesse = (max(1, round(vw * massstab)), max(1, round(vh * massstab)))
-        self._bild_zeigen("original", self._vorschau_quelle, groesse, Image.Resampling.LANCZOS)
-        self.zoom_hinweis.configure(text=hinweis)
+            foto = self._foto("original", self._vorschau_quelle, groesse, Image.Resampling.LANCZOS)
+            ziel = self.ansichten["ergebnis" if ueberblenden else "original"]
+            x, y = self._ursprung(ziel, groesse)
+            ziel.create_image(x, y, image=foto, anchor="nw")
+            self._rollbereich(ziel, groesse)
+        else:
+            hinweise += self._ergebnis_zeichnen(ueberblenden)
+            self._ansicht_ruecken(anker)
+            if ueberblenden:
+                # Die Trennlinie hängt am sichtbaren Ausschnitt, also erst nach dem Rücken.
+                self._trenner_zeichnen()
+        self.zoom_hinweis.configure(text=" · ".join(hinweise))
+        self._pipette_zeigen()
 
-    def _bild_zeigen(self, name: str, bild: np.ndarray, groesse, verfahren) -> None:
-        ansicht = self.ansichten[name]
+    def _ergebnis_zeichnen(self, ueberblenden: bool) -> list[str]:
+        hinweise = []
+        gewaehlt = self._zoomfaktor()
+        h, w = self.ergebnis.bild.shape[:2]
+        faktor = min(gewaehlt, vorschau_faktor_grenze(w, h))
+        if faktor < gewaehlt:
+            hinweise.append(self.t("zoom_begrenzt", faktor=faktor))
+        groesse = (w * faktor, h * faktor)
+        raster = self.ergebnis.raster
+        spalten, zeilen = (raster.spalten, raster.zeilen) if raster is not None else (w, h)
+        # Ein erweiterter Umriss macht das Ergebnis je Seite 1 px größer; das Original
+        # liegt dann um diesen Rand versetzt, damit beide Zelle für Zelle übereinander passen.
+        rand = ((w - spalten) // 2, (h - zeilen) // 2)
+        ergebnis_foto = self._foto(
+            "ergebnis", self.ergebnis.bild, groesse, Image.Resampling.NEAREST
+        )
+        original_foto = self._foto(
+            "original",
+            self._vorschau_quelle,
+            (spalten * faktor, zeilen * faktor),
+            Image.Resampling.LANCZOS,
+        )
+        ansicht = self.ansichten["ergebnis"]
+        x, y = self._ursprung(ansicht, groesse)
+        self._lage = {
+            "faktor": faktor,
+            "x": x,
+            "y": y,
+            "breite": w,
+            "hoehe": h,
+            "groesse": groesse,
+            "original": (x + rand[0] * faktor, y + rand[1] * faktor, spalten, zeilen),
+        }
+        ox, oy = self._lage["original"][:2]
+        self._rollbereich(ansicht, groesse)
+        if ueberblenden:
+            ansicht.create_image(ox, oy, image=original_foto, anchor="nw")
+        else:
+            ansicht.create_image(x, y, image=ergebnis_foto, anchor="nw")
+            links = self.ansichten["original"]
+            links.create_image(ox, oy, image=original_foto, anchor="nw")
+            self._rollbereich(links, groesse)
+        if self.rasterlinien.get() and faktor < RASTER_MIN_PX:
+            hinweise.append(self.t("raster_ab", zoom=RASTER_MIN_PX))
+        if not ueberblenden:
+            self._rasterlinien_zeichnen()
+        return hinweise
+
+    def _foto(self, name: str, bild: np.ndarray, groesse, verfahren) -> ImageTk.PhotoImage:
         schluessel = (name, groesse, self.thema)
         foto = self._fotos.get(name)
         if foto is None or getattr(foto, "pixelkorn_schluessel", None) != schluessel:
@@ -1703,11 +2450,356 @@ class App:
             )
             foto.pixelkorn_schluessel = schluessel
             self._fotos[name] = foto
+        return foto
+
+    @staticmethod
+    def _ursprung(ansicht: tk.Canvas, groesse) -> tuple[int, int]:
+        return (
+            max((ansicht.winfo_width() - groesse[0]) // 2, 0),
+            max((ansicht.winfo_height() - groesse[1]) // 2, 0),
+        )
+
+    @staticmethod
+    def _rollbereich(ansicht: tk.Canvas, groesse) -> None:
         breite, hoehe = ansicht.winfo_width(), ansicht.winfo_height()
-        x = max((breite - groesse[0]) // 2, 0)
-        y = max((hoehe - groesse[1]) // 2, 0)
-        ansicht.create_image(x, y, image=foto, anchor="nw")
         ansicht.configure(scrollregion=(0, 0, max(breite, groesse[0]), max(hoehe, groesse[1])))
+
+    # ------------------------------------------------------------- Trennlinie
+    def _sichtbar(self) -> tuple[float, float]:
+        """Linker und rechter Rand des sichtbaren Bildteils in Leinwandkoordinaten."""
+        lage = self._lage
+        ansicht = self.ansichten["ergebnis"]
+        bild_links, bild_rechts = lage["x"], lage["x"] + lage["groesse"][0]
+        links = max(ansicht.canvasx(0), bild_links)
+        rechts = min(ansicht.canvasx(ansicht.winfo_width()), bild_rechts)
+        return (links, rechts) if rechts > links else (bild_links, bild_rechts)
+
+    def _trenner_x(self) -> int:
+        """Lage der Trennlinie: Anteil des sichtbaren Bildteils. Passt das Bild ganz
+        hinein, ist 0,5 seine Mitte, sonst die Mitte der Ansicht."""
+        links, rechts = self._sichtbar()
+        return round(links + self._trenner * (rechts - links))
+
+    def _griff_y(self) -> float:
+        """Der Griff sitzt in der Mitte des sichtbaren Teils der Linie."""
+        lage = self._lage
+        ansicht = self.ansichten["ergebnis"]
+        r = self._px(TRENNER_GRIFF_PX)
+        oben, unten = lage["y"], lage["y"] + lage["groesse"][1]
+        mitte = ansicht.canvasy(ansicht.winfo_height() / 2)
+        if unten - oben <= 2 * r:
+            return (oben + unten) / 2
+        return min(max(mitte, oben + r), unten - r)
+
+    def _am_trenner(self, ansicht: tk.Canvas, e) -> bool:
+        if (
+            self.ansicht.get() != "ueberblenden"
+            or self._lage is None
+            or ansicht is not self.ansichten["ergebnis"]
+        ):
+            return False
+        dx = ansicht.canvasx(e.x) - self._trenner_x()
+        dy = ansicht.canvasy(e.y) - self._griff_y()
+        r = self._px(TRENNER_GRIFF_PX)
+        return abs(dx) <= self._px(TRENNER_FANG_PX) or dx * dx + dy * dy <= r * r
+
+    def _trenner_zeichnen(self) -> None:
+        """Rechts der Linie das Ergebnis über dem Original, links das Original."""
+        lage = self._lage
+        ansicht = self.ansichten["ergebnis"]
+        ansicht.delete("trenner")
+        breite, hoehe = lage["groesse"]
+        x0 = self._trenner_x() - lage["x"]
+        if x0 < breite:
+            # Tk kopiert den Bildausschnitt selbst – schnell genug zum Ziehen,
+            # anders als ein neues Bild aus NumPy bei jeder Bewegung.
+            rechts = tk.PhotoImage(master=self.root)
+            self.root.tk.call(
+                str(rechts), "copy", str(self._fotos["ergebnis"]), "-from", x0, 0, breite, hoehe
+            )
+            self._fotos["ergebnis_rechts"] = rechts
+            ansicht.create_image(
+                lage["x"] + x0, lage["y"], image=rechts, anchor="nw", tags="trenner"
+            )
+        self._rasterlinien_zeichnen()
+        f = self.farben
+        xt = lage["x"] + x0
+        y0, y1 = lage["y"], lage["y"] + hoehe
+        # Heller Rand unter der Akzentlinie: auf dunklen wie hellen Bildern sichtbar.
+        ansicht.create_line(xt, y0, xt, y1, fill="#ffffff", width=self._px(5), tags="trenner")
+        ansicht.create_line(
+            xt, y0, xt, y1, fill=f["ACCENT"], width=self._px(3), tags=("trenner", "trennlinie")
+        )
+        # Griff wie in Silberkorn: Kreis mit zwei Pfeilen – auch am Bildrand gut zu finden.
+        r = self._px(TRENNER_GRIFF_PX)
+        yg = self._griff_y()
+        # Rand als zweiter Kreis: Tk zeichnet breite Kreisränder mit Zacken.
+        for halb, farbe in ((r + self._px(2), "#ffffff"), (r, f["ACCENT"])):
+            ansicht.create_oval(
+                xt - halb,
+                yg - halb,
+                xt + halb,
+                yg + halb,
+                fill=farbe,
+                outline="",
+                tags=("trenner", "griff"),
+            )
+        spitze, tiefe, halb = r * 0.75, r * 0.3, r * 0.35
+        for richtung in (-1, 1):
+            ansicht.create_polygon(
+                xt + richtung * spitze,
+                yg,
+                xt + richtung * tiefe,
+                yg - halb,
+                xt + richtung * tiefe,
+                yg + halb,
+                fill="#ffffff",
+                outline="",
+                tags=("trenner", "griff"),
+            )
+
+    def _trenner_auf(self, x: float) -> None:
+        links, rechts = self._sichtbar()
+        self._trenner = min(max((x - links) / max(rechts - links, 1), 0.0), 1.0)
+        self._trenner_zeichnen()
+
+    # ------------------------------------------------------------- Rasterlinien
+    def _rasterlinien_zeichnen(self) -> None:
+        for ansicht in self.ansichten.values():
+            ansicht.delete("raster")
+        lage = self._lage
+        if lage is None or not self.rasterlinien.get() or lage["faktor"] < RASTER_MIN_PX:
+            return
+        faktor, x, y = lage["faktor"], lage["x"], lage["y"]
+        breite, hoehe = lage["groesse"]
+        ergebnis_x = linien(range(lage["breite"] + 1), faktor, x)
+        ergebnis_y = linien(range(lage["hoehe"] + 1), faktor, y)
+        ox, oy, spalten, zeilen = lage["original"]
+        raster = self.ergebnis.raster
+        if raster is not None:
+            vh, vw = self.vorlage.shape[:2]
+            original_x = linien(raster.kanten_x, spalten * faktor / vw, ox)
+            original_y = linien(raster.kanten_y, zeilen * faktor / vh, oy)
+        else:
+            original_x, original_y = ergebnis_x, ergebnis_y
+        o_rechts, o_unten = ox + spalten * faktor, oy + zeilen * faktor
+        if self.ansicht.get() == "ueberblenden":
+            trenner = self._trenner_x()
+            leinwand = self.ansichten["ergebnis"]
+            self._linien_setzen(
+                leinwand, original_x, original_y, ox, min(trenner, o_rechts), oy, o_unten
+            )
+            self._linien_setzen(leinwand, ergebnis_x, ergebnis_y, trenner, x + breite, y, y + hoehe)
+        else:
+            self._linien_setzen(
+                self.ansichten["original"], original_x, original_y, ox, o_rechts, oy, o_unten
+            )
+            self._linien_setzen(
+                self.ansichten["ergebnis"], ergebnis_x, ergebnis_y, x, x + breite, y, y + hoehe
+            )
+
+    @staticmethod
+    def _linien_setzen(ansicht, xs, ys, links, rechts, oben, unten) -> None:
+        if rechts <= links:
+            return
+        for lx in xs:
+            if links <= lx <= rechts:
+                ansicht.create_line(lx, oben, lx, unten, fill=RASTER_FARBE, tags="raster")
+        for ly in ys:
+            ansicht.create_line(links, ly, rechts, ly, fill=RASTER_FARBE, tags="raster")
+
+    # ------------------------------------------------------------- Maus in der Vorschau
+    def _druecken(self, ansicht: tk.Canvas, e) -> None:
+        greift = self._am_trenner(ansicht, e)
+        if not greift:
+            ansicht.scan_mark(e.x, e.y)
+        self._ziehen = {
+            "art": "trenner" if greift else "schieben",
+            "start": (e.x, e.y),
+            "bewegt": False,
+        }
+
+    def _ziehen_bewegen(self, ansicht: tk.Canvas, e) -> None:
+        z = self._ziehen
+        if not z:
+            return
+        sx, sy = z["start"]
+        if abs(e.x - sx) > KLICK_TOLERANZ_PX or abs(e.y - sy) > KLICK_TOLERANZ_PX:
+            z["bewegt"] = True
+        if not z["bewegt"]:
+            return
+        if z["art"] == "trenner":
+            if self._lage is not None:
+                self._trenner_auf(ansicht.canvasx(e.x))
+        else:
+            ansicht.scan_dragto(e.x, e.y, gain=1)
+            self._gleichlauf(ansicht)
+            if self.ansicht.get() == "ueberblenden" and self._lage is not None:
+                self._trenner_zeichnen()
+        self._zeiger(ansicht, e)
+
+    def _loslassen(self, ansicht: tk.Canvas, e) -> None:
+        z, self._ziehen = self._ziehen, {}
+        # Ein Klick auf die Trennlinie greift sie nur; er hält keine Farbe fest.
+        if z and not z["bewegt"] and z["art"] == "schieben":
+            self._festhalten(self._pixel_bei(ansicht, e))
+
+    def _gleichlauf(self, quelle: tk.Canvas) -> None:
+        """Nebeneinander zeigen beide Flächen dieselbe Stelle."""
+        if self.ansicht.get() != "nebeneinander":
+            return
+        for ansicht in self.ansichten.values():
+            if ansicht is not quelle:
+                ansicht.xview_moveto(quelle.xview()[0])
+                ansicht.yview_moveto(quelle.yview()[0])
+
+    def _pixel_bei(self, ansicht: tk.Canvas, e) -> tuple[int, int] | None:
+        lage = self._lage
+        if lage is None:
+            return None
+        return pixel_unter(
+            ansicht.canvasx(e.x),
+            ansicht.canvasy(e.y),
+            (lage["x"], lage["y"]),
+            lage["faktor"],
+            lage["breite"],
+            lage["hoehe"],
+        )
+
+    def _zeiger(self, ansicht: tk.Canvas, e) -> None:
+        if self.ansicht.get() == "ueberblenden" and self._lage is not None:
+            nah = self._am_trenner(ansicht, e)
+            ansicht.configure(cursor="sb_h_double_arrow" if nah else "")
+        self._pipette_zeigen(self._pixel_bei(ansicht, e))
+
+    def _zeiger_weg(self, ansicht: tk.Canvas) -> None:
+        ansicht.configure(cursor="")
+        self._pipette_zeigen()
+
+    # ------------------------------------------------------------- Pipette
+    def _farb_text(self, rgb: tuple[int, int, int]) -> str:
+        gesamt = sum(self._anteile.values())
+        return self.t(
+            "pipette_farbe",
+            hex=hex_farbe(rgb),
+            r=rgb[0],
+            g=rgb[1],
+            b=rgb[2],
+            anteil=anteil_text(self._anteile.get(rgb, 0), gesamt, self.sprache),
+        )
+
+    def _pipette_zeigen(self, pos: tuple[int, int] | None = None) -> None:
+        if not hasattr(self, "pipette_info") or not self.pipette_info.winfo_exists():
+            return
+        if self.ergebnis is None:
+            inhalt = ""
+        elif pos is not None:
+            px = self.ergebnis.bild[pos[1], pos[0]]
+            farbe = (
+                self.t("pipette_durchsichtig")
+                if px[3] == 0
+                else self._farb_text((int(px[0]), int(px[1]), int(px[2])))
+            )
+            inhalt = f"{self.t('pipette_pos', x=pos[0], y=pos[1])} · {farbe}"
+        elif self._festgehalten is not None:
+            inhalt = self.t("pipette_fest", inhalt=self._farb_text(self._festgehalten))
+        else:
+            inhalt = self.t("pipette_hinweis")
+        self.pipette_info.configure(text=inhalt)
+
+    def _festhalten(self, pos: tuple[int, int] | None) -> None:
+        rgb = None
+        if pos is not None and self.ergebnis is not None:
+            px = self.ergebnis.bild[pos[1], pos[0]]
+            if px[3] > 0:
+                rgb = (int(px[0]), int(px[1]), int(px[2]))
+        self._festgehalten = rgb
+        self._farbliste_zeichnen()
+        self._pipette_zeigen()
+
+    # ------------------------------------------------------------- Farbliste
+    def _farbliste_zeichnen(self) -> None:
+        if not hasattr(self, "farbliste") or not self.farbliste.winfo_exists():
+            return
+        f = self.farben
+        liste = self.farbliste
+        liste.delete("all")
+        neu = self._liste_fuer is not self.ergebnis
+        self._liste_fuer = self.ergebnis
+        eintraege = self.ergebnis.haeufigkeit if self.ergebnis is not None else []
+        self._anteile = dict(eintraege)
+        if self._festgehalten not in self._anteile:
+            self._festgehalten = None
+        gesamt = sum(self._anteile.values())
+        self.farbliste_titel.configure(
+            text=self.t("farbliste_titel", anzahl=len(eintraege))
+            if eintraege
+            else self.t("farbliste")
+        )
+        zeile = self._px(FARBLISTE_ZEILE_PX)
+        breite = max(liste.winfo_width(), self._px(FARBLISTE_BREITE_PX))
+        markiert = None
+        for i, (rgb, anzahl) in enumerate(eintraege):
+            y = i * zeile
+            schrift = f["TEXT"]
+            if rgb == self._festgehalten:
+                markiert = i
+                schrift = f["ON_ACCENT"]
+                liste.create_rectangle(
+                    0, y, breite, y + zeile, fill=f["ACCENT"], outline="", tags="markierung"
+                )
+            feld = zeile - 8
+            liste.create_rectangle(
+                6,
+                y + 4,
+                6 + feld,
+                y + 4 + feld,
+                fill=hex_farbe(rgb),
+                outline=f["BORDER"],
+                tags="feld",
+            )
+            liste.create_text(
+                12 + feld,
+                y + zeile // 2,
+                text=hex_farbe(rgb),
+                anchor="w",
+                font=FONT_MONO,
+                fill=schrift,
+            )
+            liste.create_text(
+                breite - 8,
+                y + zeile // 2,
+                text=f"{anteil_text(anzahl, gesamt, self.sprache)} %",
+                anchor="e",
+                font=FONT_SMALL,
+                fill=schrift,
+            )
+        hoehe = len(eintraege) * zeile
+        liste.configure(scrollregion=(0, 0, breite, hoehe))
+        if neu:
+            liste.yview_moveto(0)
+        elif markiert is not None and hoehe:
+            sichtbar = liste.winfo_height()
+            oben, unten = liste.canvasy(0), liste.canvasy(sichtbar)
+            y = markiert * zeile
+            if y < oben or y + zeile > unten:
+                liste.yview_moveto(max(0, y - sichtbar // 2) / hoehe)
+
+    def _farbliste_breite(self, e) -> None:
+        # Nur die Breite verschiebt Inhalte; beim Ziehen am Fensterrand ändert sich
+        # meist nur die Höhe, und 256 Zeilen neu zu zeichnen kostet dann umsonst.
+        if e.width != getattr(self, "_liste_breite", None):
+            self._liste_breite = e.width
+            self._farbliste_zeichnen()
+
+    def _farbliste_klick(self, e) -> None:
+        eintraege = self.ergebnis.haeufigkeit if self.ergebnis is not None else []
+        i = int(self.farbliste.canvasy(e.y) // self._px(FARBLISTE_ZEILE_PX))
+        if 0 <= i < len(eintraege):
+            rgb = eintraege[i][0]
+            self._festgehalten = None if rgb == self._festgehalten else rgb
+            self._farbliste_zeichnen()
+            self._pipette_zeigen()
 
     # ------------------------------------------------------------- Speichern
     def _speichern_im_hintergrund(self, arbeit: Callable[[], Path]) -> None:
@@ -1804,6 +2896,9 @@ class App:
             thema=self.thema,
             werte=self.werte(),
             geometrie=self.root.geometry(),
+            ansicht=self.ansicht.get(),
+            rasterlinien=self.rasterlinien.get(),
+            farbliste=self.farbliste_zeigen.get(),
         )
         config_speichern(self.config)
         if self.ablage is not None:

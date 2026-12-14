@@ -86,12 +86,25 @@ The window tests need a display and are skipped without one. Setting the environ
   with Ctrl+V.
 - **Adjust**: the cards on the left follow the processing chain. After every change Pixelkorn
   recalculates in the background; the window stays responsive.
-- **Preview**: source and result are shown side by side. Zoom in whole steps with the selection
-  above the preview or with Ctrl+Plus and Ctrl+Minus; for very large results the zoom is limited
-  and the window says so.
+- **Preview**: source and result are shown side by side and stay on the same spot when you drag.
+  Under "View" you can switch to "Split": one area with the source on the left and the result on
+  the right, divided by a line with a round handle that you drag with the mouse; double-clicking it
+  puts it back in the middle. Zoom in whole steps with the selection above the preview, with
+  Ctrl+Plus and Ctrl+Minus or with the mouse wheel around the spot under the pointer; Ctrl+0 fits
+  the image, a double-click in the image switches between fit and close-up. For very large results
+  the zoom is limited and the window says so. A new image starts fitted again; the slider values
+  stay.
+- **Grid lines**: show the pixel borders on the result and the grid used on the source – so you can
+  see whether the cells hit the blocks of the source. They appear from 4× zoom.
+- **Colour picker**: above the image you see position, colour and share of the result for the
+  pixel under the pointer. A click pins the colour and highlights it in the colour list; dragging
+  moves the preview.
+- **Colour list**: next to the preview, every colour of the result by frequency; clicking a row
+  highlights the colour. The list can be hidden above the preview.
 - **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
   name.
 - **Language and theme**: German or English, light or dark, switchable at the top right.
+- **Help**: every control explains itself in a tooltip when the pointer rests on it.
 
 Settings and window size are kept in `pixelkorn.json` next to the program, or in your user
 folder if the program folder is read-only. `pixelkorn_fehler.log` is only created there when
@@ -101,7 +114,8 @@ the first unexpected error occurs.
 
 Pixelkorn works entirely locally and makes no network connections. Images are only read when you
 load them and only written where you save them. The settings file holds the control values,
-language, theme, window position and the path of the palette chosen last.
+language, theme, window position, the preview settings (view, grid lines, colour list) and the path
+of the palette chosen last.
 
 ## Contributing
 

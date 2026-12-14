@@ -18,6 +18,8 @@ def _oberflaeche_laden():
     lader = importlib.machinery.SourceFileLoader("pixelkorn_ui", str(PROJEKT / "pixelkorn.pyw"))
     spec = importlib.util.spec_from_loader("pixelkorn_ui", lader)
     modul = importlib.util.module_from_spec(spec)
+    # Dataclasses lösen Annotationen über sys.modules auf.
+    sys.modules[spec.name] = modul
     lader.exec_module(modul)
     return modul
 

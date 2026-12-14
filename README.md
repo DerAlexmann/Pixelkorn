@@ -87,12 +87,26 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   einfügen.
 - **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
   Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
-- **Vorschau**: Original und Ergebnis stehen nebeneinander. Gezoomt wird ganzzahlig über die
-  Auswahl über der Vorschau oder mit Strg+Plus und Strg+Minus; bei sehr großen Ergebnissen wird
-  der Zoom begrenzt und das angezeigt.
+- **Vorschau**: Original und Ergebnis stehen nebeneinander und zeigen beim Verschieben dieselbe
+  Stelle. Unter „Ansicht“ lässt sich auf „Überblenden“ umschalten: eine Fläche, links das Original,
+  rechts das Ergebnis, getrennt durch eine Linie mit rundem Griff, die du mit der Maus ziehst; ein
+  Doppelklick auf sie setzt sie in die Mitte. Gezoomt wird ganzzahlig über die Auswahl über der
+  Vorschau, mit Strg+Plus und Strg+Minus oder mit dem Mausrad um die Stelle unter dem Zeiger;
+  Strg+0 passt das Bild ein, ein Doppelklick ins Bild wechselt zwischen Einpassen und Nahansicht.
+  Bei sehr großen Ergebnissen wird der Zoom begrenzt und das angezeigt. Ein neues Bild beginnt
+  wieder eingepasst; die Reglerwerte bleiben.
+- **Rasterlinien**: zeigen auf dem Ergebnis die Pixelgrenzen und auf dem Original das verwendete
+  Raster – so siehst du, ob die Zellen die Blöcke der Vorlage treffen. Sie erscheinen ab 4-fachem
+  Zoom.
+- **Pipette**: Über dem Bild steht für das Pixel unter dem Zeiger Position, Farbe und ihr Anteil
+  am Ergebnis. Ein Klick hält die Farbe fest und markiert sie in der Farbliste; Ziehen verschiebt
+  die Vorschau.
+- **Farbliste**: rechts neben der Vorschau, alle Farben des Ergebnisses nach Häufigkeit; ein Klick
+  auf eine Zeile markiert die Farbe. Die Liste lässt sich über der Vorschau ausblenden.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
   einen freien Dateinamen vor.
 - **Sprache und Farbschema**: Deutsch oder Englisch, hell oder dunkel, oben rechts umschaltbar.
+- **Hilfe**: Jedes Bedienelement erklärt sich in einem Tooltip, wenn der Zeiger kurz darauf ruht.
 
 Einstellungen und Fenstergröße stehen in `pixelkorn.json` neben dem Programm; ist der Ordner
 schreibgeschützt, im Benutzerordner. Erst beim ersten unerwarteten Fehler entsteht dort auch
@@ -102,8 +116,8 @@ schreibgeschützt, im Benutzerordner. Erst beim ersten unerwarteten Fehler entst
 
 Pixelkorn arbeitet vollständig lokal und baut keine Netzverbindung auf. Bilder werden nur
 gelesen, wenn du sie lädst, und nur dorthin geschrieben, wo du speicherst. Die Einstellungsdatei
-enthält die Reglerwerte, Sprache, Farbschema, Fensterlage und den Pfad der zuletzt gewählten
-Palette.
+enthält die Reglerwerte, Sprache, Farbschema, Fensterlage, die Vorschau-Einstellungen (Ansicht,
+Rasterlinien, Farbliste) und den Pfad der zuletzt gewählten Palette.
 
 ## Mitwirken
 

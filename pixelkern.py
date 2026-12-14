@@ -1195,13 +1195,10 @@ class Einstellungen:
     schaerfe: float = 1.0
 
 
-def verarbeiten(
-    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
+def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None) -> Raster:
+    """Das Raster, mit dem ``verarbeiten`` die Vorlage zerlegt.
 
-    ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
-    reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
+    ``erkannt`` gilt nur bei automatischer Erkennung und erspart sie dann.
     """
     _pruefe_bild(bild)
     h, w = bild.shape[:2]
@@ -1218,6 +1215,18 @@ def verarbeiten(
         raster = raster_aus_blockgroesse(w, h, e.block)
     else:
         raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe)
+    return raster
+
+
+def verarbeiten(
+    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
+
+    ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
+    reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
+    """
+    raster = raster_waehlen(bild, e, erkannt)
     # Das Raster kommt aus der unveränderten Vorlage: Die Vorbereitung ändert
     # keine Geometrie, und so bleibt die Erkennung bei jedem Regler gleich.
     bild = vorbereiten(bild, e.helligkeit, e.kontrast, e.saettigung, e.schaerfe)

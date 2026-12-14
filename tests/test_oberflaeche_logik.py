@@ -583,3 +583,100 @@ def test_geometrie_pruefen(ui_modul, geometrie, erwartet):
 def test_geometrie_auf_linkem_zweitmonitor(ui_modul):
     links = (-1920, 0, 3840, 1080)
     assert ui_modul.geometrie_pruefen("800x600+-1500+100", links) == "800x600+-1500+100"
+
+
+# ----------------------------------------------------------------- Vorschau (Etappe 3b)
+
+
+def test_rechnen_liefert_raster_und_haeufigkeit_ohne_automatik(ui_modul):
+    e = pk.Einstellungen(block=10)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(_zellbild(), e))
+    assert ergebnis.erkannt is None
+    assert (ergebnis.raster.spalten, ergebnis.raster.zeilen) == (4, 4)
+    assert sum(n for _f, n in ergebnis.haeufigkeit) == 16
+
+
+def test_rechnen_liefert_bei_automatik_das_erkannte_raster(ui_modul):
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(_zellbild(), pk.Einstellungen(automatisch=True)))
+    assert ergebnis.raster is ergebnis.erkannt
+
+
+def test_farb_haeufigkeit_sortiert_und_ignoriert_durchsichtiges(ui_modul):
+    bild = np.zeros((2, 4, 4), np.uint8)
+    bild[0] = [rgba(9, 9, 9), rgba(1, 2, 3), rgba(1, 2, 3), rgba(200, 0, 0)]
+    bild[1] = [rgba(1, 2, 3), rgba(9, 9, 9), rgba(7, 7, 7, alpha=0), rgba(0, 0, 255, alpha=1)]
+    assert ui_modul.farb_haeufigkeit(bild) == [
+        ((1, 2, 3), 3),
+        ((9, 9, 9), 2),
+        ((0, 0, 255), 1),
+        ((200, 0, 0), 1),
+    ]
+
+
+def test_farb_haeufigkeit_eines_leeren_bildes(ui_modul):
+    assert ui_modul.farb_haeufigkeit(np.zeros((3, 3, 4), np.uint8)) == []
+
+
+def test_hex_farbe(ui_modul):
+    assert ui_modul.hex_farbe((255, 10, 0)) == "#ff0a00"
+
+
+@pytest.mark.parametrize(
+    ("anzahl", "gesamt", "sprache", "erwartet"),
+    [(1, 3, "de", "33,3"), (1, 3, "en", "33.3"), (2, 2, "de", "100,0"), (0, 0, "de", "0,0")],
+)
+def test_anteil_text(ui_modul, anzahl, gesamt, sprache, erwartet):
+    assert ui_modul.anteil_text(anzahl, gesamt, sprache) == erwartet
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "erwartet"),
+    [
+        (10, 20, (0, 0)),
+        (17.9, 27.9, (0, 0)),
+        (18, 28, (1, 1)),
+        (9.9, 20, None),
+        (10, 19.9, None),
+        (33.9, 20, (2, 0)),
+        (34, 20, None),
+        (10, 36, None),
+    ],
+)
+def test_pixel_unter(ui_modul, x, y, erwartet):
+    # Ursprung (10, 20), Faktor 8, Bild 3 × 2 Pixel: reicht bis x 34, y 36.
+    assert ui_modul.pixel_unter(x, y, (10, 20), 8, 3, 2) == erwartet
+
+
+def test_linien_skaliert_und_verschiebt(ui_modul):
+    assert ui_modul.linien([0, 5, 10], 2.5, 3) == [3, 16, 28]
+
+
+# Bildschirm 0..1000 × 0..800; Element bei (100, 100), 80 × 20; Tipp 200 × 50, Abstand 6.
+@pytest.mark.parametrize(
+    ("anker", "erwartet"),
+    [
+        ((100, 100, 80, 20), (100, 126)),  # unter dem Element
+        ((100, 760, 80, 20), (100, 704)),  # unten kein Platz: darüber
+        ((900, 100, 80, 20), (800, 126)),  # rechts abgeschnitten: nach links geschoben
+        ((-50, 100, 80, 20), (0, 126)),  # links über den Rand: an den Rand
+        ((100, 20, 80, 760), (100, 0)),  # weder darunter noch darüber Platz: oben am Rand
+    ],
+)
+def test_tipp_lage_bleibt_auf_dem_bildschirm(ui_modul, anker, erwartet):
+    assert ui_modul.tipp_lage(anker, (200, 50), (0, 0, 1000, 800), 6) == erwartet
+
+
+def test_tipp_lage_mit_bildschirm_links_vom_hauptschirm(ui_modul):
+    # Zweiter Monitor links: der virtuelle Bildschirm beginnt bei negativen Koordinaten.
+    assert ui_modul.tipp_lage((-1900, 100, 80, 20), (200, 50), (-1920, 0, 3840, 1080), 6) == (
+        -1900,
+        126,
+    )
+
+
+def test_jeder_tipp_ist_ein_satz_in_beiden_sprachen(ui_modul):
+    tipps = {k: v for k, v in ui_modul.TEXTE.items() if k.startswith("tipp_")}
+    assert len(tipps) > 30
+    for schluessel, (deutsch, englisch) in tipps.items():
+        for inhalt in (deutsch, englisch):
+            assert inhalt.strip().endswith((".", ")")), schluessel
