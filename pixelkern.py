@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import math
 import os
 import re
@@ -198,20 +199,34 @@ def _kanten(laenge: int, zellen: int) -> np.ndarray:
 
 
 def raster_aus_zielgroesse(
-    breite: int, hoehe: int, ziel_breite: int | None = None, ziel_hoehe: int | None = None
+    breite: int,
+    hoehe: int,
+    ziel_breite: int | None = None,
+    ziel_hoehe: int | None = None,
+    pixelform: tuple[int, int] = (1, 1),
 ) -> Raster:
-    """Raster für eine Zielgröße; fehlt eine Seite, folgt sie dem Seitenverhältnis."""
+    """Raster für eine Zielgröße; fehlt eine Seite, folgt sie dem Seitenverhältnis.
+
+    ``pixelform`` (Breite : Höhe eines Bildschirmpixels) hält das Verhältnis auch
+    auf Bildschirmen mit nicht quadratischen Pixeln.
+    """
     if ziel_breite is None and ziel_hoehe is None:
         raise PixelkornFehler("Zielbreite oder Zielhöhe angeben.", "Give a target width or height.")
+    a, b = pixelform
     if ziel_breite is None:
-        ziel_breite = max(1, round(breite * ziel_hoehe / hoehe))
+        ziel_breite = max(1, round(breite * ziel_hoehe * b / (hoehe * a)))
     if ziel_hoehe is None:
-        ziel_hoehe = max(1, round(hoehe * ziel_breite / breite))
+        ziel_hoehe = max(1, round(hoehe * ziel_breite * a / (breite * b)))
     return Raster(_kanten(breite, ziel_breite), _kanten(hoehe, ziel_hoehe))
 
 
-def raster_aus_blockgroesse(breite: int, hoehe: int, block: float) -> Raster:
-    """Raster aus etwa quadratischen Blöcken; Reste verteilen sich gleichmäßig."""
+def raster_aus_blockgroesse(
+    breite: int, hoehe: int, block: float, pixelform: tuple[int, int] = (1, 1)
+) -> Raster:
+    """Raster aus Blöcken von ``block`` Pixeln Breite; Reste verteilen sich gleichmäßig.
+
+    Die Höhe der Blöcke folgt der ``pixelform`` – bei quadratischen Pixeln quadratisch.
+    """
     # Blöcke unter einem Pixel ergäben mehr Zellen als Pixel; die Prüfung fängt
     # zugleich NaN und Unendlich ab, an denen round() sonst scheitert.
     if not (math.isfinite(block) and block >= 1):
@@ -219,9 +234,10 @@ def raster_aus_blockgroesse(breite: int, hoehe: int, block: float) -> Raster:
             f"Die Blockgröße muss eine endliche Zahl ab 1 sein, nicht {block}.",
             f"The block size must be a finite number of at least 1, not {block}.",
         )
+    block_hoehe = block * pixelform[1] / pixelform[0]
     return Raster(
         _kanten(breite, max(1, round(breite / block))),
-        _kanten(hoehe, max(1, round(hoehe / block))),
+        _kanten(hoehe, max(1, round(hoehe / block_hoehe))),
     )
 
 
@@ -1364,6 +1380,658 @@ def _ase_schreiben(palette: Palette) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Systemprofile
+#
+# Eingebaute Profile entstehen aus Formeln der Hardware (RGBI, Bit je Kanal,
+# Stufen je Kanal), nicht aus abgeschriebenen Tabellen. Eigene Profile sind
+# JSON-Dateien im selben Aufbau (docs/profile.md).
+# ---------------------------------------------------------------------------
+
+PROFIL_FORMAT = 1
+MAX_PROFILDATEI = 256 * 1024
+MAX_PROFIL_MODI = 64
+MAX_FARBRAUM = 4096
+MAX_PIXELFORM = 16
+MAX_NAME = 100
+
+
+def _modusfehler(name: str, name_en: str, de: str, en: str) -> PixelkornFehler:
+    return PixelkornFehler(f"Modus „{name}“: {de}", f"Mode “{name_en}”: {en}")
+
+
+@dataclass(frozen=True, eq=False)
+class Modus:
+    """Ein Bildschirmmodus: Auflösung, Form eines Bildschirmpixels und Farben.
+
+    Genau eine Farbangabe: ``palette`` (alle Farben fest, gleichzeitig nutzbar),
+    ``farbraum`` (Liste darstellbarer Farben) oder ``bits`` (Farbtiefe je Kanal);
+    bei den beiden letzten wählt Pixelkorn ``gleichzeitig`` Farben passend zum Bild.
+    ``pixelform`` ist Breite : Höhe eines Bildschirmpixels.
+    """
+
+    name: str
+    name_en: str
+    breite: int
+    hoehe: int
+    pixelform: tuple[int, int] = (1, 1)
+    palette: np.ndarray | None = None
+    farbraum: np.ndarray | None = None
+    bits: tuple[int, int, int] | None = None
+    gleichzeitig: int = 0
+
+    def __post_init__(self) -> None:
+        def fehler(de: str, en: str) -> PixelkornFehler:
+            return _modusfehler(self.name, self.name_en, de, en)
+
+        if not (1 <= self.breite <= 4096 and 1 <= self.hoehe <= 4096):
+            raise fehler(
+                f"Auflösung {self.breite} × {self.hoehe} liegt nicht zwischen 1 und 4096.",
+                f"resolution {self.breite} × {self.hoehe} is not between 1 and 4096.",
+            )
+        if len(self.pixelform) != 2 or not all(1 <= p <= MAX_PIXELFORM for p in self.pixelform):
+            raise fehler(
+                f"Die Pixelform braucht zwei ganze Zahlen von 1 bis {MAX_PIXELFORM}.",
+                f"the pixel shape needs two whole numbers from 1 to {MAX_PIXELFORM}.",
+            )
+        angaben = [x is not None for x in (self.palette, self.farbraum, self.bits)]
+        if sum(angaben) != 1:
+            raise fehler(
+                "Genau eine Farbangabe nötig: palette, farbraum oder bits.",
+                "exactly one colour entry is needed: palette, farbraum or bits.",
+            )
+        if self.palette is not None:
+            _pruefe_palette(self.palette)
+            if len(self.palette) > MAX_PALETTENFARBEN:
+                raise fehler(
+                    f"Die Palette hat {len(self.palette)} Farben, höchstens "
+                    f"{MAX_PALETTENFARBEN} gehen.",
+                    f"the palette has {len(self.palette)} colours, at most "
+                    f"{MAX_PALETTENFARBEN} are allowed.",
+                )
+            return
+        if self.farbraum is not None:
+            _pruefe_palette(self.farbraum)
+            if len(self.farbraum) > MAX_FARBRAUM:
+                raise fehler(
+                    f"Der Farbraum hat {len(self.farbraum)} Farben, höchstens {MAX_FARBRAUM} "
+                    "gehen – größere über bits angeben.",
+                    f"the colour space has {len(self.farbraum)} colours, at most "
+                    f"{MAX_FARBRAUM} are allowed – give larger ones as bits.",
+                )
+            # Doppelte Einträge würden Plätze der Palette doppelt belegen.
+            _, erste = np.unique(self.farbraum, axis=0, return_index=True)
+            object.__setattr__(self, "farbraum", self.farbraum[np.sort(erste)])
+        elif len(self.bits) != 3 or not all(1 <= b <= 8 for b in self.bits):
+            raise fehler(
+                "bits braucht drei ganze Zahlen von 1 bis 8.",
+                "bits needs three whole numbers from 1 to 8.",
+            )
+        if not 1 <= self.gleichzeitig <= MAX_PALETTENFARBEN:
+            raise fehler(
+                f"gleichzeitig muss zwischen 1 und {MAX_PALETTENFARBEN} liegen.",
+                f"gleichzeitig must be between 1 and {MAX_PALETTENFARBEN}.",
+            )
+
+    def anzeigename(self, sprache: str = "de") -> str:
+        return self.name if sprache == "de" else self.name_en
+
+    @property
+    def farbzahl(self) -> int:
+        """Wie viele Farben gleichzeitig auf dem Bildschirm stehen können."""
+        if self.palette is not None:
+            return len(self.palette)
+        return min(self.gleichzeitig, self.raumgroesse)
+
+    @property
+    def raumgroesse(self) -> int:
+        """Wie viele Farben der Modus überhaupt darstellen kann."""
+        if self.palette is not None:
+            return len(self.palette)
+        if self.farbraum is not None:
+            return len(self.farbraum)
+        return 1 << sum(self.bits)
+
+
+@dataclass(frozen=True, eq=False)
+class Profil:
+    kennung: str
+    name: str
+    name_en: str
+    herkunft: str
+    herkunft_en: str
+    modi: tuple[Modus, ...]
+
+    def anzeigename(self, sprache: str = "de") -> str:
+        return self.name if sprache == "de" else self.name_en
+
+    def modus(self, nummer: int) -> Modus:
+        """Modus nach Nummer, gezählt ab 1 wie in der Liste."""
+        if not 1 <= nummer <= len(self.modi):
+            raise PixelkornFehler(
+                f"{self.name} hat die Modi 1 bis {len(self.modi)}, nicht {nummer}.",
+                f"{self.name} has the modes 1 to {len(self.modi)}, not {nummer}.",
+            )
+        return self.modi[nummer - 1]
+
+
+# --- Formeln ---------------------------------------------------------------
+
+
+def _stufen(bits: int) -> np.ndarray:
+    """Gleichmäßige Stufen eines Kanals mit ``bits`` Bit, auf 0–255 gestreckt."""
+    hoechste = (1 << bits) - 1
+    return np.round(np.arange(hoechste + 1) * 255 / hoechste).astype(np.uint8)
+
+
+def _alle_farben(bits: Sequence[int]) -> np.ndarray:
+    r, g, b = (_stufen(n) for n in bits)
+    gitter = np.stack(np.meshgrid(r, g, b, indexing="ij"), axis=-1)
+    return gitter.reshape(-1, 3)
+
+
+def rgbi_farben(braun: bool = True) -> np.ndarray:
+    """Die 16 RGBI-Farben: Grundbit 2/3, Intensität 1/3 der vollen Helligkeit.
+
+    ``braun``: Farbe 6 mit halbem Grün, wie sie der IBM-5153-Monitor zeigt.
+    """
+    farben = []
+    for nummer in range(16):
+        hell = 0x55 * (nummer >> 3)
+        r, g, b = ((nummer >> s) & 1 for s in (2, 1, 0))
+        farbe = [0xAA * r + hell, 0xAA * g + hell, 0xAA * b + hell]
+        if braun and nummer == 6:
+            farbe[1] = 0x55
+        farben.append(farbe)
+    return np.array(farben, np.uint8)
+
+
+def ega_farben() -> np.ndarray:
+    """Die 64 EGA-Farben rgbRGB: Großbuchstaben 2/3, Kleinbuchstaben 1/3."""
+    farben = []
+    for nummer in range(64):
+        kanal = [
+            0xAA * ((nummer >> gross) & 1) + 0x55 * ((nummer >> klein) & 1)
+            for gross, klein in ((2, 5), (1, 4), (0, 3))
+        ]
+        farben.append(kanal)
+    return np.array(farben, np.uint8)
+
+
+def stufen_farben(stufen: Sequence[int]) -> np.ndarray:
+    """Alle Mischungen aus gleichen Stufen je Kanal (z. B. 3 Stufen → 27 Farben)."""
+    werte = np.asarray(stufen, np.uint8)
+    gitter = np.stack(np.meshgrid(werte, werte, werte, indexing="ij"), axis=-1)
+    return gitter.reshape(-1, 3)
+
+
+def pixelform_4_3(breite: int, hoehe: int) -> tuple[int, int]:
+    """Pixelform, wenn ``breite × hoehe`` eine 4:3-Bildfläche füllt; kleinste
+    ganzzahlige Näherung bis ``MAX_PIXELFORM``."""
+    ziel = (4 / 3) / (breite / hoehe)
+    paare = [(a, b) for b in range(1, MAX_PIXELFORM + 1) for a in range(1, MAX_PIXELFORM + 1)]
+    return min(paare, key=lambda p: (round(abs(p[0] / p[1] / ziel - 1), 3), p[0] + p[1]))
+
+
+def _fest(name: str, name_en: str, breite: int, hoehe: int, farben, form=None) -> Modus:
+    return Modus(
+        name, name_en, breite, hoehe, form or pixelform_4_3(breite, hoehe), np.asarray(farben)
+    )
+
+
+def _auswahl(
+    name: str, name_en: str, breite: int, hoehe: int, n: int, *, raum=None, bits=None, form=None
+) -> Modus:
+    return Modus(
+        name,
+        name_en,
+        breite,
+        hoehe,
+        form or pixelform_4_3(breite, hoehe),
+        farbraum=None if raum is None else np.asarray(raum, np.uint8),
+        bits=bits,
+        gleichzeitig=n,
+    )
+
+
+def _cga_modi(rgbi: np.ndarray) -> list[Modus]:
+    modi = []
+    for name, name_en, nummern in (
+        ("Palette 0", "palette 0", (2, 4, 6)),
+        ("Palette 1", "palette 1", (3, 5, 7)),
+        ("Modus 5", "mode 5", (3, 4, 7)),
+    ):
+        for hell, hell_en, plus in (("dunkel", "dark", 0), ("hell", "bright", 8)):
+            farben = [rgbi[0], *(rgbi[n + plus] for n in nummern)]
+            modi.append(
+                _fest(
+                    f"320 × 200, {name} {hell}, 4 Farben",
+                    f"320 × 200, {name_en} {hell_en}, 4 colours",
+                    320,
+                    200,
+                    farben,
+                )
+            )
+    modi.append(_fest("640 × 200, 2 Farben", "640 × 200, 2 colours", 640, 200, rgbi[[0, 15]]))
+    return modi
+
+
+def _eingebaute_profile() -> tuple[Profil, ...]:
+    rgbi = rgbi_farben()
+    schwarzweiss = np.array([[0, 0, 0], [255, 255, 255]], np.uint8)
+    rgbi_herkunft = (
+        "RGBI nach Formel: Grundbit 2/3, Intensität 1/3, Farbe 6 Braun mit halbem Grün – "
+        "die Umsetzung aus IBMs Standard-Palettenregistern von EGA und VGA; einzelne "
+        "Monitore weichen davon ab.",
+        "RGBI by formula: base bit 2/3, intensity 1/3, colour 6 brown with half green – "
+        "the mapping from IBM's default EGA and VGA palette registers; single monitors "
+        "deviate from it.",
+    )
+
+    def bits_profil(kennung, name, bits, liste, de, en):
+        modi = tuple(
+            _auswahl(
+                f"{b} × {h}, {n} aus {1 << sum(bits)} Farben",
+                f"{b} × {h}, {n} of {1 << sum(bits)} colours",
+                b,
+                h,
+                n,
+                bits=bits,
+            )
+            for b, h, n in liste
+        )
+        return Profil(kennung, name, name, de, en, modi)
+
+    stufen_de = "{} Bit je Kanal, gleichmäßige Stufen."
+    stufen_en = "{} bits per channel, even steps."
+    return (
+        Profil("cga", "IBM CGA", "IBM CGA", *rgbi_herkunft, tuple(_cga_modi(rgbi))),
+        Profil(
+            "tandy",
+            "IBM PCjr / Tandy 1000",
+            "IBM PCjr / Tandy 1000",
+            *rgbi_herkunft,
+            (
+                _fest("160 × 200, 16 Farben", "160 × 200, 16 colours", 160, 200, rgbi),
+                _fest("320 × 200, 16 Farben", "320 × 200, 16 colours", 320, 200, rgbi),
+                _auswahl(
+                    "640 × 200, 4 aus 16 Farben",
+                    "640 × 200, 4 of 16 colours",
+                    640,
+                    200,
+                    4,
+                    raum=rgbi,
+                ),
+            ),
+        ),
+        Profil(
+            "ega",
+            "IBM EGA",
+            "IBM EGA",
+            "RGBI wie CGA (200 Zeilen); 64 Farben rgbRGB: Grundbit 2/3, Zusatzbit 1/3.",
+            "RGBI as CGA (200 lines); 64 colours rgbRGB: primary bit 2/3, secondary bit 1/3.",
+            (
+                _fest("320 × 200, 16 Farben", "320 × 200, 16 colours", 320, 200, rgbi),
+                _fest("640 × 200, 16 Farben", "640 × 200, 16 colours", 640, 200, rgbi),
+                _auswahl(
+                    "640 × 350, 16 aus 64 Farben",
+                    "640 × 350, 16 of 64 colours",
+                    640,
+                    350,
+                    16,
+                    raum=ega_farben(),
+                ),
+            ),
+        ),
+        bits_profil(
+            "vga",
+            "IBM VGA",
+            (6, 6, 6),
+            ((320, 200, 256), (640, 480, 16)),
+            stufen_de.format(6),
+            stufen_en.format(6),
+        ),
+        bits_profil(
+            "atari-st",
+            "Atari ST",
+            (3, 3, 3),
+            ((320, 200, 16), (640, 200, 4)),
+            stufen_de.format(3),
+            stufen_en.format(3),
+        ),
+        Profil(
+            "atari-st-mono",
+            "Atari ST (SM124)",
+            "Atari ST (SM124)",
+            "Monochrom, Schwarz und Weiß.",
+            "Monochrome, black and white.",
+            (_fest("640 × 400, Schwarz/Weiß", "640 × 400, black/white", 640, 400, schwarzweiss),),
+        ),
+        bits_profil(
+            "atari-ste",
+            "Atari STE",
+            (4, 4, 4),
+            ((320, 200, 16), (640, 200, 4)),
+            stufen_de.format(4),
+            stufen_en.format(4),
+        ),
+        bits_profil(
+            "amiga-ocs",
+            "Amiga OCS/ECS",
+            (4, 4, 4),
+            ((320, 256, 32), (320, 200, 32), (640, 256, 16), (640, 200, 16)),
+            stufen_de.format(4) + " 256 Zeilen PAL, 200 Zeilen NTSC.",
+            stufen_en.format(4) + " 256 lines PAL, 200 lines NTSC.",
+        ),
+        bits_profil(
+            "amiga-aga",
+            "Amiga AGA",
+            (8, 8, 8),
+            ((320, 256, 256), (320, 200, 256), (640, 256, 256), (640, 200, 256)),
+            stufen_de.format(8) + " 256 Zeilen PAL, 200 Zeilen NTSC.",
+            stufen_en.format(8) + " 256 lines PAL, 200 lines NTSC.",
+        ),
+        Profil(
+            "cpc",
+            "Amstrad CPC",
+            "Amstrad CPC",
+            "27 Farben aus drei Stufen je Kanal (0, halb, voll).",
+            "27 colours from three steps per channel (0, half, full).",
+            tuple(
+                _auswahl(
+                    f"Modus {m}, {b} × 200, {n} aus 27 Farben",
+                    f"mode {m}, {b} × 200, {n} of 27 colours",
+                    b,
+                    200,
+                    n,
+                    raum=stufen_farben((0, 128, 255)),
+                )
+                for m, b, n in ((0, 160, 16), (1, 320, 4), (2, 640, 2))
+            ),
+        ),
+        Profil(
+            "bbc",
+            "BBC Micro",
+            "BBC Micro",
+            "8 Farben aus 1 Bit je Kanal; Blinkfarben nicht nachgebildet.",
+            "8 colours from 1 bit per channel; flashing colours not modelled.",
+            tuple(
+                _auswahl(
+                    f"Mode {m}, {b} × 256, {n} aus 8 Farben",
+                    f"mode {m}, {b} × 256, {n} of 8 colours",
+                    b,
+                    256,
+                    n,
+                    bits=(1, 1, 1),
+                )
+                for m, b, n in ((0, 640, 2), (1, 320, 4), (2, 160, 8))
+            ),
+        ),
+        bits_profil(
+            "pc-98",
+            "NEC PC-98",
+            (4, 4, 4),
+            ((640, 400, 16),),
+            stufen_de.format(4),
+            stufen_en.format(4),
+        ),
+        Profil(
+            "lynx",
+            "Atari Lynx",
+            "Atari Lynx",
+            stufen_de.format(4) + " 16 Farben im ganzen Bild (die Hardware erlaubt 16 je "
+            "Zeile); Pixel des LCD als quadratisch angenommen.",
+            stufen_en.format(4) + " 16 colours in the whole image (the hardware allows 16 "
+            "per line); LCD pixels assumed square.",
+            (
+                _auswahl(
+                    "160 × 102, 16 aus 4096 Farben",
+                    "160 × 102, 16 of 4096 colours",
+                    160,
+                    102,
+                    16,
+                    bits=(4, 4, 4),
+                    form=(1, 1),
+                ),
+            ),
+        ),
+        Profil(
+            "hercules",
+            "Hercules",
+            "Hercules",
+            "Monochrom, Schwarz und Weiß.",
+            "Monochrome, black and white.",
+            (_fest("720 × 348, Schwarz/Weiß", "720 × 348, black/white", 720, 348, schwarzweiss),),
+        ),
+        Profil(
+            "mac",
+            "Apple Macintosh (1 Bit)",
+            "Apple Macintosh (1 bit)",
+            "Schwarz und Weiß, quadratische Pixel.",
+            "Black and white, square pixels.",
+            (
+                _fest(
+                    "512 × 342, Schwarz/Weiß",
+                    "512 × 342, black/white",
+                    512,
+                    342,
+                    schwarzweiss,
+                    form=(1, 1),
+                ),
+            ),
+        ),
+    )
+
+
+EINGEBAUTE_PROFILE = _eingebaute_profile()
+
+
+# --- Eigene Profile (JSON) ------------------------------------------------
+
+
+def _profilfehler(pfad: Path, de: str, en: str) -> PixelkornFehler:
+    return PixelkornFehler(f"Profil {pfad.name}: {de}", f"Profile {pfad.name}: {en}")
+
+
+def _farbliste(werte: object) -> np.ndarray:
+    if not isinstance(werte, list) or not werte:
+        raise ValueError("Farbliste fehlt oder ist leer")
+    if len(werte) > MAX_FARBRAUM:
+        raise ValueError(f"mehr als {MAX_FARBRAUM} Farben")
+    farben = []
+    for wert in werte:
+        if not isinstance(wert, str) or not re.fullmatch(r"#?[0-9a-fA-F]{6}", wert.strip()):
+            raise ValueError(f"keine Farbe im Format #RRGGBB: {wert!r}")
+        inhalt = wert.strip().removeprefix("#")
+        farben.append([int(inhalt[i : i + 2], 16) for i in (0, 2, 4)])
+    return np.array(farben, np.uint8)
+
+
+def _ganze_zahlen(wert: object, anzahl: int, feld: str) -> tuple[int, ...]:
+    if not isinstance(wert, list) or len(wert) != anzahl or not all(type(x) is int for x in wert):
+        raise ValueError(f"{feld} braucht {anzahl} ganze Zahlen")
+    return tuple(wert)
+
+
+def _zahl(wert: object, feld: str) -> int:
+    if type(wert) is not int:
+        raise ValueError(f"{feld} braucht eine ganze Zahl")
+    return wert
+
+
+def _name(wert: object, feld: str) -> tuple[str, str]:
+    if isinstance(wert, dict):
+        de, en = wert.get("de"), wert.get("en", wert.get("de"))
+    else:
+        de = en = wert
+    if not all(isinstance(x, str) and x.strip() for x in (de, en)):
+        raise ValueError(f"{feld} fehlt oder ist kein Text")
+    if max(len(de), len(en)) > MAX_NAME:
+        raise ValueError(f"{feld} ist länger als {MAX_NAME} Zeichen")
+    return de.strip(), en.strip()
+
+
+_MODUS_SCHLUESSEL = {
+    "name", "breite", "hoehe", "pixelform", "palette", "farbraum", "bits", "gleichzeitig"
+}  # fmt: skip
+_PROFIL_SCHLUESSEL = {"format", "name", "herkunft", "modi"}
+
+
+def _schluessel_pruefen(daten: dict, erlaubt: set[str], wo: str) -> None:
+    # Ein Tippfehler wie "pixelfrom" soll nicht still zur Vorgabe werden.
+    fremd = sorted(set(daten) - erlaubt)
+    if fremd:
+        raise ValueError(f"unbekannter Schlüssel {', '.join(map(repr, fremd))} in {wo}")
+
+
+def _modus_aus_json(daten: object, nummer: int) -> Modus:
+    if not isinstance(daten, dict):
+        raise ValueError(f"Modus {nummer} ist kein Objekt")
+    _schluessel_pruefen(daten, _MODUS_SCHLUESSEL, f"Modus {nummer}")
+    name, name_en = _name(daten.get("name", f"Modus {nummer}"), f"Name von Modus {nummer}")
+    breite = _zahl(daten.get("breite"), "breite")
+    hoehe = _zahl(daten.get("hoehe"), "hoehe")
+    pixelform = (
+        _ganze_zahlen(daten["pixelform"], 2, "pixelform") if "pixelform" in daten else (1, 1)
+    )
+    palette = farbraum = bits = None
+    if "palette" in daten:
+        palette = _farbliste(daten["palette"])
+    if "farbraum" in daten:
+        farbraum = _farbliste(daten["farbraum"])
+    if "bits" in daten:
+        bits = _ganze_zahlen(daten["bits"], 3, "bits")
+    gleichzeitig = daten.get("gleichzeitig")
+    if palette is None:
+        gleichzeitig = _zahl(gleichzeitig, "gleichzeitig")
+    elif "gleichzeitig" in daten:
+        raise ValueError(f"gleichzeitig gilt nur mit farbraum oder bits (Modus {nummer})")
+    return Modus(
+        name, name_en, breite, hoehe, pixelform, palette, farbraum, bits, gleichzeitig or 0
+    )
+
+
+def profil_laden(pfad: str | Path) -> Profil:
+    """Eigenes Profil aus einer JSON-Datei; Aufbau in docs/profile.md."""
+    pfad = Path(pfad)
+    try:
+        groesse = pfad.stat().st_size
+        if groesse > MAX_PROFILDATEI:
+            raise _profilfehler(
+                pfad, f"Datei zu groß ({groesse} Bytes).", f"file too large ({groesse} bytes)."
+            )
+        daten = json.loads(pfad.read_bytes().decode("utf-8"))
+    except FileNotFoundError as fehler:
+        raise PixelkornFehler(
+            f"Datei nicht gefunden: {pfad}", f"File not found: {pfad}"
+        ) from fehler
+    except OSError as fehler:
+        raise _profilfehler(
+            pfad, f"nicht lesbar ({fehler}).", f"not readable ({fehler})."
+        ) from fehler
+    except (ValueError, UnicodeDecodeError, RecursionError) as fehler:
+        raise _profilfehler(
+            pfad, f"kein gültiges JSON ({fehler}).", f"no valid JSON ({fehler})."
+        ) from fehler
+    version = daten.get("format") if isinstance(daten, dict) else None
+    if type(version) is int and version > PROFIL_FORMAT:
+        raise _profilfehler(
+            pfad,
+            f"Formatversion {version} ist neuer als diese Fassung von {APP_NAME} "
+            f"({PROFIL_FORMAT}).",
+            f"format version {version} is newer than this version of {APP_NAME} ({PROFIL_FORMAT}).",
+        )
+    try:
+        if not isinstance(daten, dict):
+            raise ValueError("die Datei enthält kein JSON-Objekt")
+        if type(version) is not int or version < 1:
+            raise ValueError("format fehlt oder ist ungültig")
+        _schluessel_pruefen(daten, _PROFIL_SCHLUESSEL, "der Datei")
+        name, name_en = _name(daten.get("name"), "name")
+        herkunft, herkunft_en = _name(daten.get("herkunft", "–"), "herkunft")
+        modi = daten.get("modi")
+        if not isinstance(modi, list) or not modi:
+            raise ValueError("modi fehlt oder ist leer")
+        if len(modi) > MAX_PROFIL_MODI:
+            raise ValueError(f"mehr als {MAX_PROFIL_MODI} Modi")
+        modi = tuple(_modus_aus_json(m, i) for i, m in enumerate(modi, 1))
+    except ValueError as fehler:
+        raise _profilfehler(pfad, f"{fehler}.", f"{fehler}.") from fehler
+    except PixelkornFehler as fehler:
+        raise PixelkornFehler(
+            f"Profil {pfad.name}: {fehler}", f"Profile {pfad.name}: {fehler.englisch}"
+        ) from fehler
+    return Profil(pfad.stem.lower(), name, name_en, herkunft, herkunft_en, modi)
+
+
+def profil_finden(angabe: str) -> tuple[Profil, Modus]:
+    """``KENNUNG[:NUMMER]`` eines eingebauten Profils oder ``DATEI.json[:NUMMER]``."""
+    kopf, _, ende = angabe.rpartition(":")
+    if kopf and re.fullmatch(r"[0-9]+", ende):
+        angabe, nummer = kopf, int(ende)
+    else:
+        nummer = 1
+    if angabe.lower().endswith(".json"):
+        profil = profil_laden(angabe)
+    else:
+        treffer = [p for p in EINGEBAUTE_PROFILE if p.kennung == angabe.strip().lower()]
+        if not treffer:
+            namen = ", ".join(p.kennung for p in EINGEBAUTE_PROFILE)
+            raise PixelkornFehler(
+                f"Unbekanntes Profil {angabe!r}; möglich: {namen} oder eine .json-Datei.",
+                f"Unknown profile {angabe!r}; possible: {namen} or a .json file.",
+            )
+        profil = treffer[0]
+    return profil, profil.modus(nummer)
+
+
+# --- Anwenden --------------------------------------------------------------
+
+
+def farben_einrasten(farben: np.ndarray, modus: Modus) -> np.ndarray:
+    """Jede Farbe auf die nächste, die der Modus darstellen kann."""
+    _pruefe_palette(farben)
+    if modus.bits is not None:
+        kanaele = []
+        for k, n in enumerate(modus.bits):
+            hoechste = (1 << n) - 1
+            stufe = np.round(farben[:, k].astype(np.float64) * hoechste / 255)
+            kanaele.append(np.round(stufe * 255 / hoechste))
+        return np.stack(kanaele, axis=1).astype(np.uint8)
+    ziel = modus.palette if modus.palette is not None else modus.farbraum
+    naechste = _abstand2(srgb_zu_oklab(farben), srgb_zu_oklab(ziel)).argmin(1)
+    return ziel[naechste]
+
+
+def modus_palette(bild: np.ndarray, modus: Modus, seed: int = 0, frei: int = 0) -> np.ndarray:
+    """Die Farben, die der Modus für dieses Bild gleichzeitig zeigt.
+
+    Feste Paletten gelten ganz. Sonst wählt k-means die Farben in OKLab, die danach
+    auf darstellbare Farben einrasten; ``frei`` hält Plätze frei (für den Umriss).
+    """
+    if modus.palette is not None:
+        return modus.palette
+    platz = modus.gleichzeitig - frei
+    if platz < 1:
+        raise PixelkornFehler(
+            f"Der Modus zeigt nur {modus.gleichzeitig} Farbe(n) – zu wenig für den Umriss.",
+            f"The mode shows only {modus.gleichzeitig} colour(s) – too few for the outline.",
+        )
+    if modus.raumgroesse <= min(platz, MAX_FARBRAUM):
+        alle = modus.farbraum if modus.farbraum is not None else _alle_farben(modus.bits)
+        return _nach_helligkeit(alle)
+    gewaehlt = farben_einrasten(kmeans_palette(bild, platz, seed), modus)
+    return _nach_helligkeit(np.unique(gewaehlt, axis=0))
+
+
+def bildschirm_faktoren(pixelform: tuple[int, int], skalieren: int) -> tuple[int, int]:
+    """Vergrößerung „wie auf dem Bildschirm“: jedes Pixel wird mindestens
+    ``skalieren`` breit und hoch und behält die Pixelform."""
+    a, b = pixelform
+    k = max(1, math.ceil(skalieren / min(a, b)))
+    return a * k, b * k
+
+
+# ---------------------------------------------------------------------------
 # Gesamte Kette
 # ---------------------------------------------------------------------------
 
@@ -1391,6 +2059,8 @@ class Einstellungen:
     schaerfe: float = 1.0
     dithering: str = "aus"
     dither_staerke: float = 1.0
+    # Systemprofil: begrenzt Auflösung und Farben, ersetzt farben und palette.
+    modus: Modus | None = None
 
 
 def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None) -> Raster:
@@ -1407,13 +2077,47 @@ def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = 
             "Automatic grid detection and a fixed size (width, height or block) "
             "exclude each other.",
         )
+    form = e.modus.pixelform if e.modus is not None else (1, 1)
     if e.automatisch:
         raster = erkannt if erkannt is not None else raster_erkennen(bild, e.seed)
     elif e.block is not None:
-        raster = raster_aus_blockgroesse(w, h, e.block)
+        raster = raster_aus_blockgroesse(w, h, e.block, form)
+    elif e.ziel_breite is not None or e.ziel_hoehe is not None:
+        raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe, form)
+    elif e.modus is not None:
+        return raster_einpassen(w, h, e.modus)
     else:
-        raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe)
+        raise PixelkornFehler(
+            "Zielbreite, Zielhöhe, Blockgröße, Erkennung oder ein Systemprofil angeben.",
+            "Give a target width, target height, block size, detection or a system profile.",
+        )
+    if e.modus is not None and (raster.spalten > e.modus.breite or raster.zeilen > e.modus.hoehe):
+        raise PixelkornFehler(
+            f"Das Ergebnis wäre {raster.spalten} × {raster.zeilen} Pixel, der Modus zeigt "
+            f"höchstens {e.modus.breite} × {e.modus.hoehe} – kleiner rechnen oder ins "
+            "Profil einpassen.",
+            f"The result would be {raster.spalten} × {raster.zeilen} pixels, the mode shows "
+            f"at most {e.modus.breite} × {e.modus.hoehe} – compute smaller or fit into the "
+            "profile.",
+        )
     return raster
+
+
+def raster_einpassen(breite: int, hoehe: int, modus: Modus) -> Raster:
+    """Größtes Raster, das in die Auflösung des Modus passt und auf seinem Bildschirm
+    das Seitenverhältnis der Vorlage behält; nie mehr Zellen als Vorlagenpixel."""
+    a, b = modus.pixelform
+    # Zeilen, wenn die volle Breite genutzt wird; passt das nicht, bestimmt die Höhe.
+    zeilen = modus.breite * a * hoehe / (breite * b)
+    if zeilen <= modus.hoehe:
+        spalten = float(modus.breite)
+    else:
+        zeilen = float(modus.hoehe)
+        spalten = modus.hoehe * b * breite / (hoehe * a)
+    teiler = max(1.0, spalten / breite, zeilen / hoehe)
+    spalten = min(breite, max(1, round(spalten / teiler)))
+    zeilen = min(hoehe, max(1, round(zeilen / teiler)))
+    return Raster(_kanten(breite, spalten), _kanten(hoehe, zeilen))
 
 
 def verarbeiten(
@@ -1424,6 +2128,11 @@ def verarbeiten(
     ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
     reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
     """
+    if e.modus is not None and e.palette is not None:
+        raise PixelkornFehler(
+            "Systemprofil und feste Palette schließen sich aus.",
+            "A system profile and a fixed palette exclude each other.",
+        )
     raster = raster_waehlen(bild, e, erkannt)
     # Das Raster kommt aus der unveränderten Vorlage: Die Vorbereitung ändert
     # keine Geometrie, und so bleibt die Erkennung bei jedem Regler gleich.
@@ -1439,13 +2148,24 @@ def verarbeiten(
             "Das Ergebnis hat keine sichtbaren Pixel – Transparenz-Schwelle senken?",
             "The result has no visible pixels – lower the transparency threshold?",
         )
-    palette = e.palette if e.palette is not None else kmeans_palette(klein, e.farben, e.seed)
+    umrissfarbe = e.umriss_farbe
+    if e.modus is not None:
+        if umrissfarbe is not None:
+            # Auch der Umriss nimmt eine Farbe, die der Modus zeigen kann, und
+            # belegt einen der gleichzeitigen Plätze.
+            umrissfarbe = tuple(farben_einrasten(np.array([umrissfarbe], np.uint8), e.modus)[0])
+        frei = 1 if umrissfarbe is not None and e.modus.palette is None else 0
+        palette = modus_palette(klein, e.modus, e.seed, frei)
+    elif e.palette is not None:
+        palette = e.palette
+    else:
+        palette = kmeans_palette(klein, e.farben, e.seed)
     klein = dithern(klein, palette, e.dithering, e.dither_staerke)
     if e.einzelpixel:
         klein = einzelpixel_entfernen(klein)
-    if e.umriss_farbe is not None:
-        klein = umriss(klein, e.umriss_farbe, e.umriss_erweitern)
-        farbe = np.asarray(e.umriss_farbe, np.uint8)
+    if umrissfarbe is not None:
+        klein = umriss(klein, umrissfarbe, e.umriss_erweitern)
+        farbe = np.asarray(umrissfarbe, np.uint8)
         if not (palette == farbe).all(axis=1).any():
             palette = np.vstack([palette, farbe])
     return klein, palette
@@ -1503,6 +2223,18 @@ def _zahl_im_bereich(unten: int, oben: int):
     return pruefen
 
 
+class _ProfileZeigen(argparse.Action):
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        for profil in EINGEBAUTE_PROFILE:
+            print(f"{profil.kennung}  {profil.name}")
+            for nummer, modus in enumerate(profil.modi, 1):
+                print(f"    {profil.kennung}:{nummer}  {modus.name}")
+        parser.exit()
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pixelkern",
@@ -1516,7 +2248,8 @@ def _parser() -> argparse.ArgumentParser:
         help="Zieldatei (bei einer Eingabe) oder Zielordner; Vorgabe: neben der Vorlage "
         "als <Name>_pixelkorn.png",
     )
-    raster = p.add_mutually_exclusive_group(required=True)
+    # Pflicht ist eine Rasterangabe nur ohne --profil; das prüft main.
+    raster = p.add_mutually_exclusive_group()
     raster.add_argument("--breite", type=_zahl_im_bereich(1, 4096), help="Zielbreite in Pixeln")
     raster.add_argument("--hoehe", type=_zahl_im_bereich(1, 4096), help="Zielhöhe in Pixeln")
     raster.add_argument("--block", type=_blockgroesse, help="Blockgröße in Vorlagenpixeln")
@@ -1540,9 +2273,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     farben = p.add_mutually_exclusive_group()
     farben.add_argument(
-        "--farben", type=_zahl_im_bereich(2, 256), default=16, help="Farbzahl für k-means"
+        "--farben", type=_zahl_im_bereich(2, 256), help="Farbzahl für k-means (Vorgabe 16)"
     )
     farben.add_argument("--palette", type=Path, help="feste Palette (.gpl/.hex/.pal/.ase)")
+    farben.add_argument(
+        "--profil",
+        metavar="SYSTEM[:MODUS]",
+        help="Systemprofil, z. B. cga:2 oder eigene.json:1; passt ohne Rasterangabe "
+        "in die Auflösung ein",
+    )
+    p.add_argument("--profile", action=_ProfileZeigen, help="eingebaute Profile auflisten")
     p.add_argument("--seed", type=int, default=0, help="Startwert für k-means")
     p.add_argument("--dithering", choices=DITHERING, default="aus", help="Vorgabe: aus")
     p.add_argument(
@@ -1565,6 +2305,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--skalieren", type=_zahl_im_bereich(1, 64), default=1, help="ganzzahlig vergrößern"
+    )
+    p.add_argument(
+        "--bildschirm",
+        action="store_true",
+        help="mit der Pixelform des Profils vergrößern, wie auf dem Bildschirm",
     )
     p.add_argument("--indiziert", action="store_true", help="als indiziertes PNG speichern")
     p.add_argument(
@@ -1614,6 +2359,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("bei mehreren Eingaben muss --ausgabe ein vorhandener Ordner sein")
     if mehrere and args.palette_speichern is not None and args.palette is None:
         parser.error("--palette-speichern geht bei mehreren Eingaben nur mit --palette")
+    if args.profil is None and not (
+        args.breite or args.hoehe or args.block is not None or args.auto
+    ):
+        parser.error("eine der Angaben --breite, --hoehe, --block, --auto oder --profil ist nötig")
+    if args.bildschirm and args.profil is None:
+        parser.error("--bildschirm braucht --profil")
     if args.palette_speichern is not None and (
         args.palette_speichern.suffix.lower() not in PALETTENFORMATE
     ):
@@ -1621,14 +2372,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         feste = palette_laden(args.palette) if args.palette else None
+        modus = profil_finden(args.profil)[1] if args.profil is not None else None
         einstellungen = Einstellungen(
             ziel_breite=args.breite,
             ziel_hoehe=args.hoehe,
             block=args.block,
             automatisch=args.auto,
             verkleinern=args.verkleinern,
-            farben=args.farben,
+            farben=args.farben or 16,
             palette=feste.farben if feste else None,
+            modus=modus,
             seed=args.seed,
             transparenz_schwelle=args.transparenz,
             einzelpixel=args.einzelpixel,
@@ -1654,7 +2407,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             vorlage = bild_laden(eingabe)
             ergebnis, palette = verarbeiten(vorlage, einstellungen)
-            gross = vergroessern(ergebnis, args.skalieren)
+            faktoren = (
+                bildschirm_faktoren(modus.pixelform, args.skalieren)
+                if args.bildschirm
+                else (args.skalieren, args.skalieren)
+            )
+            gross = vergroessern(ergebnis, *faktoren)
             ziel = _reserviert_speichern(
                 _zielpfad(eingabe, args.ausgabe),
                 lambda pfad, bild=gross: png_speichern(bild, pfad, args.indiziert),
@@ -1666,6 +2424,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         groesse = f"{ergebnis.shape[1]} x {ergebnis.shape[0]}"
         if args.auto:
             groesse += f", Raster ca. {vorlage.shape[1] / ergebnis.shape[1]:.1f} px"
+        if modus is not None:
+            groesse += f", {len(palette)} von {modus.farbzahl} Farben"
         print(f"{eingabe} -> {ziel} ({groesse})")
         if not palette_offen:
             continue

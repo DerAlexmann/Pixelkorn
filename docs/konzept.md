@@ -96,7 +96,8 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 14.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithering.
+Stand: 15.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithering und
+Systemprofile Stufe 1 mit Formel-Paletten (4a, Kern und Kommandozeile).
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
@@ -157,9 +158,19 @@ Stand: 14.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithe
   Stärke 0 ergibt genau das Bild ohne Dithering.
   Weil die Fronten nacheinander laufen, lehnt die Fehlerverteilung Ergebnisse mit
   Breite + 2 × Höhe über 12 290 ab (4096 × 4096 geht noch) und rät zu Bayer.
+- **Systemprofile Stufe 1, Formel-Paletten** (Etappe 4a): 15 eingebaute Profile in
+  `pixelkern.py`, Farben aus Formeln (RGBI nach IBMs EGA/VGA-Palettenregistern, rgbRGB,
+  Bit je Kanal, CPC-Stufen); eigene Profile als JSON (`docs/profile.md`, Format 1, höchstens
+  256 KB, 64 Modi, 4096 Farben je Farbraum). Pixelform aus der 4:3-Fläche, kleinste
+  ganzzahlige Näherung bis 16. Ohne Rasterangabe passt das Profil ein (nie mehr Zellen als
+  Vorlagenpixel); Breite, Höhe und Block folgen der Pixelform, größere Ergebnisse als der
+  Modus werden gemeldet. Farben: feste Palette ganz, sonst k-means mit der Zahl gleichzeitiger
+  Farben und Einrasten (Bit-Räume je Kanal, Listen in OKLab); der Umriss rastet ein und belegt
+  einen Platz. Export „wie auf dem Bildschirm“: Faktoren Pixelform × k, jedes Pixel mindestens
+  so groß wie die Vergrößerung. Kommandozeile `--profil`, `--profile`, `--bildschirm`.
+  Analoge Paletten (C64, Game Boy, Virtual Boy, Mac 4 Bit, X68000, Atari 8 Bit) folgen in 4b.
 - **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
-  Systemprofile, Kontrastprüfung der Palette, Ansicht „wie auf dem
-  Bildschirm“.
+  Systemprofile mit analogen Paletten (4b), Kontrastprüfung der Palette.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

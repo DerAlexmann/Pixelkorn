@@ -1,0 +1,137 @@
+# System profiles
+
+A system profile describes what the screen of an old computer can show: resolution, pixel shape
+and colours. With a profile, Pixelkorn fits the result into these limits – the image then looks as
+if it had been made on that system.
+
+## Built-in profiles
+
+| Key | System | Modes |
+|---|---|---|
+| `cga` | IBM CGA | 320 × 200 with 4 colours (palettes 0 and 1, mode 5, each dark and bright), 640 × 200 black/white |
+| `tandy` | IBM PCjr / Tandy 1000 | 160 × 200 and 320 × 200 with 16 colours, 640 × 200 with 4 of 16 |
+| `ega` | IBM EGA | 320 × 200 and 640 × 200 with 16 colours, 640 × 350 with 16 of 64 |
+| `vga` | IBM VGA | 320 × 200 with 256 colours, 640 × 480 with 16, each of 262,144 |
+| `atari-st` | Atari ST | 320 × 200 with 16, 640 × 200 with 4 of 512 colours |
+| `atari-st-mono` | Atari ST (SM124) | 640 × 400 black/white |
+| `atari-ste` | Atari STE | 320 × 200 with 16, 640 × 200 with 4 of 4096 colours |
+| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) and 320 × 200 (NTSC) with 32, 640 × 256 and 640 × 200 with 16 of 4096 |
+| `amiga-aga` | Amiga AGA | the same resolutions with 256 of 16.7 million colours |
+| `cpc` | Amstrad CPC | mode 0 160 × 200 with 16, mode 1 320 × 200 with 4, mode 2 640 × 200 with 2 of 27 colours |
+| `bbc` | BBC Micro | mode 0 640 × 256 with 2, mode 1 320 × 256 with 4, mode 2 160 × 256 with 8 colours |
+| `pc-98` | NEC PC-98 | 640 × 400 with 16 of 4096 colours |
+| `lynx` | Atari Lynx | 160 × 102 with 16 of 4096 colours |
+| `hercules` | Hercules | 720 × 348 black/white |
+| `mac` | Apple Macintosh (1 bit) | 512 × 342 black/white |
+
+`py -3 pixelkern.py --profile` lists all modes with their number.
+
+## Where the values come from
+
+The colours are computed from hardware formulas, not copied from tables:
+
+- **RGBI** (CGA, PCjr/Tandy, EGA in 200-line mode): each base bit gives 2/3 of full brightness,
+  the intensity bit adds 1/3; colour 6 becomes brown with half green. This is the mapping IBM
+  defined in the default EGA and VGA palette registers. Single monitors deviate from it – the
+  IBM 5153, for example, shows a lighter brown.
+- **EGA 64 colours**: two bits per channel (rgbRGB), primary bit 2/3, secondary bit 1/3.
+- **Bits per channel** (VGA 6 bits, Atari ST 3 bits, STE, Amiga OCS, PC-98 and Lynx 4 bits,
+  Amiga AGA 8 bits, BBC 1 bit): even steps from 0 to 255.
+- **Amstrad CPC**: three steps per channel (0, half, full), 27 colours in all.
+
+Simplifications: the flashing colours of the BBC Micro are not modelled; on the Lynx, 16 colours
+apply to the whole image, although the hardware allows 16 per line. On CGA the background is
+always black.
+
+## Pixel shape
+
+Many old screens had no square pixels: 320 × 200 pixels filled a 4:3 picture tube, so every pixel
+was a little taller than wide (5 : 6). The built-in profiles compute the pixel shape from the 4:3
+area; only Lynx and Macintosh have square pixels.
+
+Pixelkorn takes the pixel shape into account in two places:
+
+- **Grid**: on the system's screen the result keeps the aspect ratio of the source. A 4:3 photo
+  thus becomes a full 320 × 200 pixels on CGA.
+- **Saving “as on screen”** (command line `--bildschirm`): the image is enlarged in the pixel
+  shape, e.g. every pixel 5 wide and 6 high. Every pixel becomes at least as wide and high as the
+  chosen scale.
+
+## Grid with a profile
+
+Without a grid setting of its own, Pixelkorn fits the image as large as possible into the mode's
+resolution, but never with more pixels than the source has. Width, height, block size or grid
+detection can still be used to compute smaller; the missing side then follows the pixel shape. If
+the result were larger than the mode, Pixelkorn reports it.
+
+## Colours with a profile
+
+- If a mode has a fixed palette (such as CGA), exactly these colours apply.
+- If the mode can only show part of its colours at once (such as 16 of 512), Pixelkorn picks them
+  by k-means to suit the image and snaps each to the nearest colour it can show.
+- An outline also takes a colour the mode can show and uses one of the places.
+- A profile replaces the colour count and the fixed palette; both together are not possible.
+
+## Custom profiles
+
+A custom profile is a JSON file in UTF-8, at most 256 KB:
+
+```json
+{
+  "format": 1,
+  "name": "My system",
+  "herkunft": {"de": "Datenblatt XY, Seite 12", "en": "Data sheet XY, page 12"},
+  "modi": [
+    {
+      "name": {"de": "320 × 200, 4 Farben", "en": "320 × 200, 4 colours"},
+      "breite": 320,
+      "hoehe": 200,
+      "pixelform": [5, 6],
+      "palette": ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"]
+    },
+    {
+      "name": "160 × 200, 16 of 4096",
+      "breite": 160,
+      "hoehe": 200,
+      "pixelform": [5, 3],
+      "bits": [4, 4, 4],
+      "gleichzeitig": 16
+    },
+    {
+      "name": "320 × 200, 4 of 8",
+      "breite": 320,
+      "hoehe": 200,
+      "farbraum": ["#000000", "#FF0000", "#00FF00", "#FFFF00",
+                   "#0000FF", "#FF00FF", "#00FFFF", "#FFFFFF"],
+      "gleichzeitig": 4
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format` | Version of the layout, currently `1`. Pixelkorn rejects newer versions with a message. |
+| `name` | Name of the system. |
+| `herkunft` | Where the values come from (optional). Text or `{"de": …, "en": …}`. |
+| `modi` | 1 to 64 modes. |
+| `name` (mode) | Name of the mode, text or `{"de": …, "en": …}`; without it the mode is called “Modus N”. |
+| `breite`, `hoehe` | Resolution, each 1 to 4096. |
+| `pixelform` | Width : height of a screen pixel, each 1 to 16; square if missing. |
+| `palette` | Fixed colours `#RRGGBB`, up to 256, all usable at once. |
+| `farbraum` | Colours the mode can show, `#RRGGBB`, up to 4096; plus `gleichzeitig`. |
+| `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |
+| `gleichzeitig` | How many colours at once, 1 to 256; only with `farbraum` or `bits`. |
+
+Pixelkorn rejects any other key with a message, so that a typo such as `pixelfrom` does
+not silently lead to square pixels. Duplicate colours in `farbraum` count once. After saving,
+the command line states how many colours the result actually uses – if several chosen colours
+land on the same system colour, there are fewer than `gleichzeitig`.
+
+Every mode needs exactly one of `palette`, `farbraum` or `bits`.
+
+On the command line, a custom profile is given by its path, the mode after a colon:
+
+```powershell
+py -3 pixelkern.py photo.jpg --profil my_system.json:2
+```

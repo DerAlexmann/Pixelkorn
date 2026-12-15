@@ -19,14 +19,18 @@
   from a `.gpl`, `.hex`, `.pal` or `.ase` file (up to 256 colours).
 - **Dithering**: mix in-between shades from patterns of the palette colours – ordered after
   Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
+- **System profiles**: resolution, pixel shape and colours of 15 systems from the 1980s and
+  1990s, such as CGA, EGA, VGA, Atari ST, Amiga, Amstrad CPC and BBC Micro – optionally saved “as
+  on screen” with non-square pixels; custom profiles as a JSON file (see
+  [docs/profile.en.md](docs/profile.en.md)).
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
 - **Window and command line**: a window with a preview of source and result, plus a command
   line for single images and batches.
 
-Planned are, among other things, the palettes and limits of systems from the
-1980s and 1990s (see [docs/konzept.md](docs/konzept.md), in German).
+Planned are, among other things, systems with colours per tile such as ZX Spectrum, C64 and
+NES (see [docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 
@@ -65,7 +69,11 @@ py -3 pixelkern.py foto.jpg --breite 64 --farben 16
 py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
 py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
+py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
 ```
+
+`--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save as on screen);
+`--profile` lists all modes.
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
 `--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as

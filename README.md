@@ -20,6 +20,10 @@
   Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei (bis 256 Farben).
 - **Dithering**: Zwischentöne aus Mustern der Palettenfarben mischen – geordnet nach Bayer
   (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
+- **Systemprofile**: Auflösung, Pixelform und Farben von 15 Systemen der 80er und 90er Jahre,
+  etwa CGA, EGA, VGA, Atari ST, Amiga, Amstrad CPC und BBC Micro – auf Wunsch gespeichert „wie auf
+  dem Bildschirm“ mit nicht quadratischen Pixeln; eigene Profile als JSON-Datei (siehe
+  [docs/profile.md](docs/profile.md)).
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
   Kanten hart machen.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
@@ -27,8 +31,8 @@
 - **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
   eine Kommandozeile für einzelne Bilder und Stapel.
 
-Geplant sind unter anderem die Paletten und Grenzen von Systemen der 80er und
-90er Jahre (siehe [docs/konzept.md](docs/konzept.md)).
+Geplant sind unter anderem Systeme mit Farben je Kachel wie ZX Spectrum, C64 und NES (siehe
+[docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
@@ -67,7 +71,10 @@ py -3 pixelkern.py foto.jpg --breite 64 --farben 16
 py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
 py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
+py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
 ```
+
+`--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
 werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt

@@ -1,0 +1,760 @@
+"""Systemprofile: Formeln, Modi, eigene Profile, Raster, Farben und Kommandozeile."""
+
+import json
+
+import numpy as np
+import pytest
+
+import pixelkern as pk
+
+SW = np.array([[0, 0, 0], [255, 255, 255]], np.uint8)
+
+
+def _modus(**angaben):
+    werte = {"name": "Test", "name_en": "test", "breite": 320, "hoehe": 200}
+    werte.update(angaben)
+    return pk.Modus(**werte)
+
+
+def _verlauf(hoehe=60, breite=80):
+    """Farbverlauf mit vielen Farben, voll deckend."""
+    y, x = np.mgrid[0:hoehe, 0:breite]
+    bild = np.zeros((hoehe, breite, 4), np.uint8)
+    bild[..., 0] = x * 255 // max(1, breite - 1)
+    bild[..., 1] = y * 255 // max(1, hoehe - 1)
+    bild[..., 2] = (x + y) * 255 // (breite + hoehe)
+    bild[..., 3] = 255
+    return bild
+
+
+def _farben(bild):
+    sichtbar = bild[..., 3] > 0
+    return {tuple(f) for f in bild[..., :3][sichtbar].tolist()}
+
+
+# --- Formeln ---------------------------------------------------------------
+
+
+def test_rgbi_stufen_und_braun():
+    rgbi = pk.rgbi_farben()
+    assert len({tuple(f) for f in rgbi.tolist()}) == 16
+    assert rgbi[0].tolist() == [0, 0, 0]
+    assert rgbi[1].tolist() == [0, 0, 0xAA]
+    assert rgbi[4].tolist() == [0xAA, 0, 0]
+    assert rgbi[6].tolist() == [0xAA, 0x55, 0]
+    assert rgbi[7].tolist() == [0xAA, 0xAA, 0xAA]
+    assert rgbi[8].tolist() == [0x55, 0x55, 0x55]
+    assert rgbi[14].tolist() == [0xFF, 0xFF, 0x55]
+    assert rgbi[15].tolist() == [0xFF, 0xFF, 0xFF]
+    assert pk.rgbi_farben(braun=False)[6].tolist() == [0xAA, 0xAA, 0]
+
+
+def test_ega_standardpalette_ergibt_die_rgbi_farben():
+    ega = pk.ega_farben()
+    assert len({tuple(f) for f in ega.tolist()}) == 64
+    # Standard-Palettenregister der EGA für die 16 Farben im 200-Zeilen-Modus.
+    register = [0, 1, 2, 3, 4, 5, 0x14, 7, *range(0x38, 0x40)]
+    assert ega[register].tolist() == pk.rgbi_farben().tolist()
+
+
+def test_stufen_je_kanal():
+    assert pk._stufen(3).tolist() == [0, 36, 73, 109, 146, 182, 219, 255]
+    stufen6 = pk._stufen(6)
+    assert len(stufen6) == 64 and stufen6[21] == 85 and stufen6[63] == 255
+    assert pk._stufen(4).tolist() == [17 * i for i in range(16)]
+    assert len(pk._alle_farben((3, 3, 3))) == 512
+    cpc = pk.stufen_farben((0, 128, 255))
+    assert len({tuple(f) for f in cpc.tolist()}) == 27
+
+
+@pytest.mark.parametrize(
+    ("aufloesung", "form"),
+    [((320, 200), (5, 6)), ((640, 200), (5, 12)), ((640, 480), (1, 1)), ((160, 200), (5, 3))],
+)
+def test_pixelform_aus_4_zu_3(aufloesung, form):
+    assert pk.pixelform_4_3(*aufloesung) == form
+
+
+def test_eingebaute_profile_sind_gueltig_und_eindeutig():
+    kennungen = [p.kennung for p in pk.EINGEBAUTE_PROFILE]
+    assert len(kennungen) == len(set(kennungen))
+    for profil in pk.EINGEBAUTE_PROFILE:
+        for modus in profil.modi:
+            assert 2 <= modus.farbzahl <= 256
+            assert modus.name.strip() and modus.name_en.strip()
+    cga = pk.profil_finden("cga:4")[1]
+    assert cga.palette.tolist() == pk.rgbi_farben()[[0, 11, 13, 15]].tolist()
+    assert pk.profil_finden("cga:5")[1].palette.tolist() == (
+        pk.rgbi_farben()[[0, 3, 4, 7]].tolist()
+    )
+
+
+# --- Modus prüfen ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "angaben",
+    [
+        {},
+        {"palette": SW, "bits": (1, 1, 1), "gleichzeitig": 2},
+        {"bits": (9, 4, 4), "gleichzeitig": 4},
+        {"bits": (4, 4), "gleichzeitig": 4},
+        {"bits": (4, 4, 4), "gleichzeitig": 0},
+        {"bits": (4, 4, 4), "gleichzeitig": 257},
+        {"palette": SW, "breite": 0},
+        {"palette": SW, "hoehe": 4097},
+        {"palette": SW, "pixelform": (17, 1)},
+        {"palette": SW, "pixelform": (0, 1)},
+        {"palette": np.zeros((257, 3), np.uint8)},
+        {"farbraum": np.zeros((4097, 3), np.uint8), "gleichzeitig": 4},
+    ],
+)
+def test_ungueltiger_modus(angaben):
+    with pytest.raises(pk.PixelkornFehler) as info:
+        _modus(**angaben)
+    assert "Test" in str(info.value) and "test" in info.value.englisch
+
+
+def test_farbzahl_und_raumgroesse():
+    assert _modus(bits=(4, 4, 4), gleichzeitig=16).farbzahl == 16
+    assert _modus(bits=(1, 1, 1), gleichzeitig=16).farbzahl == 8
+    assert _modus(bits=(8, 8, 8), gleichzeitig=256).raumgroesse == 1 << 24
+    assert _modus(palette=SW).farbzahl == 2
+
+
+def test_modus_nummern():
+    profil = pk.profil_finden("cga")[0]
+    assert profil.modus(1) is profil.modi[0]
+    for falsch in (0, len(profil.modi) + 1):
+        with pytest.raises(pk.PixelkornFehler, match="Modi 1 bis"):
+            profil.modus(falsch)
+
+
+# --- Farben ----------------------------------------------------------------
+
+
+def test_einrasten_auf_bits():
+    farben = np.array([[0, 8, 9], [255, 120, 136], [30, 31, 200]], np.uint8)
+    gerastert = pk.farben_einrasten(farben, _modus(bits=(4, 4, 4), gleichzeitig=16))
+    assert gerastert.tolist() == [[0, 0, 17], [255, 119, 136], [34, 34, 204]]
+    # Bei 3 Bit gehen die Stufen nicht auf: 2 · 255 / 7 = 72,86 → 73
+    drei = pk.farben_einrasten(
+        np.array([[80, 80, 80]], np.uint8), _modus(bits=(3, 3, 3), gleichzeitig=8)
+    )
+    assert drei.tolist() == [[73, 73, 73]]
+
+
+def test_einrasten_auf_liste_in_oklab():
+    raum = np.array([[0, 0, 0], [255, 255, 255], [255, 0, 0]], np.uint8)
+    farben = np.array([[200, 30, 30], [240, 240, 240], [20, 10, 10]], np.uint8)
+    modus = _modus(farbraum=raum, gleichzeitig=2)
+    assert pk.farben_einrasten(farben, modus).tolist() == [[255, 0, 0], [255, 255, 255], [0, 0, 0]]
+
+
+def test_modus_palette_fest_klein_und_gewaehlt():
+    bild = _verlauf()
+    assert pk.modus_palette(bild, _modus(palette=SW)) is not None
+    assert pk.modus_palette(bild, _modus(palette=SW)).tolist() == SW.tolist()
+    # Passt der ganze Farbraum, gilt er ganz.
+    acht = pk.modus_palette(bild, _modus(bits=(1, 1, 1), gleichzeitig=8))
+    assert len(acht) == 8
+    gewaehlt = pk.modus_palette(bild, _modus(bits=(3, 3, 3), gleichzeitig=16))
+    assert 2 <= len(gewaehlt) <= 16
+    assert set(np.unique(gewaehlt).tolist()) <= set(pk._stufen(3).tolist())
+    mit_umriss = pk.modus_palette(bild, _modus(bits=(3, 3, 3), gleichzeitig=16), frei=1)
+    assert len(mit_umriss) <= 15
+
+
+def test_modus_palette_ohne_platz_fuer_umriss():
+    with pytest.raises(pk.PixelkornFehler, match="zu wenig für den Umriss"):
+        pk.modus_palette(_verlauf(), _modus(bits=(4, 4, 4), gleichzeitig=1), frei=1)
+
+
+# --- Raster ----------------------------------------------------------------
+
+
+def _bildschirm_verhaeltnis(raster, modus):
+    a, b = modus.pixelform
+    return raster.spalten * a / (raster.zeilen * b)
+
+
+@pytest.mark.parametrize(("breite", "hoehe"), [(1600, 900), (900, 1600), (1000, 1000)])
+def test_einpassen_haelt_das_bild_auf_dem_bildschirm(breite, hoehe):
+    modus = pk.profil_finden("cga:4")[1]
+    raster = pk.raster_einpassen(breite, hoehe, modus)
+    assert raster.spalten <= 320 and raster.zeilen <= 200
+    assert raster.spalten == 320 or raster.zeilen == 200
+    assert _bildschirm_verhaeltnis(raster, modus) == pytest.approx(breite / hoehe, rel=0.02)
+
+
+def test_einpassen_nie_mehr_zellen_als_vorlagenpixel():
+    modus = pk.profil_finden("cga:4")[1]
+    raster = pk.raster_einpassen(100, 100, modus)
+    assert raster.spalten <= 100 and raster.zeilen <= 100
+    assert max(raster.spalten, raster.zeilen) == 100
+    assert _bildschirm_verhaeltnis(raster, modus) == pytest.approx(1, rel=0.02)
+
+
+def test_zielbreite_folgt_der_pixelform():
+    modus = pk.profil_finden("cga:4")[1]
+    e = pk.Einstellungen(ziel_breite=160, modus=modus)
+    raster = pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e)
+    # 160 Spalten à 5/6 Pixelbreite: 160 · 900 · 5 / (1600 · 6) = 75 Zeilen
+    assert (raster.spalten, raster.zeilen) == (160, 75)
+    e = pk.Einstellungen(ziel_hoehe=75, modus=modus)
+    raster = pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e)
+    assert (raster.spalten, raster.zeilen) == (160, 75)
+
+
+def test_block_folgt_der_pixelform():
+    modus = pk.profil_finden("cga:4")[1]
+    e = pk.Einstellungen(block=10, modus=modus)
+    raster = pk.raster_waehlen(np.zeros((600, 1000, 4), np.uint8), e)
+    # Block 10 breit, 12 hoch (Pixelform 5:6)
+    assert (raster.spalten, raster.zeilen) == (100, 50)
+
+
+def test_raster_groesser_als_der_modus_wird_gemeldet():
+    modus = pk.profil_finden("cga:4")[1]
+    e = pk.Einstellungen(ziel_breite=321, modus=modus)
+    with pytest.raises(pk.PixelkornFehler, match="höchstens 320 × 200") as info:
+        pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e)
+    assert "at most 320 × 200" in info.value.englisch
+    e = pk.Einstellungen(ziel_breite=320, modus=modus)
+    assert pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e).spalten == 320
+
+
+def test_erkanntes_raster_groesser_als_der_modus_wird_gemeldet():
+    modus = _modus(palette=SW, breite=4, hoehe=4)
+    erkannt = pk.raster_aus_zielgroesse(64, 64, 8, 8)
+    e = pk.Einstellungen(automatisch=True, modus=modus)
+    with pytest.raises(pk.PixelkornFehler, match="höchstens 4 × 4"):
+        pk.raster_waehlen(np.zeros((64, 64, 4), np.uint8), e, erkannt)
+
+
+def test_ohne_raster_und_profil_fehlt_eine_angabe():
+    with pytest.raises(pk.PixelkornFehler, match="Systemprofil angeben"):
+        pk.raster_waehlen(np.zeros((8, 8, 4), np.uint8), pk.Einstellungen())
+
+
+# --- Gesamte Kette ---------------------------------------------------------
+
+
+def test_verarbeiten_mit_fester_palette_des_profils():
+    modus = pk.profil_finden("cga:4")[1]
+    ergebnis, palette = pk.verarbeiten(_verlauf(300, 400), pk.Einstellungen(modus=modus))
+    assert ergebnis.shape[:2] == (200, 320)
+    assert _farben(ergebnis) <= {tuple(f) for f in modus.palette.tolist()}
+    assert palette.tolist() == modus.palette.tolist()
+
+
+def test_verarbeiten_waehlt_darstellbare_farben():
+    modus = pk.profil_finden("atari-st:1")[1]
+    ergebnis, palette = pk.verarbeiten(_verlauf(), pk.Einstellungen(modus=modus))
+    assert 2 <= len(palette) <= 16
+    stufen = set(pk._stufen(3).tolist())
+    assert set(np.unique(palette).tolist()) <= stufen
+    assert _farben(ergebnis) <= {tuple(f) for f in palette.tolist()}
+
+
+def _quadrat_mit_rand():
+    bild = np.zeros((40, 40, 4), np.uint8)
+    bild[10:30, 10:30] = _verlauf(20, 20)
+    return bild
+
+
+def test_umriss_mit_profil_bleibt_in_der_farbzahl():
+    modus = _modus(bits=(3, 3, 3), gleichzeitig=4)
+    e = pk.Einstellungen(ziel_breite=40, modus=modus, umriss_farbe=(10, 250, 10))
+    ergebnis, palette = pk.verarbeiten(_quadrat_mit_rand(), e)
+    assert len(palette) == 4
+    gruen = (0, 255, 0)  # eingerastet auf 3 Bit je Kanal
+    assert gruen in {tuple(f) for f in palette.tolist()}
+    assert ergebnis[9, 15, :3].tolist() == list(gruen)
+    assert _farben(ergebnis) <= {tuple(f) for f in palette.tolist()}
+
+
+def test_umriss_mit_fester_palette_nimmt_deren_naechste_farbe():
+    modus = _modus(palette=pk.profil_finden("cga:4")[1].palette)
+    e = pk.Einstellungen(ziel_breite=40, modus=modus, umriss_farbe=(250, 0, 250))
+    ergebnis, palette = pk.verarbeiten(_quadrat_mit_rand(), e)
+    assert palette.tolist() == modus.palette.tolist()
+    assert ergebnis[9, 15, :3].tolist() == [0xFF, 0x55, 0xFF]
+
+
+def test_profil_und_feste_palette_schliessen_sich_aus():
+    e = pk.Einstellungen(modus=pk.profil_finden("cga")[1], palette=SW)
+    with pytest.raises(pk.PixelkornFehler, match="schließen sich aus"):
+        pk.verarbeiten(_verlauf(), e)
+
+
+@pytest.mark.parametrize(
+    ("form", "skalieren", "faktoren"),
+    [((5, 6), 4, (5, 6)), ((1, 1), 4, (4, 4)), ((5, 12), 1, (5, 12)), ((16, 15), 20, (32, 30))],
+)
+def test_bildschirm_faktoren(form, skalieren, faktoren):
+    assert pk.bildschirm_faktoren(form, skalieren) == faktoren
+
+
+# --- Eigene Profile --------------------------------------------------------
+
+
+def _profil_schreiben(pfad, **daten):
+    inhalt = {
+        "format": 1,
+        "name": "Mein System",
+        "herkunft": {"de": "Ausgedacht.", "en": "Made up."},
+        "modi": [
+            {"name": "klein", "breite": 64, "hoehe": 48, "palette": ["#000000", "FFFFFF"]},
+            {
+                "name": {"de": "bunt", "en": "colourful"},
+                "breite": 128,
+                "hoehe": 96,
+                "pixelform": [2, 1],
+                "bits": [2, 2, 2],
+                "gleichzeitig": 8,
+            },
+            {"breite": 32, "hoehe": 32, "farbraum": ["#ff0000", "#00ff00"], "gleichzeitig": 2},
+        ],
+    }
+    inhalt.update(daten)
+    pfad.write_text(json.dumps(inhalt), encoding="utf-8")
+    return pfad
+
+
+def test_eigenes_profil_laden(tmp_path):
+    profil = pk.profil_laden(_profil_schreiben(tmp_path / "Mein.json"))
+    assert profil.kennung == "mein" and profil.name == "Mein System"
+    assert (profil.herkunft, profil.herkunft_en) == ("Ausgedacht.", "Made up.")
+    klein, bunt, raum = profil.modi
+    assert klein.palette.tolist() == SW.tolist() and klein.pixelform == (1, 1)
+    assert (bunt.name, bunt.name_en, bunt.pixelform, bunt.bits) == (
+        "bunt", "colourful", (2, 1), (2, 2, 2)
+    )  # fmt: skip
+    assert raum.name == "Modus 3" and raum.farbraum.tolist() == [[255, 0, 0], [0, 255, 0]]
+
+
+def test_eigenes_profil_ueber_profil_finden(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "mein.json")
+    profil, modus = pk.profil_finden(f"{pfad}:2")
+    assert profil.name == "Mein System" and modus.name == "bunt"
+    assert pk.profil_finden(str(pfad))[1].name == "klein"
+
+
+@pytest.mark.parametrize(
+    ("aenderung", "meldung"),
+    [
+        ({"format": 2}, "neuer als diese Fassung"),
+        ({"format": "1"}, "format fehlt"),
+        ({"format": 0}, "format fehlt"),
+        ({"name": ""}, "name fehlt"),
+        ({"name": "x" * 101}, "länger als 100"),
+        ({"modi": []}, "modi fehlt"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "palette": ["#000000"]}] * 65}, "mehr als 64 Modi"),
+        ({"modi": ["kein Objekt"]}, "kein Objekt"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "palette": ["#00000"]}]}, "#RRGGBB"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "palette": []}]}, "leer"),
+        ({"modi": [{"breite": "8", "hoehe": 8, "palette": ["#000000"]}]}, "ganze Zahl"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "bits": [4, 4, 4]}]}, "ganze Zahl"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "pixelform": [1], "palette": ["#000000"]}]},
+         "pixelform braucht 2"),
+        ({"modi": [{"breite": 8, "hoehe": 8, "bits": [4, 4, 4], "gleichzeitig": 300}]},
+         "gleichzeitig muss"),
+    ],
+)  # fmt: skip
+def test_fehlerhaftes_profil(tmp_path, aenderung, meldung):
+    pfad = _profil_schreiben(tmp_path / "kaputt.json", **aenderung)
+    with pytest.raises(pk.PixelkornFehler, match=meldung) as info:
+        pk.profil_laden(pfad)
+    assert "kaputt.json" in str(info.value) and "kaputt.json" in info.value.englisch
+
+
+@pytest.mark.parametrize(
+    ("inhalt", "meldung"),
+    [
+        (b"{kaputt", "kein gültiges JSON"),
+        (b"\xff\xfe", "kein gültiges JSON"),
+        (b"[1]", "kein JSON-Objekt"),
+    ],
+)
+def test_unlesbares_profil(tmp_path, inhalt, meldung):
+    pfad = tmp_path / "kaputt.json"
+    pfad.write_bytes(inhalt)
+    with pytest.raises(pk.PixelkornFehler, match=meldung):
+        pk.profil_laden(pfad)
+
+
+def test_zu_grosses_profil(tmp_path, monkeypatch):
+    pfad = _profil_schreiben(tmp_path / "gross.json")
+    monkeypatch.setattr(pk, "MAX_PROFILDATEI", pfad.stat().st_size - 1)
+    with pytest.raises(pk.PixelkornFehler, match="zu groß"):
+        pk.profil_laden(pfad)
+    monkeypatch.setattr(pk, "MAX_PROFILDATEI", pfad.stat().st_size)
+    assert pk.profil_laden(pfad).name == "Mein System"
+
+
+def test_fehlendes_profil(tmp_path):
+    with pytest.raises(pk.PixelkornFehler, match="nicht gefunden"):
+        pk.profil_laden(tmp_path / "fehlt.json")
+
+
+@pytest.mark.parametrize("angabe", ["gibtsnicht", "cga:x", "cga:0", "cga:99"])
+def test_unbekanntes_profil_oder_modus(angabe):
+    with pytest.raises(pk.PixelkornFehler):
+        pk.profil_finden(angabe)
+
+
+def test_kennung_ohne_gross_klein():
+    assert pk.profil_finden("CGA:2")[0].kennung == "cga"
+
+
+# --- Kommandozeile ---------------------------------------------------------
+
+
+@pytest.fixture
+def vorlage(tmp_path):
+    pfad = tmp_path / "vorlage.png"
+    pk.png_speichern(_verlauf(300, 400), pfad)
+    return pfad
+
+
+def test_cli_profil_passt_ein(vorlage, tmp_path, capsys):
+    ziel = tmp_path / "aus.png"
+    assert pk.main([str(vorlage), "--profil", "cga:4", "-o", str(ziel)]) == 0
+    ergebnis = pk.bild_laden(ziel)
+    assert ergebnis.shape[:2] == (200, 320)
+    assert _farben(ergebnis) <= {tuple(f) for f in pk.profil_finden("cga:4")[1].palette.tolist()}
+    assert "320 x 200" in capsys.readouterr().out
+
+
+def test_cli_bildschirm_vergroessert_mit_pixelform(vorlage, tmp_path):
+    ziel = tmp_path / "aus.png"
+    code = pk.main(
+        [str(vorlage), "--profil", "cga:4", "--breite", "40", "--bildschirm", "-o", str(ziel)]
+    )
+    assert code == 0
+    # 40 Spalten → 40 · 300 · 5 / (400 · 6) = 25 Zeilen; Faktoren 5 × 6
+    assert pk.bild_laden(ziel).shape[:2] == (25 * 6, 40 * 5)
+
+
+def test_cli_profil_zu_gross_meldet_fehler(vorlage, tmp_path, capsys):
+    code = pk.main([str(vorlage), "--profil", "cga:4", "--breite", "321"])
+    assert code == 1
+    assert "höchstens 320 × 200" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "zusatz",
+    [["--profil", "cga", "--farben", "4"], ["--profil", "cga", "--palette", "x.hex"]],
+)
+def test_cli_profil_schliesst_farben_und_palette_aus(vorlage, zusatz, capsys):
+    with pytest.raises(SystemExit) as info:
+        pk.main([str(vorlage), *zusatz])
+    assert info.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
+
+
+def test_cli_ohne_raster_und_profil(vorlage, capsys):
+    with pytest.raises(SystemExit) as info:
+        pk.main([str(vorlage)])
+    assert info.value.code == 2
+    assert "--profil ist nötig" in capsys.readouterr().err
+
+
+def test_cli_bildschirm_braucht_profil(vorlage, capsys):
+    with pytest.raises(SystemExit):
+        pk.main([str(vorlage), "--breite", "8", "--bildschirm"])
+    assert "--bildschirm braucht --profil" in capsys.readouterr().err
+
+
+def test_cli_unbekanntes_profil(vorlage, capsys):
+    assert pk.main([str(vorlage), "--profil", "gibtsnicht"]) == 1
+    assert "Unbekanntes Profil" in capsys.readouterr().err
+
+
+def test_cli_listet_profile(capsys):
+    with pytest.raises(SystemExit) as info:
+        pk.main(["--profile"])
+    assert info.value.code == 0
+    ausgabe = capsys.readouterr().out
+    for profil in pk.EINGEBAUTE_PROFILE:
+        assert f"{profil.kennung}:1" in ausgabe
+    assert "cga:7" in ausgabe
+
+
+# --- Nachträge nach der Prüfung ---------------------------------------------
+
+SOLL = {
+    "cga": [(320, 200, 4, 4)] * 6 + [(640, 200, 2, 2)],
+    "tandy": [(160, 200, 16, 16), (320, 200, 16, 16), (640, 200, 4, 16)],
+    "ega": [(320, 200, 16, 16), (640, 200, 16, 16), (640, 350, 16, 64)],
+    "vga": [(320, 200, 256, 1 << 18), (640, 480, 16, 1 << 18)],
+    "atari-st": [(320, 200, 16, 512), (640, 200, 4, 512)],
+    "atari-st-mono": [(640, 400, 2, 2)],
+    "atari-ste": [(320, 200, 16, 4096), (640, 200, 4, 4096)],
+    "amiga-ocs": [(320, 256, 32, 4096), (320, 200, 32, 4096), (640, 256, 16, 4096),
+                  (640, 200, 16, 4096)],
+    "amiga-aga": [(b, h, 256, 1 << 24)
+                  for b, h in ((320, 256), (320, 200), (640, 256), (640, 200))],
+    "cpc": [(160, 200, 16, 27), (320, 200, 4, 27), (640, 200, 2, 27)],
+    "bbc": [(640, 256, 2, 8), (320, 256, 4, 8), (160, 256, 8, 8)],
+    "pc-98": [(640, 400, 16, 4096)],
+    "lynx": [(160, 102, 16, 4096)],
+    "hercules": [(720, 348, 2, 2)],
+    "mac": [(512, 342, 2, 2)],
+}  # fmt: skip
+
+
+def test_profiltabelle_stimmt_mit_der_doku():
+    ist = {
+        p.kennung: [(m.breite, m.hoehe, m.farbzahl, m.raumgroesse) for m in p.modi]
+        for p in pk.EINGEBAUTE_PROFILE
+    }
+    assert ist == SOLL
+    ordner = __import__("pathlib").Path(__file__).resolve().parent.parent / "docs"
+    for datei in ("profile.md", "profile.en.md"):
+        text = (ordner / datei).read_text(encoding="utf-8")
+        for kennung in SOLL:
+            assert f"| `{kennung}` |" in text, (datei, kennung)
+    for profil in pk.EINGEBAUTE_PROFILE:
+        for modus in profil.modi:
+            if profil.kennung not in ("lynx", "mac"):
+                assert modus.pixelform == pk.pixelform_4_3(modus.breite, modus.hoehe)
+
+
+def test_stichproben_der_formeln():
+    vga = pk.profil_finden("vga:1")[1]
+    assert vga.bits == (6, 6, 6)
+    cpc = pk.profil_finden("cpc:2")[1]
+    assert set(np.unique(cpc.farbraum).tolist()) == {0, 128, 255}
+    bbc = pk.modus_palette(_verlauf(), pk.profil_finden("bbc:3")[1])
+    assert len(bbc) == 8 and set(np.unique(bbc).tolist()) == {0, 255}
+    assert pk.profil_finden("atari-ste")[1].bits == (4, 4, 4)
+    assert pk.profil_finden("tandy:3")[1].farbraum.tolist() == (pk.rgbi_farben().tolist())
+
+
+@pytest.mark.parametrize(("breite", "hoehe"), [(4000, 3000), (800, 600), (1024, 768), (640, 480)])
+def test_einpassen_4_zu_3_fuellt_cga_genau(breite, hoehe):
+    raster = pk.raster_einpassen(breite, hoehe, pk.profil_finden("cga:4")[1])
+    assert (raster.spalten, raster.zeilen) == (320, 200)
+
+
+@pytest.mark.parametrize(
+    ("breite", "hoehe"),
+    [(1, 1), (1, 500), (500, 1), (10000, 10), (100, 1000), (40, 30), (321, 201)],
+)
+@pytest.mark.parametrize("kennung", ["cga:4", "cga:7"])
+def test_einpassen_kleine_und_extreme_vorlagen(breite, hoehe, kennung):
+    modus = pk.profil_finden(kennung)[1]
+    raster = pk.raster_einpassen(breite, hoehe, modus)
+    assert 1 <= raster.spalten <= min(breite, modus.breite)
+    assert 1 <= raster.zeilen <= min(hoehe, modus.hoehe)
+
+
+def test_einpassen_haelt_das_verhaeltnis_auf_eine_zelle_genau():
+    modus = pk.profil_finden("cga:7")[1]  # Pixelform 5 : 12
+    raster = pk.raster_einpassen(1600, 900, modus)
+    assert raster.spalten == 640
+    # 640 · 5 · 900 / (1600 · 12) = 150 Zeilen
+    assert raster.zeilen == 150
+
+
+def test_extreme_vorlage_laeuft_durch_die_kette():
+    bild = np.full((3, 900, 4), 200, np.uint8)
+    ergebnis, _ = pk.verarbeiten(bild, pk.Einstellungen(modus=pk.profil_finden("cga:4")[1]))
+    assert ergebnis.shape[0] <= 3 and ergebnis.shape[1] <= 320
+
+
+def test_zielbreite_mit_anderer_pixelform():
+    modus = pk.profil_finden("cga:7")[1]  # 5 : 12
+    e = pk.Einstellungen(ziel_breite=320, modus=modus)
+    raster = pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e)
+    # 320 · 900 · 5 / (1600 · 12) = 75
+    assert (raster.spalten, raster.zeilen) == (320, 75)
+
+
+@pytest.mark.parametrize(
+    "angaben", [{"ziel_hoehe": 201}, {"block": 2}, {"ziel_breite": 300, "ziel_hoehe": 201}]
+)
+def test_profil_raster_zu_gross(angaben):
+    e = pk.Einstellungen(modus=pk.profil_finden("cga:4")[1], **angaben)
+    with pytest.raises(pk.PixelkornFehler, match="höchstens 320 × 200"):
+        pk.raster_waehlen(np.zeros((1000, 1000, 4), np.uint8), e)
+
+
+def test_erkanntes_raster_im_modus_gilt():
+    modus = _modus(palette=SW, breite=8, hoehe=8)
+    erkannt = pk.raster_aus_zielgroesse(64, 64, 8, 8)
+    e = pk.Einstellungen(automatisch=True, modus=modus)
+    assert pk.raster_waehlen(np.zeros((64, 64, 4), np.uint8), e, erkannt) is erkannt
+
+
+def test_profil_mit_dithering_und_transparenz():
+    bild = _verlauf(120, 160)
+    bild[:20, :20, 3] = 0
+    modus = pk.profil_finden("atari-st:1")[1]
+    e = pk.Einstellungen(
+        modus=modus, dithering="floyd-steinberg", transparenz_schwelle=128, einzelpixel=True
+    )
+    ergebnis, palette = pk.verarbeiten(bild, e)
+    assert ergebnis.shape[0] <= 200 and ergebnis.shape[1] <= 320
+    assert len(palette) <= 16
+    assert _farben(ergebnis) <= {tuple(f) for f in palette.tolist()}
+    assert (ergebnis[0, 0, 3] == 0) and set(np.unique(ergebnis[..., 3]).tolist()) <= {0, 255}
+
+
+def test_ganzer_raum_mit_umriss_waehlt_aus():
+    modus = _modus(bits=(1, 1, 1), gleichzeitig=8)
+    palette = pk.modus_palette(_verlauf(), modus, frei=1)
+    assert len(palette) <= 7
+    assert set(np.unique(palette).tolist()) <= {0, 255}
+
+
+def test_einfarbiges_bild_und_gleicher_seed():
+    einfarbig = np.full((10, 10, 4), 255, np.uint8)
+    einfarbig[..., :3] = (100, 150, 200)
+    modus = pk.profil_finden("atari-st:1")[1]
+    assert pk.modus_palette(einfarbig, modus).tolist() == [[109, 146, 182]]
+    eins = pk.modus_palette(_verlauf(), modus, seed=3)
+    assert pk.modus_palette(_verlauf(), modus, seed=3).tolist() == eins.tolist()
+    assert len(eins) >= 12
+
+
+def test_einrasten_und_einpassen_veraendern_nichts():
+    farben = np.array([[80, 80, 80], [1, 2, 3]], np.uint8)
+    kopie = farben.copy()
+    pk.farben_einrasten(farben, _modus(bits=(3, 3, 3), gleichzeitig=4))
+    pk.farben_einrasten(farben, _modus(farbraum=SW, gleichzeitig=2))
+    assert (farben == kopie).all()
+    bild = _verlauf()
+    vorher = bild.copy()
+    pk.modus_palette(bild, pk.profil_finden("atari-st:1")[1])
+    assert (bild == vorher).all()
+
+
+def test_einrasten_mit_1_und_8_bit():
+    farben = np.array([[100, 128, 200]], np.uint8)
+    assert pk.farben_einrasten(farben, _modus(bits=(1, 1, 1), gleichzeitig=2)).tolist() == [
+        [0, 255, 255]
+    ]
+    assert pk.farben_einrasten(farben, _modus(bits=(8, 8, 8), gleichzeitig=2)).tolist() == [
+        [100, 128, 200]
+    ]
+
+
+def test_doppelte_farben_im_farbraum_zaehlen_einmal():
+    raum = np.array([[0, 0, 0], [0, 0, 0], [255, 255, 255]], np.uint8)
+    modus = _modus(farbraum=raum, gleichzeitig=4)
+    assert modus.raumgroesse == 2
+    assert pk.modus_palette(_verlauf(), modus).tolist() == SW.tolist()
+
+
+@pytest.mark.parametrize(
+    ("modus", "meldung"),
+    [
+        ({"breite": True, "hoehe": 8, "palette": ["#000000"]}, "ganze Zahl"),
+        ({"breite": 8.0, "hoehe": 8, "palette": ["#000000"]}, "ganze Zahl"),
+        ({"breite": 8, "hoehe": 8, "palette": ["#000000"], "bits": [1, 1, 1]}, "Genau eine"),
+        ({"breite": 8, "hoehe": 8, "palette": ["#000000"], "gleichzeitig": 4}, "nur mit farbraum"),
+        ({"breite": 8, "hoehe": 8, "pixelfrom": [5, 6], "palette": ["#000000"]}, "'pixelfrom'"),
+        ({"breite": 8, "hoehe": 8, "pixelform": None, "palette": ["#000000"]}, "pixelform"),
+        ({"name": {"en": "x"}, "breite": 8, "hoehe": 8, "palette": ["#000000"]}, "kein Text"),
+        ({"name": {"de": "x", "en": 5}, "breite": 8, "hoehe": 8, "palette": ["#000000"]},
+         "kein Text"),
+    ],
+)  # fmt: skip
+def test_fehlerhafter_modus_im_json(tmp_path, modus, meldung):
+    pfad = _profil_schreiben(tmp_path / "kaputt.json", modi=[modus])
+    with pytest.raises(pk.PixelkornFehler, match=meldung):
+        pk.profil_laden(pfad)
+
+
+def test_unbekannter_schluessel_im_profil(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "kaputt.json", hekunft="Tippfehler")
+    with pytest.raises(pk.PixelkornFehler, match="'hekunft'"):
+        pk.profil_laden(pfad)
+
+
+def test_name_nur_deutsch_und_ohne_herkunft(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "p.json", name={"de": "Nur deutsch"})
+    daten = json.loads(pfad.read_text(encoding="utf-8"))
+    del daten["herkunft"]
+    pfad.write_text(json.dumps(daten), encoding="utf-8")
+    profil = pk.profil_laden(pfad)
+    assert (profil.name, profil.name_en) == ("Nur deutsch", "Nur deutsch")
+    assert profil.anzeigename("en") == "Nur deutsch"
+    assert profil.herkunft == "–"
+
+
+def test_englischer_profilname(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "p.json", name={"de": "Mein", "en": "Mine"})
+    assert pk.profil_laden(pfad).anzeigename("en") == "Mine"
+
+
+def test_grenzwerte_gelten_genau(tmp_path):
+    assert pk.MAX_PROFILDATEI == 256 * 1024
+    modus = {"name": "x" * 100, "breite": 8, "hoehe": 8, "palette": ["#000000"]}
+    pfad = _profil_schreiben(tmp_path / "p.json", modi=[modus] * 64)
+    assert len(pk.profil_laden(pfad).modi) == 64
+
+
+def test_profil_tief_verschachtelt(tmp_path):
+    pfad = tmp_path / "tief.json"
+    pfad.write_bytes(b"[" * 100000)
+    with pytest.raises(pk.PixelkornFehler, match="kein gültiges JSON"):
+        pk.profil_laden(pfad)
+
+
+def test_profil_ist_ein_ordner(tmp_path):
+    ordner = tmp_path / "ordner.json"
+    ordner.mkdir()
+    with pytest.raises(pk.PixelkornFehler, match="ordner.json"):
+        pk.profil_laden(ordner)
+
+
+@pytest.mark.parametrize("angabe", ["cga:²", "cga:٣"])
+def test_nur_ascii_ziffern_als_modusnummer(angabe):
+    with pytest.raises(pk.PixelkornFehler, match="Unbekanntes Profil"):
+        pk.profil_finden(angabe)
+
+
+def test_cli_eigenes_profil_und_block(vorlage, tmp_path, capsys):
+    pfad = _profil_schreiben(tmp_path / "mein.json")
+    ziel = tmp_path / "aus.png"
+    code = pk.main([str(vorlage), "--profil", f"{pfad}:2", "--block", "10", "-o", str(ziel)])
+    assert code == 0
+    ergebnis = pk.bild_laden(ziel)
+    # Block 10 breit, 5 hoch (Pixelform 2 : 1): 40 × 60 Zellen, höchstens 128 × 96
+    assert ergebnis.shape[:2] == (60, 40)
+    assert "von 8 Farben" in capsys.readouterr().out
+
+
+def test_cli_leeres_profil(vorlage, capsys):
+    assert pk.main([str(vorlage), "--profil", "", "--bildschirm"]) == 1
+    assert "Unbekanntes Profil" in capsys.readouterr().err
+
+
+def test_cli_bildschirm_mit_skalieren(vorlage, tmp_path):
+    ziel = tmp_path / "aus.png"
+    code = pk.main(
+        [str(vorlage), "--profil", "cga:4", "--breite", "40", "--bildschirm",
+         "--skalieren", "8", "-o", str(ziel)]
+    )  # fmt: skip
+    assert code == 0
+    # Pixelform 5 : 6, mindestens 8 → Faktoren 10 × 12
+    assert pk.bild_laden(ziel).shape[:2] == (25 * 12, 40 * 10)
+
+
+def test_cli_profil_mit_auto(tmp_path):
+    sprite = np.zeros((8, 8, 4), np.uint8)
+    sprite[::2, ::2] = (255, 255, 255, 255)
+    sprite[1::2, 1::2] = (0, 0, 0, 255)
+    sprite[::2, 1::2] = (255, 0, 0, 255)
+    sprite[1::2, ::2] = (0, 0, 255, 255)
+    vorlage = tmp_path / "sprite.png"
+    pk.png_speichern(pk.vergroessern(sprite, 8), vorlage)
+    ziel = tmp_path / "aus.png"
+    assert pk.main([str(vorlage), "--profil", "mac", "--auto", "-o", str(ziel)]) == 0
+    ergebnis = pk.bild_laden(ziel)
+    assert ergebnis.shape[:2] == (8, 8)
+    assert _farben(ergebnis) <= {(0, 0, 0), (255, 255, 255)}
