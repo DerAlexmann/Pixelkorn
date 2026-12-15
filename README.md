@@ -97,6 +97,12 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   einfügen.
 - **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
   Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
+- **Systemprofil**: Die Karte unter „Vorlage“ wählt ein System und seinen Modus. Pixelkorn
+  passt das Bild dann in dessen Auflösung ein („Ins Systemprofil einpassen“ unter Raster; Breite,
+  Höhe oder Blockgröße rechnen kleiner) und nimmt die Farben des Systems – die Karte „Farben“ ist
+  solange gesperrt. Beim Speichern macht „Wie auf dem Bildschirm“ nicht quadratische Pixel so
+  breit und hoch, wie das System sie zeigte. Eigene Profile (`docs/profile.md`) liegen als
+  JSON-Dateien im Ordner `profile` neben `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
 - **Rückgängig**: Strg+Z oder ↶ nimmt die letzte Änderung an den Einstellungen zurück, Strg+Y oder
   ↷ stellt sie wieder her, bis zu 200 Schritte. Ein gezogener Regler zählt als ein Schritt.
   „Alles zurücksetzen“ stellt alle Einstellungen auf die Vorgaben und lässt sich ebenfalls
@@ -132,7 +138,8 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   er nach zehn Sekunden von selbst.
 
 Einstellungen und Fenstergröße stehen in `pixelkorn.json` neben dem Programm; ist der Ordner
-schreibgeschützt, im Benutzerordner. Erst beim ersten unerwarteten Fehler entsteht dort auch
+schreibgeschützt, im Benutzerordner. Ältere Fassungen von Pixelkorn übergehen die Einstellungen
+neuerer Fassungen, die sie nicht kennen. Erst beim ersten unerwarteten Fehler entsteht dort auch
 `pixelkorn_fehler.log`.
 
 ## Datenschutz

@@ -1,5 +1,6 @@
 """Logik der Oberfläche, die ohne Fenster prüfbar ist."""
 
+import dataclasses
 import io
 import json
 import logging
@@ -886,3 +887,284 @@ def test_dithering_vorgabe_aus_und_staerke_dann_ungeprueft(ui_modul):
         "dithering": "atkinson",
         "dither_staerke": 0,
     }
+
+
+# ----------------------------------------------------------------- Systemprofile
+
+
+def test_werte_bereinigen_mit_profil(ui_modul):
+    roh = {"profil": "cga", "profil_modus": 7, "raster_modus": "einpassen", "bildschirm": True}
+    werte = ui_modul.werte_bereinigen(roh)
+    assert {k: werte[k] for k in roh} == roh
+
+
+@pytest.mark.parametrize(
+    ("name", "wert"),
+    [
+        ("profil", None),
+        ("profil", 3),
+        ("profil_modus", 0),
+        ("profil_modus", pk.MAX_PROFIL_MODI + 1),
+        ("profil_modus", "1"),
+        ("profil_modus", True),
+        ("bildschirm", 1),
+    ],
+)
+def test_werte_bereinigen_ersetzt_ungueltiges_profil(ui_modul, name, wert):
+    assert ui_modul.werte_bereinigen({name: wert})[name] == ui_modul.VORGABEN[name]
+
+
+def test_einstellungen_aus_mit_profil(ui_modul):
+    werte = _werte(
+        ui_modul, profil="cga", profil_modus=4, raster_modus="einpassen", farben_modus="palette"
+    )
+    e = ui_modul.einstellungen_aus(werte, None, pk.EINGEBAUTE_PROFILE)
+    assert e.modus is pk.profil_finden("cga:4")[1]
+    # Ohne Rasterangabe passt der Kern ins Profil ein; die Farbwahl der Karte zählt nicht.
+    assert (e.ziel_breite, e.ziel_hoehe, e.block, e.automatisch) == (None, None, None, False)
+    assert e.palette is None
+
+
+def test_einstellungen_aus_profil_mit_raster(ui_modul):
+    werte = _werte(ui_modul, profil="ega", profil_modus=3, raster_modus="breite", breite="100")
+    e = ui_modul.einstellungen_aus(werte, None, pk.EINGEBAUTE_PROFILE)
+    assert (e.modus.breite, e.modus.hoehe, e.ziel_breite) == (640, 350, 100)
+
+
+@pytest.mark.parametrize(
+    ("aenderungen", "deutsch", "englisch"),
+    [
+        ({"profil": "c64"}, "Systemprofil „c64“ gibt es nicht", "System profile “c64” does not"),
+        ({"profil": "cga", "profil_modus": 8}, "Modus: bitte eine ganze Zahl von 1 bis 7", "Mode:"),
+        ({"profil": "cga", "profil_modus": None}, "Modus: bitte", "Mode: please"),
+        ({"raster_modus": "einpassen"}, "Einpassen: bitte erst ein", "Fit: please choose"),
+        ({"profil": None}, "Eine Einstellung ließ sich nicht", "A setting could not"),
+    ],
+)
+def test_einstellungen_aus_meldet_profilfehler(ui_modul, aenderungen, deutsch, englisch):
+    with pytest.raises(pk.PixelkornFehler) as info:
+        ui_modul.einstellungen_aus(_werte(ui_modul, **aenderungen), None, pk.EINGEBAUTE_PROFILE)
+    assert info.value.text("de").startswith(deutsch)
+    assert info.value.text("en").startswith(englisch)
+
+
+def _profil_datei(pfad, **mehr):
+    inhalt = {
+        "format": 1,
+        "name": "Eigen",
+        "modi": [{"breite": 16, "hoehe": 16, "palette": ["#000000", "#ffffff"]}],
+    }
+    inhalt.update(mehr)
+    pfad.write_text(json.dumps(inhalt), encoding="utf-8")
+    return pfad
+
+
+def test_profile_sammeln_ohne_ordner(ui_modul, tmp_path):
+    profile, fehler = ui_modul.profile_sammeln(tmp_path / "fehlt")
+    assert profile == list(pk.EINGEBAUTE_PROFILE) and fehler == []
+
+
+def test_profile_sammeln_meldet_kaputte_und_doppelte(ui_modul, tmp_path, caplog):
+    # Großbuchstaben zuerst wäre die reine Zeichenfolge: sortiert wird ohne Groß/klein.
+    _profil_datei(tmp_path / "Zwei.json", name="Zwei")
+    _profil_datei(tmp_path / "eins.json")
+    _profil_datei(tmp_path / "cga.json")
+    (tmp_path / "kaputt.json").write_text("{", encoding="utf-8")
+    (tmp_path / "notiz.txt").write_text("kein Profil", encoding="utf-8")
+    (tmp_path / "ordner.json").mkdir()
+    with caplog.at_level(logging.ERROR):
+        profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    eigene = profile[len(pk.EINGEBAUTE_PROFILE) :]
+    assert [p.kennung for p in eigene] == ["eins", "zwei"]
+    texte = [f.text("de") for f in fehler]
+    assert len(texte) == 2
+    assert texte[0].startswith("Profil cga.json: Den Namen „cga“ hat schon")
+    assert "kaputt.json" in texte[1]
+    assert "cga.json" in caplog.text and "kaputt.json" in caplog.text
+
+
+def test_profile_sammeln_gleiche_kennung_unter_eigenen(ui_modul, tmp_path, monkeypatch):
+    # Unter Windows können zwei Dateien nicht nur in Groß/klein abweichen; die Kennung
+    # aus dem Dateinamen wird deshalb hier vorgegeben.
+    echt = pk.profil_laden
+    monkeypatch.setattr(
+        pk, "profil_laden", lambda pfad: dataclasses.replace(echt(pfad), kennung="gleich")
+    )
+    _profil_datei(tmp_path / "a.json")
+    _profil_datei(tmp_path / "b.json")
+    profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    assert [p.kennung for p in profile[len(pk.EINGEBAUTE_PROFILE) :]] == ["gleich"]
+    assert len(fehler) == 1 and "b.json" in fehler[0].text("de")
+
+
+def test_profile_sammeln_begrenzt_die_zahl(ui_modul, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui_modul, "MAX_EIGENE_PROFILE", 2)
+    for name in "abc":
+        _profil_datei(tmp_path / f"{name}.json")
+    profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    assert [p.kennung for p in profile[len(pk.EINGEBAUTE_PROFILE) :]] == ["a", "b"]
+    assert [f.text("en") for f in fehler] == [
+        "The “profile” folder holds more than 2 profiles; the rest are missing from the list."
+    ]
+
+
+def test_rechnen_merkt_die_pixelform(ui_modul):
+    e = pk.Einstellungen(ziel_breite=8, modus=pk.profil_finden("cga:4")[1])
+    bild = np.full((16, 16, 4), 255, np.uint8)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(bild, e))
+    assert ergebnis.pixelform == (5, 6)
+    ohne = ui_modul.rechnen(ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=8)))
+    assert ohne.pixelform is None
+
+
+def test_profil_mit_auto_rechnet_hoechstens_den_modus(ui_modul):
+    werte = _werte(ui_modul, profil="cga", profil_modus=1, raster_modus="auto")
+    e = ui_modul.einstellungen_aus(werte, None, pk.EINGEBAUTE_PROFILE)
+    assert e.automatisch and e.modus is not None
+    # Ein erkanntes Raster größer als der Modus wird gemeldet, nicht still beschnitten.
+    # Zufällige 3-px-Blöcke: deutlich erkennbar 400 × 300 Zellen.
+    zellen = np.random.default_rng(5).integers(0, 256, (300, 400, 4), dtype=np.uint8)
+    zellen[..., 3] = 255
+    bild = np.repeat(np.repeat(zellen, 3, axis=0), 3, axis=1)
+    with pytest.raises(pk.PixelkornFehler) as info:
+        ui_modul.rechnen(ui_modul.Auftrag(bild, e))
+    assert "der Modus zeigt höchstens 320 × 200" in info.value.text("de")
+
+
+def test_profile_sammeln_ordner_ist_eine_datei(ui_modul, tmp_path, caplog):
+    datei = tmp_path / "profile"
+    datei.write_text("kein Ordner", encoding="utf-8")
+    with caplog.at_level(logging.ERROR):
+        profile, fehler = ui_modul.profile_sammeln(datei)
+    assert profile == list(pk.EINGEBAUTE_PROFILE)
+    assert len(fehler) == 1 and "Profilordner" in caplog.text
+    assert fehler[0].text("de").startswith("Der Ordner „profile“ für eigene Profile ließ")
+    assert fehler[0].text("en").startswith("The folder “profile” for your own profiles")
+
+
+def test_profile_sammeln_nimmt_json_in_jeder_schreibweise(ui_modul, tmp_path):
+    _profil_datei(tmp_path / "Gross.JSON")
+    profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    assert [p.kennung for p in profile[len(pk.EINGEBAUTE_PROFILE) :]] == ["gross"]
+    assert fehler == []
+
+
+def test_config_tief_verschachtelt_oder_riesig(ui, caplog, monkeypatch):
+    datei = ui.app_ordner() / ui.CONFIG_NAME
+    datei.write_text("[" * 200_000, encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert ui.config_laden() == {}
+    assert "Einstellungen nicht lesbar" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(ui, "MAX_CONFIG", 10)
+    datei.write_text('{"sprache": "en"}', encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert ui.config_laden() == {}
+    assert "größer als 10 Bytes" in caplog.text
+    monkeypatch.setattr(ui, "MAX_CONFIG", 17)
+    assert ui.config_laden() == {"sprache": "en"}
+
+
+@pytest.mark.parametrize(
+    "wert",
+    ["x" * 256, "cga\n", "a\x00b", "\x7f", "a\x85b", "a\u2028b", "a\u2029b", "a\u202eb", "\ud800"],
+)
+def test_werte_bereinigen_verwirft_seltsame_profilnamen(ui_modul, wert):
+    assert ui_modul.werte_bereinigen({"profil": wert})["profil"] == ""
+
+
+def test_werte_bereinigen_laesst_lange_dateinamen(ui_modul):
+    assert ui_modul.werte_bereinigen({"profil": "ä" * 255})["profil"] == "ä" * 255
+
+
+def test_profile_sammeln_liest_den_ordner_nur_begrenzt(ui_modul, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui_modul, "MAX_ORDNER_EINTRAEGE", 3)
+    for name in "abcd":
+        (tmp_path / f"{name}.txt").write_text("", encoding="utf-8")
+    _profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    assert [f.text("de") for f in fehler] == [
+        "Im Ordner „profile“ liegen mehr als 3 Einträge; gelesen wurden nur 3."
+    ]
+    (tmp_path / "d.txt").unlink()
+    assert ui_modul.profile_sammeln(tmp_path)[1] == []
+
+
+def test_profile_sammeln_nennt_versteckte_txt_endung(ui_modul, tmp_path):
+    for name in ("mein", "b", "C", "d"):
+        _profil_datei(tmp_path / f"{name}.json.txt")
+    (tmp_path / "A.JSON.TXT").write_text("", encoding="utf-8")
+    (tmp_path / "notiz.txt").write_text("", encoding="utf-8")
+    (tmp_path / "alt.json.bak").write_text("", encoding="utf-8")
+    profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    assert profile == list(pk.EINGEBAUTE_PROFILE)
+    assert [f.text("en") for f in fehler] == [
+        "Profiles must end in .json, please rename: A.JSON.TXT, b.json.txt, C.json.txt …"
+    ]
+    for name in ("mein", "A"):
+        next(tmp_path.glob(f"{name}.*")).unlink()
+    assert [f.text("de") for f in ui_modul.profile_sammeln(tmp_path)[1]] == [
+        "Profile müssen auf .json enden, bitte umbenennen: b.json.txt, C.json.txt, d.json.txt"
+    ]
+
+
+def test_profile_sammeln_zeigt_dateinamen_ohne_steuerzeichen(ui_modul, tmp_path):
+    (tmp_path / "x\u202etxt.json").write_text("[", encoding="utf-8")
+    _profil_datei(tmp_path / "ok\u2028.json.txt")
+    _profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    texte = [f.text("de") for f in fehler]
+    assert texte[0].endswith("ok?.json.txt")
+    assert texte[1].startswith("Profil x?txt.json: kein gültiges JSON")
+
+
+def test_profile_sammeln_kennungsmeldung_ohne_steuerzeichen(ui_modul, tmp_path, monkeypatch):
+    echt = pk.profil_laden
+    monkeypatch.setattr(
+        # Die Datei b\u2028.json selbst lehnte profil_laden ab; geprüft wird nur die Meldung.
+        pk,
+        "profil_laden",
+        lambda pfad: dataclasses.replace(echt(tmp_path / "a.json"), kennung="gl\u202eeich"),
+    )
+    _profil_datei(tmp_path / "a.json")
+    _profil_datei(tmp_path / "b\u2028.json")
+    _profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    for sprache in ("de", "en"):
+        meldung = fehler[0].text(sprache)
+        assert "b?.json" in meldung and "gl?eich" in meldung and not pk.hat_steuerzeichen(meldung)
+
+
+def test_profile_sammeln_ordnermeldung_ohne_steuerzeichen(ui_modul, tmp_path):
+    datei = tmp_path / "pro\u202efile"
+    datei.write_text("kein Ordner", encoding="utf-8")
+    _profile, fehler = ui_modul.profile_sammeln(datei)
+    for sprache in ("de", "en"):
+        meldung = fehler[0].text(sprache)
+        # Den Grund (OSError) maskiert Python selbst; den Ordnernamen ersetzt lesbar().
+        assert "pro?file" in meldung and not pk.hat_steuerzeichen(meldung)
+
+
+def test_ordner_voll_laedt_trotzdem_die_gelesenen_profile(ui_modul, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui_modul, "MAX_ORDNER_EINTRAEGE", 3)
+    for name in "ab":
+        _profil_datei(tmp_path / f"{name}.json")
+    for name in "xyz":
+        (tmp_path / f"{name}.txt").write_text("", encoding="utf-8")
+    profile, fehler = ui_modul.profile_sammeln(tmp_path)
+    eigene = len(profile) - len(pk.EINGEBAUTE_PROFILE)
+    assert 0 <= eigene <= 2 and len(fehler) == 1
+    assert "mehr als 3 Einträge" in fehler[0].text("de")
+
+
+@pytest.mark.parametrize(
+    "inhalt",
+    ["[" * 100_000 + "]" * 100_000, b"\xff\xfe{}"],
+    ids=["tief_aber_gueltig", "kein_utf8"],
+)
+def test_config_tief_oder_falsch_kodiert(ui, caplog, inhalt):
+    datei = ui.app_ordner() / ui.CONFIG_NAME
+    if isinstance(inhalt, bytes):
+        datei.write_bytes(inhalt)
+    else:
+        datei.write_text(inhalt, encoding="utf-8")
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        assert ui.config_laden() == {}
+    assert "Einstellungen nicht lesbar" in caplog.text

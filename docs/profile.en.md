@@ -115,13 +115,16 @@ A custom profile is a JSON file in UTF-8, at most 256 KB:
 | `name` | Name of the system. |
 | `herkunft` | Where the values come from (optional). Text or `{"de": …, "en": …}`. |
 | `modi` | 1 to 64 modes. |
-| `name` (mode) | Name of the mode, text or `{"de": …, "en": …}`; without it the mode is called “Modus N”. |
+| `name` (mode) | Name of the mode, text or `{"de": …, "en": …}`; without it the mode is called “Mode N” (in German “Modus N”). |
 | `breite`, `hoehe` | Resolution, each 1 to 4096. |
 | `pixelform` | Width : height of a screen pixel, each 1 to 16; square if missing. |
 | `palette` | Fixed colours `#RRGGBB`, up to 256, all usable at once. |
 | `farbraum` | Colours the mode can show, `#RRGGBB`, up to 4096; plus `gleichzeitig`. |
 | `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |
 | `gleichzeitig` | How many colours at once, 1 to 256; only with `farbraum` or `bits`. |
+
+Names and origin are at most 100 characters long and contain no control characters such as
+line breaks.
 
 Pixelkorn rejects any other key with a message, so that a typo such as `pixelfrom` does
 not silently lead to square pixels. Duplicate colours in `farbraum` count once. After saving,
@@ -135,3 +138,9 @@ On the command line, a custom profile is given by its path, the mode after a col
 ```powershell
 py -3 pixelkern.py photo.jpg --profil my_system.json:2
 ```
+
+In the interface, custom profiles appear when their files are in the `profile` folder next to
+`pixelkorn.json`, at most 100. The identifier is the file name without `.json`, in lower case,
+at most 255 characters and without control characters; if a file is accidentally called
+`….json.txt`, Pixelkorn points it out. A file whose identifier is already taken (including by a
+built-in profile such as `cga`) is reported at start-up and skipped, just like a faulty one.

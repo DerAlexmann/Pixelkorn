@@ -116,13 +116,15 @@ Ein eigenes Profil ist eine JSON-Datei in UTF-8, höchstens 256 KB groß:
 | `name` | Name des Systems. |
 | `herkunft` | Woher die Werte stammen (freiwillig). Text oder `{"de": …, "en": …}`. |
 | `modi` | 1 bis 64 Modi. |
-| `name` (Modus) | Name des Modus, Text oder `{"de": …, "en": …}`; fehlt er, heißt der Modus „Modus N“. |
+| `name` (Modus) | Name des Modus, Text oder `{"de": …, "en": …}`; fehlt er, heißt der Modus „Modus N“ (englisch „Mode N“). |
 | `breite`, `hoehe` | Auflösung, je 1 bis 4096. |
 | `pixelform` | Breite : Höhe eines Bildschirmpixels, je 1 bis 16; ohne Angabe quadratisch. |
 | `palette` | Feste Farben `#RRGGBB`, bis 256, alle gleichzeitig nutzbar. |
 | `farbraum` | Darstellbare Farben `#RRGGBB`, bis 4096; dazu `gleichzeitig`. |
 | `bits` | Farbtiefe je Kanal `[r, g, b]`, je 1 bis 8; dazu `gleichzeitig`. |
 | `gleichzeitig` | Wie viele Farben auf einmal, 1 bis 256; nur mit `farbraum` oder `bits`. |
+
+Namen und Herkunft sind höchstens 100 Zeichen lang und ohne Steuerzeichen wie Zeilenumbrüche.
 
 Andere Schlüssel lehnt Pixelkorn mit einer Meldung ab, damit ein Tippfehler wie
 `pixelfrom` nicht still zu quadratischen Pixeln führt. Doppelte Farben im `farbraum`
@@ -138,3 +140,10 @@ Doppelpunkt:
 ```powershell
 py -3 pixelkern.py foto.jpg --profil mein_system.json:2
 ```
+
+In der Oberfläche erscheinen eigene Profile, wenn ihre Dateien im Ordner `profile` neben
+`pixelkorn.json` liegen, höchstens 100. Die Kennung ist der Dateiname ohne `.json`, klein
+geschrieben, höchstens 255 Zeichen und ohne Steuerzeichen; heißt eine Datei versehentlich
+`….json.txt`, weist Pixelkorn darauf hin. Eine Datei, deren Kennung schon vergeben ist (auch an
+ein eingebautes Profil wie `cga`), wird ebenso wie eine fehlerhafte beim Start gemeldet und
+übergangen.

@@ -97,6 +97,12 @@ The window tests need a display and are skipped without one. Setting the environ
   with Ctrl+V.
 - **Adjust**: the cards on the left follow the processing chain. After every change Pixelkorn
   recalculates in the background; the window stays responsive.
+- **System profile**: the card below "Source" picks a system and its mode. Pixelkorn then fits
+  the image into its resolution ("Fit to system profile" under Grid; width, height or block size
+  compute smaller) and takes the system's colours – the "Colours" card is locked meanwhile. When
+  saving, "As on screen" makes non-square pixels as wide and tall as the system showed them. Your
+  own profiles (`docs/profile.en.md`) are JSON files in the `profile` folder next to
+  `pixelkorn.json`; Pixelkorn names faulty ones at start-up.
 - **Undo**: Ctrl+Z or ↶ takes back the last change to the settings, Ctrl+Y or ↷ restores it, up
   to 200 steps. A dragged slider counts as one step. "Reset all" sets every setting back to its
   default and can be undone as well. A new image starts a new history.
@@ -129,7 +135,8 @@ The window tests need a display and are skipped without one. Setting the environ
   seconds.
 
 Settings and window size are kept in `pixelkorn.json` next to the program, or in your user
-folder if the program folder is read-only. `pixelkorn_fehler.log` is only created there when
+folder if the program folder is read-only. Older versions of Pixelkorn skip settings of newer
+versions that they do not know. `pixelkorn_fehler.log` is only created there when
 the first unexpected error occurs.
 
 ## Privacy

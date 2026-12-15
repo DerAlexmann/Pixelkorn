@@ -19,6 +19,7 @@ import os
 import re
 import struct
 import sys
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -234,11 +235,47 @@ def raster_aus_blockgroesse(
             f"Die Blockgröße muss eine endliche Zahl ab 1 sein, nicht {block}.",
             f"The block size must be a finite number of at least 1, not {block}.",
         )
-    block_hoehe = block * pixelform[1] / pixelform[0]
+    a, b = pixelform
+    block_hoehe = block * b / a
+    if block_hoehe < 1:
+        # Bei sehr breiten Pixeln wäre ein schmaler Block weniger als ein Pixel hoch.
+        # Aufgerundet: Wer genau die genannte Zahl eingibt, soll nicht dieselbe Meldung sehen.
+        mindestens = f"{math.ceil(a / b * 100) / 100:g}"
+        raise PixelkornFehler(
+            f"Bei der Pixelform {a} : {b} muss ein Block mindestens {mindestens} Pixel breit "
+            "sein, sonst wäre er weniger als ein Pixel hoch.",
+            f"With the pixel shape {a} : {b} a block must be at least {mindestens} pixels "
+            "wide, otherwise it would be less than one pixel tall.",
+        )
     return Raster(
         _kanten(breite, max(1, round(breite / block))),
         _kanten(hoehe, max(1, round(hoehe / block_hoehe))),
     )
+
+
+# Steuer-, Format- und Umbruchzeichen: Sie brechen oder verdrehen Log- und Anzeigezeilen.
+_UNSICHTBAR = ("Cc", "Cf", "Cs", "Zl", "Zp")
+
+
+def hat_steuerzeichen(text: str) -> bool:
+    return any(unicodedata.category(z) in _UNSICHTBAR for z in text)
+
+
+def lesbar(text: str) -> str:
+    """Text aus fremder Quelle (etwa ein Dateiname) für Meldungen: Steuerzeichen
+    werden zu „?“."""
+    return "".join("?" if unicodedata.category(z) in _UNSICHTBAR else z for z in text)
+
+
+def begrenzt_lesen(pfad: Path, grenze: int) -> bytes | None:
+    """Höchstens ``grenze`` Bytes einer Datei; None, wenn sie größer ist.
+
+    Die Grenze gilt beim Lesen selbst: Zwischen einer Größenprüfung und dem Lesen kann
+    die Datei wachsen oder ausgetauscht werden.
+    """
+    with pfad.open("rb") as datei:
+        daten = datei.read(grenze + 1)
+    return None if len(daten) > grenze else daten
 
 
 def _pruefe_raster(bild: np.ndarray, raster: Raster) -> None:
@@ -1173,7 +1210,12 @@ def palette_laden(pfad: str | Path) -> Palette:
                 f"Palettendatei zu groß ({groesse} Bytes): {pfad}",
                 f"Palette file too large ({groesse} bytes): {pfad}",
             )
-        daten = pfad.read_bytes()
+        daten = begrenzt_lesen(pfad, MAX_PALETTENDATEI)
+        if daten is None:
+            raise PixelkornFehler(
+                f"Palettendatei zu groß (über {MAX_PALETTENDATEI} Bytes): {pfad}",
+                f"Palette file too large (over {MAX_PALETTENDATEI} bytes): {pfad}",
+            )
     except FileNotFoundError as fehler:
         raise PixelkornFehler(
             f"Datei nicht gefunden: {pfad}", f"File not found: {pfad}"
@@ -1390,6 +1432,7 @@ def _ase_schreiben(palette: Palette) -> bytes:
 PROFIL_FORMAT = 1
 MAX_PROFILDATEI = 256 * 1024
 MAX_PROFIL_MODI = 64
+MAX_KENNUNG = 255
 MAX_FARBRAUM = 4096
 MAX_PIXELFORM = 16
 MAX_NAME = 100
@@ -1829,7 +1872,8 @@ EINGEBAUTE_PROFILE = _eingebaute_profile()
 
 
 def _profilfehler(pfad: Path, de: str, en: str) -> PixelkornFehler:
-    return PixelkornFehler(f"Profil {pfad.name}: {de}", f"Profile {pfad.name}: {en}")
+    name = lesbar(pfad.name)
+    return PixelkornFehler(f"Profil {name}: {de}", f"Profile {name}: {en}")
 
 
 def _farbliste(werte: object) -> np.ndarray:
@@ -1865,6 +1909,9 @@ def _name(wert: object, feld: str) -> tuple[str, str]:
         de = en = wert
     if not all(isinstance(x, str) and x.strip() for x in (de, en)):
         raise ValueError(f"{feld} fehlt oder ist kein Text")
+    # Steuerzeichen (Zeilenumbruch, Richtungswechsel) verfälschten Log und Anzeige.
+    if hat_steuerzeichen(de + en):
+        raise ValueError(f"{feld} enthält Steuerzeichen")
     if max(len(de), len(en)) > MAX_NAME:
         raise ValueError(f"{feld} ist länger als {MAX_NAME} Zeichen")
     return de.strip(), en.strip()
@@ -1887,7 +1934,8 @@ def _modus_aus_json(daten: object, nummer: int) -> Modus:
     if not isinstance(daten, dict):
         raise ValueError(f"Modus {nummer} ist kein Objekt")
     _schluessel_pruefen(daten, _MODUS_SCHLUESSEL, f"Modus {nummer}")
-    name, name_en = _name(daten.get("name", f"Modus {nummer}"), f"Name von Modus {nummer}")
+    vorgabe = {"de": f"Modus {nummer}", "en": f"Mode {nummer}"}
+    name, name_en = _name(daten.get("name", vorgabe), f"Name von Modus {nummer}")
     breite = _zahl(daten.get("breite"), "breite")
     hoehe = _zahl(daten.get("hoehe"), "hoehe")
     pixelform = (
@@ -1919,18 +1967,26 @@ def profil_laden(pfad: str | Path) -> Profil:
             raise _profilfehler(
                 pfad, f"Datei zu groß ({groesse} Bytes).", f"file too large ({groesse} bytes)."
             )
-        daten = json.loads(pfad.read_bytes().decode("utf-8"))
+        roh = begrenzt_lesen(pfad, MAX_PROFILDATEI)
+        if roh is None:
+            raise _profilfehler(
+                pfad,
+                f"Datei zu groß (über {MAX_PROFILDATEI} Bytes).",
+                f"file too large (over {MAX_PROFILDATEI} bytes).",
+            )
+        daten = json.loads(roh.decode("utf-8"))
     except FileNotFoundError as fehler:
-        raise PixelkornFehler(
-            f"Datei nicht gefunden: {pfad}", f"File not found: {pfad}"
-        ) from fehler
+        ort = lesbar(str(pfad))
+        raise PixelkornFehler(f"Datei nicht gefunden: {ort}", f"File not found: {ort}") from fehler
     except OSError as fehler:
+        grund = lesbar(str(fehler))
         raise _profilfehler(
-            pfad, f"nicht lesbar ({fehler}).", f"not readable ({fehler})."
+            pfad, f"nicht lesbar ({grund}).", f"not readable ({grund})."
         ) from fehler
     except (ValueError, UnicodeDecodeError, RecursionError) as fehler:
+        grund = lesbar(str(fehler))
         raise _profilfehler(
-            pfad, f"kein gültiges JSON ({fehler}).", f"no valid JSON ({fehler})."
+            pfad, f"kein gültiges JSON ({grund}).", f"no valid JSON ({grund})."
         ) from fehler
     version = daten.get("format") if isinstance(daten, dict) else None
     if type(version) is int and version > PROFIL_FORMAT:
@@ -1957,10 +2013,20 @@ def profil_laden(pfad: str | Path) -> Profil:
     except ValueError as fehler:
         raise _profilfehler(pfad, f"{fehler}.", f"{fehler}.") from fehler
     except PixelkornFehler as fehler:
+        name_datei = lesbar(pfad.name)
         raise PixelkornFehler(
-            f"Profil {pfad.name}: {fehler}", f"Profile {pfad.name}: {fehler.englisch}"
+            f"Profil {name_datei}: {fehler}", f"Profile {name_datei}: {fehler.englisch}"
         ) from fehler
-    return Profil(pfad.stem.lower(), name, name_en, herkunft, herkunft_en, modi)
+    kennung = pfad.stem.lower()
+    # Die Oberfläche merkt sich die Kennung; was sie nicht speichern dürfte, wird hier gemeldet.
+    if len(kennung) > MAX_KENNUNG or hat_steuerzeichen(kennung):
+        raise _profilfehler(
+            pfad,
+            f"Der Dateiname ist zu lang (über {MAX_KENNUNG} Zeichen) oder enthält Steuerzeichen.",
+            f"the file name is too long (over {MAX_KENNUNG} characters) or contains control "
+            "characters.",
+        )
+    return Profil(kennung, name, name_en, herkunft, herkunft_en, modi)
 
 
 def profil_finden(angabe: str) -> tuple[Profil, Modus]:

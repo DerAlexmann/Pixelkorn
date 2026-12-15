@@ -824,8 +824,8 @@ def test_unlesbarer_regler_wird_gemeldet_statt_still_ersetzt(
 def test_erkanntes_raster_gilt_fuer_den_seed_des_auftrags(app, ui, monkeypatch, vorlage_pfad):
     original = ui.einstellungen_aus
 
-    def mit_seed(werte, palette):
-        e = original(werte, palette)
+    def mit_seed(werte, palette, profile=()):
+        e = original(werte, palette, profile)
         e.seed = 7
         return e
 
@@ -1185,8 +1185,19 @@ def test_taste_i_schaltet_und_esc_beendet(app, vorlage_pfad):
     assert app.pipette.get()
 
 
+def _einblenden(app, klasse):
+    """Rollt die Spalte zum ersten Feld der Klasse; die Karten oben können es verdecken."""
+    spalte = app._rollspalte
+    app.root.update()
+    feld = next(w for w in _alle(spalte) if w.winfo_class() == klasse)
+    karten = spalte.winfo_children()[0]
+    spalte.yview_moveto((feld.winfo_rooty() - karten.winfo_rooty()) / karten.winfo_height())
+    app.root.update()
+    return _sichtbar(app, klasse)
+
+
 def test_i_im_zahlfeld_bleibt_ein_buchstabe(app):
-    feld = _sichtbar(app, "TSpinbox")
+    feld = _einblenden(app, "TSpinbox")
     _taste(app, feld, "<KeyPress-i>")
     assert not app.pipette.get()
 
@@ -2396,3 +2407,219 @@ def test_alles_zuruecksetzen_stellt_dithering_ab(app, schnell):
     app.alles_zuruecksetzen()
     assert (app.vars["dithering"].get(), app._ganz(app.vars["dither_staerke"])) == ("aus", 100)
     assert app.dither_wahl.get() == "Aus" and app.dither_schieber.instate(["disabled"])
+
+
+# ----------------------------------------------------------------- Systemprofile
+
+
+def _profil_index(app, kennung):
+    return next(i for i, p in enumerate(app.profile) if p.kennung == kennung) + 1
+
+
+def _gesperrt(widget):
+    if isinstance(widget, tk.Button):
+        return str(widget.cget("state")) == "disabled"
+    return widget.instate(["disabled"])
+
+
+def test_ohne_profil_ist_die_karte_neutral(app):
+    assert app.profil_wahl.get() == "Keins – freie Wahl"
+    assert app.modus_wahl.get() == "" and _gesperrt(app.modus_wahl)
+    assert app.profil_label.cget("text").startswith("Ohne Profil gelten")
+    assert not any(_gesperrt(w) for w in app._farben_steuer)
+    assert _gesperrt(app.einpassen_wahl) and _gesperrt(app.bildschirm_haken)
+
+
+def test_profil_waehlen_passt_ein_und_sperrt_die_farben(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._profil_gewaehlt(_profil_index(app, "ega"))
+    app._modus_gewaehlt(2)
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    assert (app.vars["profil"].get(), app.vars["profil_modus"].get()) == ("cga", 1)
+    assert app.vars["raster_modus"].get() == "einpassen"
+    assert app.profil_wahl.get() == "IBM CGA"
+    assert len(app.modus_wahl.cget("values")) == 7
+    assert app.modus_wahl.get() == "320 × 200, Palette 0 dunkel, 4 Farben"
+    assert app.profil_label.cget("text").startswith(
+        "Pixelform 5 : 6 (Breite : Höhe eines Bildschirmpixels)\nRGBI"
+    )
+    assert all(_gesperrt(w) for w in app._farben_steuer)
+    assert app.palette_label.cget("text") == "Die Farben kommen aus dem Systemprofil."
+    assert not _gesperrt(app.einpassen_wahl) and not _gesperrt(app.bildschirm_haken)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.pixelform == (5, 6))
+    farben = {tuple(f) for f in app.ergebnis.palette.tolist()}
+    assert farben <= {tuple(f) for f in pk.profil_finden("cga:1")[1].palette.tolist()}
+
+    app._modus_gewaehlt(6)
+    assert app.vars["profil_modus"].get() == 7
+    assert app.modus_wahl.get() == "640 × 200, 2 Farben"
+    assert app.profil_label.cget("text").startswith("Pixelform 5 : 12 ")
+
+    app._profil_gewaehlt(0)
+    assert app.vars["profil"].get() == "" and app.vars["raster_modus"].get() == "breite"
+    assert not any(_gesperrt(w) for w in app._farben_steuer)
+    assert app.palette_label.cget("text") == app.t("keine_palette")
+
+
+def test_profilkarte_folgt_der_sprache(app):
+    app._profil_gewaehlt(_profil_index(app, "atari-st"))
+    app._sprache_setzen("en")
+    assert app.profil_wahl.get() == "Atari ST"
+    assert app.modus_wahl.get() == "320 × 200, 16 of 512 colours"
+    assert app.profil_label.cget("text").startswith("Pixel shape 5 : 6 (width : height")
+    assert app.palette_label.cget("text") == "The colours come from the system profile."
+
+
+def test_lange_modusnamen_verbreitern_die_spalte_nicht(app):
+    # Die Spalte misst beim Aufbau ihren breitesten Inhalt; ein gewähltes Profil mit
+    # langen Modusnamen darf sie dabei nicht aufziehen.
+    app._profil_gewaehlt(_profil_index(app, "amiga-aga"))
+    app._thema_setzen("dark")
+    assert app.modus_wahl.get().startswith("320 × 256, 256 aus 16777216")
+    karten = app._rollspalte.winfo_children()[0]
+    karte = app.modus_wahl
+    while karte.master is not karten:
+        karte = karte.master
+    andere = max(k.winfo_reqwidth() for k in karten.winfo_children() if k is not karte)
+    assert karte.winfo_reqwidth() <= max(app._px(320), andere)
+
+
+def test_profil_lasst_sich_zuruecknehmen(app, schnell):
+    app._profil_gewaehlt(_profil_index(app, "ega"))
+    _gemerkt(app)
+    app.rueckgaengig()
+    assert app.vars["profil"].get() == "" and app.vars["raster_modus"].get() == "breite"
+    assert app.profil_wahl.get() == "Keins – freie Wahl"
+    assert not any(_gesperrt(w) for w in app._farben_steuer)
+    app.wiederholen()
+    assert app.profil_wahl.get() == "IBM EGA" and app.vars["raster_modus"].get() == "einpassen"
+
+
+def test_unbekanntes_profil_aus_den_einstellungen(app, vorlage_pfad):
+    app.vars["profil"].set("verschwunden")
+    assert app.profil_wahl.get() == "verschwunden (nicht gefunden)"
+    # Gerechnet wird damit nicht; die Farbkarte sagt, warum.
+    assert app.palette_label.cget("text").startswith("Systemprofil „verschwunden“ gibt es nicht")
+    app.laden(vorlage_pfad)
+    warten(app.root, lambda: fertig(app))
+    assert app.status == ("fehler", "Systemprofil „verschwunden“ gibt es nicht – bitte neu wählen.")
+
+
+def test_bild_speichern_wie_auf_dem_bildschirm(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    app.vars["raster_modus"].set("breite")
+    app.vars["breite"].set("4")
+    app.vars["skalieren"].set("1")
+    laden_und_warten(app, vorlage_pfad)
+    # 4 Spalten; Höhe 4 · 32 · 5 / (32 · 6) ≈ 3 Zeilen
+    assert app.ergebnis.bild.shape[:2] == (3, 4)
+    ziel = tmp_path / "schirm.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    for schirm, form in ((False, (3, 4)), (True, (18, 20))):
+        app.vars["bildschirm"].set(schirm)
+        assert app.bild_speichern(warten=True)
+        assert pk.bild_laden(ziel).shape[:2] == form
+
+
+def test_bildschirm_ohne_profil_bleibt_quadratisch(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    app.vars["bildschirm"].set(True)
+    app.vars["breite"].set("2")
+    app.vars["skalieren"].set("3")
+    laden_und_warten(app, vorlage_pfad)
+    ziel = tmp_path / "aus.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    assert app.bild_speichern(warten=True)
+    assert pk.bild_laden(ziel).shape[:2] == (6, 6)
+
+
+def test_eigene_profile_erscheinen_und_fehler_werden_gezeigt(ui, tk_wurzel, tmp_path):
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    (ordner / "mein.json").write_text(
+        '{"format": 1, "name": {"de": "Mein Rechner", "en": "My computer"},'
+        ' "modi": [{"breite": 8, "hoehe": 8, "bits": [1, 1, 1], "gleichzeitig": 4}]}',
+        encoding="utf-8",
+    )
+    (ordner / "kaputt.json").write_text("[", encoding="utf-8")
+    (ordner / "cga.json").write_text(
+        '{"format": 1, "name": "Doppelt", "modi": [{"breite": 8, "hoehe": 8, "bits": [1, 1, 1]}]}',
+        encoding="utf-8",
+    )
+    anwendung = ui.App(tk_wurzel, ablage_aktiv=False)
+    anwendung.sprache = "de"
+    anwendung._aufbauen()
+    assert anwendung.profile[-1].kennung == "mein"
+    assert anwendung.profil_wahl.cget("values")[-1] == "Mein Rechner"
+    # Beide Fehler stehen in der einen Statuszeile, keiner verdeckt den anderen.
+    assert anwendung.status[0] == "fehler"
+    assert "cga.json" in anwendung.status[1] and "kaputt.json" in anwendung.status[1]
+    anwendung._profil_gewaehlt(len(anwendung.profile))
+    assert anwendung.modus_wahl.get() == "Modus 1"
+    anwendung._sprache_setzen("en")
+    assert anwendung.profil_wahl.get() == "My computer"
+    assert anwendung.modus_wahl.get() == "Mode 1"
+    anwendung._sprache_setzen("de")
+    assert anwendung.profil_label.cget("text") == (
+        "Pixelform 1 : 1 (Breite : Höhe eines Bildschirmpixels)\n–"
+    )
+
+
+def test_modus_ausserhalb_des_profils_bittet_um_wahl(app, vorlage_pfad):
+    # Etwa ein gespeicherter Modus 5 bei einem eigenen Profil, das nur noch 2 Modi hat.
+    app.vars["profil"].set("cga")
+    app.vars["profil_modus"].set(9)
+    assert app.modus_wahl.get() == ""
+    assert app.profil_label.cget("text") == (
+        "Bitte einen Modus wählen – bis dahin rechnet Pixelkorn nicht."
+    )
+    assert all(_gesperrt(w) for w in app._farben_steuer)
+    app.laden(vorlage_pfad)
+    warten(app.root, lambda: fertig(app))
+    assert app.status[0] == "fehler" and app.status[1].startswith("Modus: bitte")
+
+
+def test_profil_zu_grosses_raster_wird_gemeldet(app, tmp_path):
+    gross = tmp_path / "gross.png"
+    Image.new("RGB", (400, 300), "teal").save(gross)
+    laden_und_warten(app, gross)
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    warten(app.root, lambda: fertig(app) and app.ergebnis.pixelform == (5, 6))
+    app.vars["raster_modus"].set("breite")
+    app.vars["breite"].set("400")
+    warten(app.root, lambda: app.status[0] == "fehler")
+    assert "der Modus zeigt höchstens 320 × 200" in app.status[1]
+
+
+def test_zuruecksetzen_hebt_das_profil_auf(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._profil_gewaehlt(_profil_index(app, "ega"))
+    app.vars["bildschirm"].set(True)
+    app.alles_zuruecksetzen()
+    assert app.vars["profil"].get() == "" and app.vars["raster_modus"].get() == "breite"
+    assert not app.vars["bildschirm"].get()
+    assert not any(_gesperrt(w) for w in app._farben_steuer)
+    assert _gesperrt(app.einpassen_wahl) and _gesperrt(app.bildschirm_haken)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.pixelform is None)
+    assert app.status[0] != "fehler"
+
+
+def test_bildschirm_schalter_rechnet_nicht_neu(app, vorlage_pfad, zaehler):
+    laden_und_warten(app, vorlage_pfad)
+    app.vars["bildschirm"].set(True)
+    ruhen(app.root, 0.6)
+    assert len(zaehler) == 1
+
+
+def test_zu_grosser_bildschirm_export_wird_gemeldet(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    app.vars["skalieren"].set("4")
+    app.vars["bildschirm"].set(True)
+    laden_und_warten(app, vorlage_pfad)
+    # Quadratisch gingen 4-fach noch durch, mit Pixelform 5 : 6 (5 × 6 je Pixel) nicht.
+    zeilen, spalten = app.ergebnis.bild.shape[:2]
+    monkeypatch.setattr(pk, "MAX_AUSGABE_PIXEL", zeilen * spalten * 16)
+    ziel = tmp_path / "riesig.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    assert not app.bild_speichern(warten=True)
+    assert not ziel.exists()
+    assert app.status[0] == "fehler" and "zu groß zum Speichern" in app.status[1]

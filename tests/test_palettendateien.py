@@ -1,5 +1,6 @@
 import struct
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -242,3 +243,17 @@ def test_256_farben_plus_umriss_meldet_sich_beim_speichern(tmp_path):
     with pytest.raises(pk.PixelkornFehler, match="Farbzahl senken"):
         pk.palette_speichern(pk.Palette(palette), tmp_path / "p.gpl")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_palette_waechst_nach_der_groessenpruefung(tmp_path, monkeypatch):
+    datei = tmp_path / "g.hex"
+    datei.write_text("000000\n111111\n")
+    monkeypatch.setattr(pk, "MAX_PALETTENDATEI", 10)
+    echt = type(datei).stat
+    monkeypatch.setattr(
+        type(datei),
+        "stat",
+        lambda self, **k: SimpleNamespace(st_size=1) if self == datei else echt(self, **k),
+    )
+    with pytest.raises(pk.PixelkornFehler, match="zu groß \\(über 10 Bytes\\)"):
+        pk.palette_laden(datei)

@@ -17,6 +17,7 @@ import json
 import locale
 import logging
 import math
+import os
 import queue
 import re
 import struct
@@ -24,7 +25,7 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import colorchooser, filedialog, ttk
@@ -38,6 +39,8 @@ import pixelkern as pk  # noqa: E402
 APP_NAME = pk.APP_NAME
 APP_VERSION = pk.APP_VERSION
 CONFIG_NAME = "pixelkorn.json"
+# Die Einstellungen sind wenige Kilobyte; mehr ist keine echte Einstellungsdatei.
+MAX_CONFIG = 1024 * 1024
 LOG_NAME = "pixelkorn_fehler.log"
 
 # Nach der letzten Reglerbewegung so lange warten, bevor gerechnet wird.
@@ -49,7 +52,7 @@ VERLAUF_RUHE_MS = 400
 # Nur hier hält eine gedrückte Maustaste den Schritt auf: Ziehen am Regler, Halten am
 # Pfeil des Zahlfelds. Andere Elemente melden ihr Loslassen nicht immer.
 ZIEHENDE_KLASSEN = ("TScale", "Scale", "TSpinbox", "Spinbox")
-NUR_SPEICHERN = ("skalieren", "indiziert")
+NUR_SPEICHERN = ("skalieren", "indiziert", "bildschirm")
 PUMPE_MS = 50
 # Längste Kante der Vorschaukopie des Originals. Darüber würde jedes Neuzeichnen
 # (Zoom, Fenstergröße, neues Ergebnis) das volle Bild verkleinern und die
@@ -155,8 +158,12 @@ def config_laden() -> dict:
     if not datei.exists():
         return {}
     try:
-        daten = json.loads(datei.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as fehler:
+        roh = pk.begrenzt_lesen(datei, MAX_CONFIG)
+        if roh is None:
+            raise ValueError(f"größer als {MAX_CONFIG} Bytes")
+        daten = json.loads(roh.decode("utf-8"))
+    # RecursionError: tief verschachteltes JSON darf den Start nicht verhindern.
+    except (OSError, ValueError, RecursionError) as fehler:
         log.error("Einstellungen nicht lesbar, es gelten die Vorgaben: %s", fehler)
         return {}
     if not isinstance(daten, dict):
@@ -259,6 +266,29 @@ TEXTE: dict[str, tuple[str, str]] = {
     "keine_vorlage": ("Noch keine Vorlage geladen.", "No source loaded yet."),
     "vorlage_info": ("{name}\n{breite} × {hoehe} Pixel", "{name}\n{breite} × {hoehe} pixels"),
     "zwischenablage": ("Zwischenablage", "Clipboard"),
+    "karte_profil": ("Systemprofil", "System profile"),
+    "profil_system": ("System", "System"),
+    "profil_modus": ("Modus", "Mode"),
+    "profil_keins": ("Keins – freie Wahl", "None – free choice"),
+    "profil_unbekannt": ("{name} (nicht gefunden)", "{name} (not found)"),
+    "profil_info": (
+        "Pixelform {a} : {b} (Breite : Höhe eines Bildschirmpixels)",
+        "Pixel shape {a} : {b} (width : height of a screen pixel)",
+    ),
+    "profil_modus_waehlen": (
+        "Bitte einen Modus wählen – bis dahin rechnet Pixelkorn nicht.",
+        "Please choose a mode – until then Pixelkorn does not compute.",
+    ),
+    "profil_ohne": (
+        "Ohne Profil gelten Raster und Farben, wie du sie unten einstellst.",
+        "Without a profile, grid and colours apply as you set them below.",
+    ),
+    "farben_vom_profil": (
+        "Die Farben kommen aus dem Systemprofil.",
+        "The colours come from the system profile.",
+    ),
+    "raster_einpassen": ("Ins Systemprofil einpassen", "Fit to system profile"),
+    "bildschirm": ("Wie auf dem Bildschirm", "As on screen"),
     "karte_vorbereiten": ("1  Vorbereiten", "1  Prepare"),
     "helligkeit": ("Helligkeit", "Brightness"),
     "kontrast": ("Kontrast", "Contrast"),
@@ -427,6 +457,32 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Macht das Bild an jeder Seite 1 Pixel größer, damit der Umriss auch am Bildrand "
         "Platz hat.",
         "Makes the image 1 pixel larger on each side so the outline also fits at the edge.",
+    ),
+    "tipp_profil_system": (
+        "Übernimmt Auflösung, Farben und Pixelform eines alten Computers oder einer Konsole. "
+        "Eigene Profile legst du als JSON-Datei in den Ordner „profile“ neben der "
+        "Einstellungsdatei; sie erscheinen nach einem Neustart.",
+        "Takes the resolution, colours and pixel shape of an old computer or console. "
+        "Put custom profiles as JSON files in the “profile” folder next to the settings "
+        "file; they appear after a restart.",
+    ),
+    "tipp_profil_modus": (
+        "Der Bildschirmmodus des Systems: Auflösung und wie viele Farben gleichzeitig gehen.",
+        "The system's screen mode: resolution and how many colours work at once.",
+    ),
+    "tipp_raster_einpassen": (
+        "Macht das Ergebnis so groß, wie der Modus des Systemprofils es zulässt, und hält "
+        "dabei das Seitenverhältnis auf dem Bildschirm.",
+        "Makes the result as large as the system profile's mode allows while keeping the "
+        "aspect ratio on screen.",
+    ),
+    "tipp_bildschirm": (
+        "Viele alte Systeme hatten keine quadratischen Pixel. Speichert jedes Pixel in der "
+        "Form des Systemprofils, damit das Bild aussieht wie damals auf dem Bildschirm. "
+        "Jedes Pixel wird dabei mindestens so groß wie „Vergrößern“.",
+        "Many old systems did not have square pixels. Saves each pixel in the shape of the "
+        "system profile so the image looks as it did on screen back then. Each pixel is "
+        "at least as large as “Scale”.",
     ),
     "tipp_skalieren": (
         "Speichert jedes Pixel als Quadrat dieser Größe (1 bis 64), damit die kleine "
@@ -598,6 +654,37 @@ TEXTE: dict[str, tuple[str, str]] = {
         "{feld}: bitte eine ganze Zahl von {unten} bis {oben} eingeben.",
         "{feld}: please enter a whole number from {unten} to {oben}.",
     ),
+    "fehler_profil_fehlt": (
+        "Systemprofil „{name}“ gibt es nicht – bitte neu wählen.",
+        "System profile “{name}” does not exist – please choose again.",
+    ),
+    "fehler_einpassen": (
+        "Einpassen: bitte erst ein Systemprofil wählen.",
+        "Fit: please choose a system profile first.",
+    ),
+    "fehler_profil_ordner_voll": (
+        "Im Ordner „profile“ liegen mehr als {anzahl} Einträge; gelesen wurden nur {anzahl}.",
+        "The “profile” folder holds more than {anzahl} entries; only {anzahl} were read.",
+    ),
+    "fehler_profil_endung": (
+        "Profile müssen auf .json enden, bitte umbenennen: {dateien}",
+        "Profiles must end in .json, please rename: {dateien}",
+    ),
+    "fehler_profil_kennung": (
+        "Profil {datei}: Den Namen „{kennung}“ hat schon ein anderes Profil – bitte die "
+        "Datei umbenennen.",
+        "Profile {datei}: another profile already has the name “{kennung}” – please "
+        "rename the file.",
+    ),
+    "fehler_profil_ordner": (
+        "Der Ordner „{ordner}“ für eigene Profile ließ sich nicht lesen ({grund}).",
+        "The folder “{ordner}” for your own profiles could not be read ({grund}).",
+    ),
+    "fehler_profil_zu_viele": (
+        "Im Ordner „profile“ liegen mehr als {anzahl} Profile; die übrigen fehlen in der Liste.",
+        "The “profile” folder holds more than {anzahl} profiles; the rest are missing "
+        "from the list.",
+    ),
     "fehler_unlesbar": (
         "Eine Einstellung ließ sich nicht lesen – bitte neu wählen oder alles zurücksetzen.",
         "A setting could not be read – please choose it again or reset all.",
@@ -664,7 +751,7 @@ def system_sprache() -> str:
 # Werte der Regler → Einstellungen des Kerns
 # ---------------------------------------------------------------------------
 
-RASTER_MODI = ("breite", "hoehe", "block", "auto")
+RASTER_MODI = ("breite", "hoehe", "block", "auto", "einpassen")
 VERKLEINERN_MODI = ("auto", *pk.VERKLEINERN)
 FARBEN_MODI = ("anzahl", "palette")
 PROZENT_MAX = round(pk.FAKTOR_MAX * 100)
@@ -672,6 +759,8 @@ PROZENT_MAX = round(pk.FAKTOR_MAX * 100)
 # Name → Vorgabe. Der Typ der Vorgabe bestimmt die tk-Variable und die Prüfung
 # beim Laden aus der Einstellungsdatei.
 VORGABEN: dict[str, object] = {
+    "profil": "",
+    "profil_modus": 1,
     "helligkeit": 100,
     "kontrast": 100,
     "saettigung": 100,
@@ -694,6 +783,7 @@ VORGABEN: dict[str, object] = {
     "umriss_erweitern": False,
     "skalieren": "4",
     "indiziert": False,
+    "bildschirm": False,
 }
 
 _AUSWAHL = {
@@ -709,7 +799,102 @@ _BEREICHE = {
     "schaerfe": (0, PROZENT_MAX),
     "transparenz": (1, 255),
     "dither_staerke": (0, 100),
+    "profil_modus": (1, pk.MAX_PROFIL_MODI),
 }
+
+PROFIL_ORDNER = "profile"
+MAX_EIGENE_PROFILE = 100
+# Gelesen werden nur so viele Einträge; ein überfüllter Ordner bremst den Start nicht.
+MAX_ORDNER_EINTRAEGE = 1000
+
+
+def _eintraege_lesen(ordner: Path) -> tuple[list[Path], bool]:
+    """Höchstens MAX_ORDNER_EINTRAEGE Einträge; True, wenn es mehr gab."""
+    eintraege = []
+    with os.scandir(ordner) as liste:
+        for eintrag in liste:
+            if len(eintraege) == MAX_ORDNER_EINTRAEGE:
+                return eintraege, True
+            eintraege.append(Path(eintrag.path))
+    return eintraege, False
+
+
+def profile_sammeln(ordner: Path) -> tuple[list[pk.Profil], list[pk.PixelkornFehler]]:
+    """Eingebaute Profile und die JSON-Profile des Ordners. Fehlerhafte Dateien fehlen in
+    der Liste; ihre Fehler kommen mit zurück, damit sie sichtbar werden."""
+    profile = list(pk.EINGEBAUTE_PROFILE)
+    fehler: list[pk.PixelkornFehler] = []
+    try:
+        eintraege, voll = _eintraege_lesen(ordner)
+        dateien = sorted(
+            (d for d in eintraege if d.suffix.lower() == ".json" and d.is_file()),
+            key=lambda d: d.name.lower(),
+        )
+    except FileNotFoundError:
+        return profile, fehler
+    except OSError as grund:
+        log.error("Profilordner %s nicht lesbar: %s", ordner, grund)
+        werte = {"ordner": pk.lesbar(ordner.name), "grund": grund}
+        return profile, [
+            pk.PixelkornFehler(
+                text("de", "fehler_profil_ordner", **werte),
+                text("en", "fehler_profil_ordner", **werte),
+            )
+        ]
+    if voll:
+        fehler.append(
+            pk.PixelkornFehler(
+                text("de", "fehler_profil_ordner_voll", anzahl=MAX_ORDNER_EINTRAEGE),
+                text("en", "fehler_profil_ordner_voll", anzahl=MAX_ORDNER_EINTRAEGE),
+            )
+        )
+    # Der Explorer blendet Endungen aus; aus „mein.json“ wird so leicht „mein.json.txt“.
+    falsch = sorted(
+        (pk.lesbar(d.name) for d in eintraege if d.name.lower().endswith(".json.txt")),
+        key=str.lower,
+    )
+    if falsch:
+        # Eine Sammelmeldung: Viele solcher Dateien sollen die Statuszeile nicht fluten.
+        namen = ", ".join(falsch[:3]) + (" …" if len(falsch) > 3 else "")
+        fehler.append(
+            pk.PixelkornFehler(
+                text("de", "fehler_profil_endung", dateien=namen),
+                text("en", "fehler_profil_endung", dateien=namen),
+            )
+        )
+    if len(dateien) > MAX_EIGENE_PROFILE:
+        dateien = dateien[:MAX_EIGENE_PROFILE]
+        fehler.append(
+            pk.PixelkornFehler(
+                text("de", "fehler_profil_zu_viele", anzahl=MAX_EIGENE_PROFILE),
+                text("en", "fehler_profil_zu_viele", anzahl=MAX_EIGENE_PROFILE),
+            )
+        )
+    vergeben = {p.kennung for p in profile}
+    for datei in dateien:
+        try:
+            profil = pk.profil_laden(datei)
+        except pk.PixelkornFehler as grund:
+            fehler.append(grund)
+            continue
+        if profil.kennung in vergeben:
+            werte = {"datei": pk.lesbar(datei.name), "kennung": pk.lesbar(profil.kennung)}
+            fehler.append(
+                pk.PixelkornFehler(
+                    text("de", "fehler_profil_kennung", **werte),
+                    text("en", "fehler_profil_kennung", **werte),
+                )
+            )
+            continue
+        vergeben.add(profil.kennung)
+        profile.append(profil)
+    for grund in fehler:
+        log.error("Profil nicht geladen: %s", grund)
+    return profile, fehler
+
+
+def profil_zu(kennung: str, profile: Sequence[pk.Profil]) -> pk.Profil | None:
+    return next((p for p in profile if p.kennung == kennung), None)
 
 
 def werte_bereinigen(roh: object) -> dict[str, object]:
@@ -726,6 +911,8 @@ def werte_bereinigen(roh: object) -> dict[str, object]:
             wert = vorgabe
         elif name == "umriss_farbe" and not re.fullmatch(r"#[0-9a-fA-F]{6}", wert):
             wert = vorgabe
+        elif name == "profil" and (len(wert) > pk.MAX_KENNUNG or pk.hat_steuerzeichen(wert)):
+            wert = vorgabe  # Kennungen sind Dateinamen: kurz und ohne Steuerzeichen
         werte[name] = wert
     return werte
 
@@ -743,10 +930,12 @@ def _ganzzahl(werte: dict, name: str, unten: int, oben: int, sprache_feld: str) 
     return zahl
 
 
-def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellungen:
+def einstellungen_aus(
+    werte: dict, palette: pk.Palette | None, profile: Sequence[pk.Profil] = ()
+) -> pk.Einstellungen:
     """Reglerwerte in Kern-Einstellungen; ungültige Eingaben werden zu PixelkornFehler."""
     # Auswahlen und Schalter, die immer gelten: None hieße sonst still „aus“ oder „auto“.
-    pflicht = ["raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
+    pflicht = ["profil", "raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
     pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern"]
     if werte.get("umriss_an"):
         pflicht.append("umriss_farbe")
@@ -780,6 +969,17 @@ def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellung
     )
     if e.dithering != "aus":
         e.dither_staerke = prozent("dither_staerke")
+    if werte["profil"]:
+        profil = profil_zu(werte["profil"], profile)
+        if profil is None:
+            raise pk.PixelkornFehler(
+                text("de", "fehler_profil_fehlt", name=werte["profil"]),
+                text("en", "fehler_profil_fehlt", name=werte["profil"]),
+            )
+        nummer = _ganzzahl(werte, "profil_modus", 1, len(profil.modi), "profil_modus")
+        e.modus = profil.modus(nummer)
+    elif modus == "einpassen":
+        raise pk.PixelkornFehler(text("de", "fehler_einpassen"), text("en", "fehler_einpassen"))
     if modus == "breite":
         e.ziel_breite = _ganzzahl(werte, "breite", 1, 4096, "breite")
     elif modus == "hoehe":
@@ -792,7 +992,9 @@ def einstellungen_aus(werte: dict, palette: pk.Palette | None) -> pk.Einstellung
         if not (np.isfinite(block) and block >= 1):
             raise pk.PixelkornFehler(text("de", "fehler_block"), text("en", "fehler_block"))
         e.block = block
-    if werte["farben_modus"] == "palette":
+    if e.modus is not None:
+        pass  # Die Farben kommen aus dem Modus.
+    elif werte["farben_modus"] == "palette":
         if palette is None:
             raise pk.PixelkornFehler(
                 text("de", "fehler_palette_fehlt"), text("en", "fehler_palette_fehlt")
@@ -872,6 +1074,8 @@ class Ergebnis:
     # sichtbaren Farben mit Pixelzahl, häufigste zuerst (für die Farbliste).
     raster: pk.Raster | None = None
     haeufigkeit: tuple[tuple[tuple[int, int, int], int], ...] = ()
+    # Pixelform des Systemprofils, mit dem gerechnet wurde (für „wie auf dem Bildschirm“).
+    pixelform: tuple[int, int] | None = None
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -892,7 +1096,8 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
             raise ErkennungsFehler(str(fehler), fehler.englisch) from fehler
     raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
     bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt)
-    return Ergebnis(bild, palette, erkannt, raster, tuple(farb_haeufigkeit(bild)))
+    pixelform = e.modus.pixelform if e.modus is not None else None
+    return Ergebnis(bild, palette, erkannt, raster, tuple(farb_haeufigkeit(bild)), pixelform)
 
 
 class Rechner:
@@ -1583,6 +1788,7 @@ class App:
         # statt auf stderr, das es unter pythonw nicht gibt.
         root.report_callback_exception = lambda _typ, wert, _tb: self.fehler_zeigen(wert)
         self._palette_wiederherstellen()
+        self.profile, profilfehler = profile_sammeln(app_ordner() / PROFIL_ORDNER)
         self._verlauf = Verlauf(self._stand())
         self._verlauf_id: str | None = None
         # Was zuletzt gespeichert wurde – oder beim Laden da war: Daran misst die
@@ -1590,8 +1796,12 @@ class App:
         self._gespeichert = self._verlauf.aktuell
         self._maus_unten = False
         self._aufbauen()
-        if self._palette_fehler is not None:
-            self.fehler_zeigen(self._palette_fehler)
+        startfehler = [f for f in [*profilfehler, self._palette_fehler] if f is not None]
+        if startfehler:
+            # Die Statuszeile fasst nur eine Meldung; keine soll hinter einer anderen verschwinden.
+            self.fehler_zeigen(
+                pk.PixelkornFehler(*(" · ".join(f.text(s) for f in startfehler) for s in SPRACHEN))
+            )
         for name, var in self.vars.items():
             var.trace_add("write", lambda *_a, n=name: self._wert_geaendert(n))
         self._per_tastatur = True
@@ -1877,6 +2087,7 @@ class App:
         self._rollspalte = leinwand
 
         self._karte_datei(karten)
+        self._karte_profil(karten)
         self._karte_vorbereiten(karten)
         self._karte_raster(karten)
         self._karte_verkleinern(karten)
@@ -2159,6 +2370,103 @@ class App:
         except (tk.TclError, ValueError, OverflowError):
             return None
 
+    def _karte_profil(self, eltern) -> None:
+        innen = self._karte(eltern, "karte_profil")
+        f = self.farben
+        self.profil_wahl = self._wahlzeile(innen, "profil_system", self._profil_gewaehlt)
+        self.modus_wahl = self._wahlzeile(innen, "profil_modus", self._modus_gewaehlt)
+        self.profil_label = tk.Label(
+            innen,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["MUTED"],
+            anchor="w",
+            justify="left",
+            wraplength=self._px(290),
+        )
+        self.profil_label.pack(fill="x", pady=(4, 0))
+        spuren = [
+            (self.vars[n], self.vars[n].trace_add("write", self._profil_anwenden))
+            for n in ("profil", "profil_modus")
+        ]
+        # Die Variablen überleben den Neuaufbau, die Karte nicht.
+        self.profil_label.bind(
+            "<Destroy>", lambda _e: [var.trace_remove("write", s) for var, s in spuren]
+        )
+
+    def _wahlzeile(self, eltern, schluessel: str, gewaehlt) -> ttk.Combobox:
+        self._tipp(schluessel, self._beschriftung(self._zeile(eltern), schluessel))
+        # Schmal angefordert, über die ganze Breite gezogen: Lange Modusnamen sollen die
+        # Spalte nicht verbreitern.
+        wahl = ttk.Combobox(eltern, state="readonly", width=8, font=FONT_SMALL)
+        wahl.pack(fill="x", pady=(0, 4))
+        wahl.bind("<<ComboboxSelected>>", lambda _e: gewaehlt(wahl.current()))
+        self._tipp(schluessel, wahl)
+        return wahl
+
+    def _aktuelles_profil(self) -> pk.Profil | None:
+        return profil_zu(self.vars["profil"].get(), self.profile)
+
+    def _profil_gewaehlt(self, index: int) -> None:
+        # Eine Wahl von Hand passt das Raster gleich mit an; Rückgängig und Zurücksetzen
+        # schreiben nur die Variablen und lassen das Raster, wie es war.
+        if index <= 0:
+            self.vars["profil"].set("")
+            if self.vars["raster_modus"].get() == "einpassen":
+                self.vars["raster_modus"].set("breite")
+            return
+        self.vars["profil"].set(self.profile[index - 1].kennung)
+        self.vars["profil_modus"].set(1)
+        self.vars["raster_modus"].set("einpassen")
+
+    def _modus_gewaehlt(self, index: int) -> None:
+        if index >= 0:
+            self.vars["profil_modus"].set(index + 1)
+
+    def _profil_anwenden(self, *_a) -> None:
+        """Zeigt Profil und Modus und sperrt, was das Profil vorgibt."""
+        if not hasattr(self, "bildschirm_haken"):
+            return  # Die Karten entstehen noch.
+        kennung = self.vars["profil"].get()
+        profil = self._aktuelles_profil()
+        namen = [self.t("profil_keins")] + [p.anzeigename(self.sprache) for p in self.profile]
+        self.profil_wahl.configure(values=namen)
+        modus = None
+        if profil is None:
+            self.profil_wahl.set(self.t("profil_unbekannt", name=kennung) if kennung else namen[0])
+            self.modus_wahl.configure(values=[])
+            self.modus_wahl.set("")
+        else:
+            self.profil_wahl.current(self.profile.index(profil) + 1)
+            self.modus_wahl.configure(values=[m.anzeigename(self.sprache) for m in profil.modi])
+            nummer = self._ganz(self.vars["profil_modus"])
+            if nummer is not None and 1 <= nummer <= len(profil.modi):
+                modus = profil.modi[nummer - 1]
+                self.modus_wahl.current(nummer - 1)
+            else:
+                self.modus_wahl.set("")
+        self.modus_wahl.state(["disabled" if profil is None else "!disabled"])
+        self.profil_label.configure(text=self._profil_text(profil, modus))
+        mit = bool(kennung)
+        for widget in self._farben_steuer:
+            if isinstance(widget, tk.Button):
+                widget.configure(state="disabled" if mit else "normal")
+            else:
+                widget.state(["disabled" if mit else "!disabled"])
+        for widget in (self.einpassen_wahl, self.bildschirm_haken):
+            widget.state(["!disabled" if mit else "disabled"])
+        self._palette_zeigen()
+
+    def _profil_text(self, profil: pk.Profil | None, modus: pk.Modus | None) -> str:
+        if profil is None:
+            return self.t("profil_ohne")
+        if modus is None:
+            return self.t("profil_modus_waehlen")
+        a, b = modus.pixelform
+        info = self.t("profil_info", a=a, b=b)
+        herkunft = profil.herkunft if self.sprache == "de" else profil.herkunft_en
+        return f"{info}\n{herkunft}"
+
     def _karte_vorbereiten(self, eltern) -> None:
         innen = self._karte(eltern, "karte_vorbereiten")
         for name in ("helligkeit", "kontrast", "saettigung", "schaerfe"):
@@ -2196,14 +2504,16 @@ class App:
             wahl.pack(side="left")
             self._tipp(modus, wahl)
             self._zahlfeld(zeile, modus, unten, oben, schritt).pack(side="right")
-        wahl = ttk.Radiobutton(
-            self._zeile(innen),
-            text=self.t("auto"),
-            value="auto",
-            variable=self.vars["raster_modus"],
-        )
-        wahl.pack(side="left")
-        self._tipp("auto", wahl)
+        for modus, schluessel in (("auto", "auto"), ("einpassen", "raster_einpassen")):
+            wahl = ttk.Radiobutton(
+                self._zeile(innen),
+                text=self.t(schluessel),
+                value=modus,
+                variable=self.vars["raster_modus"],
+            )
+            wahl.pack(side="left")
+            self._tipp(schluessel, wahl)
+        self.einpassen_wahl = wahl
 
     def _karte_verkleinern(self, eltern) -> None:
         innen = self._karte(eltern, "karte_verkleinern")
@@ -2220,20 +2530,24 @@ class App:
     def _karte_farben(self, eltern) -> None:
         innen = self._karte(eltern, "karte_farben")
         zeile = self._zeile(innen)
-        wahl = ttk.Radiobutton(
+        anzahl = ttk.Radiobutton(
             zeile, text=self.t("farbanzahl"), value="anzahl", variable=self.vars["farben_modus"]
         )
-        wahl.pack(side="left")
-        self._tipp("farben", wahl)
-        self._zahlfeld(zeile, "farben", 2, 256).pack(side="right")
+        anzahl.pack(side="left")
+        self._tipp("farben", anzahl)
+        feld = self._zahlfeld(zeile, "farben", 2, 256)
+        feld.pack(side="right")
         zeile = self._zeile(innen)
-        wahl = ttk.Radiobutton(
+        fest = ttk.Radiobutton(
             zeile, text=self.t("feste_palette"), value="palette", variable=self.vars["farben_modus"]
         )
-        wahl.pack(side="left")
-        self._tipp("feste_palette", wahl)
+        fest.pack(side="left")
+        self._tipp("feste_palette", fest)
         zeile = self._zeile(innen)
-        self._knopf(zeile, "palette_waehlen", self.palette_waehlen).pack(side="left")
+        knopf = self._knopf(zeile, "palette_waehlen", self.palette_waehlen)
+        knopf.pack(side="left")
+        # Mit Systemprofil gesperrt: Die Farben kommen dann aus dem Modus.
+        self._farben_steuer = (anzahl, feld, fest, knopf)
         f = self.farben
         self.palette_label = tk.Label(
             innen, font=FONT_SMALL, bg=f["CARD"], fg=f["MUTED"], anchor="w", justify="left"
@@ -2305,6 +2619,12 @@ class App:
         )
         haken.pack(side="left")
         self._tipp("indiziert", haken)
+        self.bildschirm_haken = ttk.Checkbutton(
+            self._zeile(innen), text=self.t("bildschirm"), variable=self.vars["bildschirm"]
+        )
+        self.bildschirm_haken.pack(side="left")
+        self._tipp("bildschirm", self.bildschirm_haken)
+        self._profil_anwenden()
         zeile = self._zeile(innen)
         self._knopf(zeile, "bild_speichern", self.bild_speichern, "primary").pack(side="left")
         self._knopf(zeile, "palette_speichern", self.palette_speichern).pack(
@@ -2556,7 +2876,12 @@ class App:
                 )
 
     def _palette_zeigen(self) -> None:
-        if self.palette is None:
+        kennung = self.vars["profil"].get()
+        if kennung and self._aktuelles_profil() is None:
+            inhalt = self.t("fehler_profil_fehlt", name=kennung)
+        elif kennung:
+            inhalt = self.t("farben_vom_profil")
+        elif self.palette is None:
             inhalt = self.t("keine_palette")
         else:
             name = self.palette.titel or Path(self.vars["palette_pfad"].get()).stem
@@ -2784,7 +3109,7 @@ class App:
         if self.vorlage is None:
             return
         try:
-            e = einstellungen_aus(self.werte(), self.palette)
+            e = einstellungen_aus(self.werte(), self.palette, self.profile)
         except pk.PixelkornFehler as fehler:
             self.rechner.verwerfen()
             # Das alte Ergebnis passt nicht mehr zu den Reglern: nicht mehr speicherbar.
@@ -3560,9 +3885,12 @@ class App:
         bild = self.ergebnis.bild
         indiziert = bool(self.vars["indiziert"].get())
         stand = self._ergebnis_stand
+        faktoren = (faktor, faktor)
+        if self.vars["bildschirm"].get() and self.ergebnis.pixelform is not None:
+            faktoren = pk.bildschirm_faktoren(self.ergebnis.pixelform, faktor)
 
         def arbeit() -> Path:
-            pk.png_speichern(pk.vergroessern(bild, faktor), pfad, indiziert)
+            pk.png_speichern(pk.vergroessern(bild, *faktoren), pfad, indiziert)
             return Path(pfad)
 
         if not warten:

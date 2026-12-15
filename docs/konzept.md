@@ -97,7 +97,7 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 ## Stand der Umsetzung
 
 Stand: 15.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithering und
-Systemprofile Stufe 1 mit Formel-Paletten (4a, Kern und Kommandozeile).
+Systemprofile Stufe 1 mit Formel-Paletten (4a).
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
@@ -168,6 +168,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a, Kern und Kommandozeile).
   Farben und Einrasten (Bit-Räume je Kanal, Listen in OKLab); der Umriss rastet ein und belegt
   einen Platz. Export „wie auf dem Bildschirm“: Faktoren Pixelform × k, jedes Pixel mindestens
   so groß wie die Vergrößerung. Kommandozeile `--profil`, `--profile`, `--bildschirm`.
+  Oberfläche: Karte „Systemprofil“ unter „Vorlage“ (System, Modus, Pixelform und Herkunft),
+  Rastermodus „Ins Systemprofil einpassen“, gesperrte Farbkarte, Schalter „Wie auf dem
+  Bildschirm“ beim Speichern; eigene Profile aus dem Ordner `profile` neben `pixelkorn.json`
+  (höchstens 100, Fehler und doppelte Namen beim Start gemeldet).
   Analoge Paletten (C64, Game Boy, Virtual Boy, Mac 4 Bit, X68000, Atari 8 Bit) folgen in 4b.
 - **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
   Systemprofile mit analogen Paletten (4b), Kontrastprüfung der Palette.

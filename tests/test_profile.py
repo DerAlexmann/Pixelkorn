@@ -1,6 +1,8 @@
 """Systemprofile: Formeln, Modi, eigene Profile, Raster, Farben und Kommandozeile."""
 
+import io
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -331,7 +333,10 @@ def test_eigenes_profil_laden(tmp_path):
     assert (bunt.name, bunt.name_en, bunt.pixelform, bunt.bits) == (
         "bunt", "colourful", (2, 1), (2, 2, 2)
     )  # fmt: skip
-    assert raum.name == "Modus 3" and raum.farbraum.tolist() == [[255, 0, 0], [0, 255, 0]]
+    assert (raum.name, raum.name_en) == ("Modus 3", "Mode 3") and raum.farbraum.tolist() == [
+        [255, 0, 0],
+        [0, 255, 0],
+    ]
 
 
 def test_eigenes_profil_ueber_profil_finden(tmp_path):
@@ -758,3 +763,164 @@ def test_cli_profil_mit_auto(tmp_path):
     ergebnis = pk.bild_laden(ziel)
     assert ergebnis.shape[:2] == (8, 8)
     assert _farben(ergebnis) <= {(0, 0, 0), (255, 255, 255)}
+
+
+def test_block_zu_schmal_fuer_breite_pixel():
+    modus = pk.Modus("Breit", "Wide", 64, 64, pixelform=(16, 1), bits=(1, 1, 1), gleichzeitig=8)
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.raster_waehlen(np.zeros((64, 64, 4), np.uint8), pk.Einstellungen(block=1, modus=modus))
+    assert str(info.value) == (
+        "Bei der Pixelform 16 : 1 muss ein Block mindestens 16 Pixel breit sein, sonst wäre "
+        "er weniger als ein Pixel hoch."
+    )
+    assert info.value.englisch.startswith("With the pixel shape 16 : 1 a block must be at least 16")
+    # Genau an der Grenze ist ein Block ein Pixel hoch.
+    raster = pk.raster_waehlen(
+        np.zeros((64, 64, 4), np.uint8), pk.Einstellungen(block=16, modus=modus)
+    )
+    assert (raster.spalten, raster.zeilen) == (4, 64)
+
+
+def test_begrenzt_lesen(tmp_path):
+    datei = tmp_path / "d.bin"
+    datei.write_bytes(b"12345")
+    assert pk.begrenzt_lesen(datei, 5) == b"12345"
+    assert pk.begrenzt_lesen(datei, 4) is None
+
+
+def test_begrenzt_lesen_liest_nie_mehr_als_die_grenze(tmp_path, monkeypatch):
+    # Eine riesige oder endlose Datei (Gerät, wachsende Datei) darf nicht ganz in den Speicher.
+    angefragt = []
+
+    class Endlos(io.RawIOBase):
+        def readable(self):
+            return True
+
+        def read(self, n=-1):
+            angefragt.append(n)
+            return b"x" * (n if n >= 0 else 10_000_000)
+
+    datei = tmp_path / "endlos"
+    monkeypatch.setattr(type(datei), "open", lambda self, *a, **k: Endlos())
+    assert pk.begrenzt_lesen(datei, 100) is None
+    assert angefragt == [101]
+
+
+def test_profil_waechst_nach_der_groessenpruefung(tmp_path, monkeypatch):
+    # Die Größe laut Verzeichnis kann veraltet sein; gelesen wird trotzdem nur bis zur Grenze.
+    datei = _profil_schreiben(tmp_path / "gross.json")
+    monkeypatch.setattr(pk, "MAX_PROFILDATEI", 50)
+    echt = type(datei).stat
+    monkeypatch.setattr(
+        type(datei),
+        "stat",
+        lambda self, **k: SimpleNamespace(st_size=1) if self == datei else echt(self, **k),
+    )
+    with pytest.raises(pk.PixelkornFehler, match="Datei zu groß \\(über 50 Bytes\\)"):
+        pk.profil_laden(datei)
+
+
+@pytest.mark.parametrize(
+    "zeichen",
+    ["\n", "\t", "\x1b", "\x85", "\u202e", "\u200f", "\u200d", "\u2028", "\u2029", "\ud800"],
+)
+def test_steuerzeichen_im_namen(tmp_path, zeichen):
+    pfad = _profil_schreiben(tmp_path / "s.json", name=f"Mein{zeichen}System")
+    with pytest.raises(pk.PixelkornFehler, match="name enthält Steuerzeichen"):
+        pk.profil_laden(pfad)
+
+
+def test_umlaute_und_zeichen_im_namen_bleiben_erlaubt(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "u.json", name="Größe – 8 Bit ★")
+    assert pk.profil_laden(pfad).name == "Größe – 8 Bit ★"
+
+
+def test_mindestblock_reicht_auch_wenn_man_ihn_genau_eingibt():
+    modus = pk.Modus("Schief", "Skew", 64, 64, pixelform=(16, 3), bits=(1, 1, 1), gleichzeitig=8)
+    bild = np.zeros((64, 64, 4), np.uint8)
+    with pytest.raises(pk.PixelkornFehler, match="mindestens 5.34 Pixel") as info:
+        pk.raster_waehlen(bild, pk.Einstellungen(block=5, modus=modus))
+    assert "at least 5.34 pixels" in info.value.englisch
+    pk.raster_waehlen(bild, pk.Einstellungen(block=5.34, modus=modus))
+
+
+@pytest.mark.parametrize("stamm", ["x\u202ey", "İ" * 200], ids=["richtungszeichen", "lang"])
+def test_dateiname_den_die_oberflaeche_nicht_merken_koennte(tmp_path, stamm):
+    # „İ“ wird klein zu zwei Zeichen: Die Kennung wäre länger als der Dateiname.
+    pfad = _profil_schreiben(tmp_path / f"{stamm}.json")
+    with pytest.raises(pk.PixelkornFehler, match="zu lang .*oder enthält Steuerzeichen") as info:
+        pk.profil_laden(pfad)
+    assert "\u202e" not in str(info.value)
+
+
+def test_kennung_genau_an_der_grenze(tmp_path):
+    pfad = _profil_schreiben(tmp_path / ("a" * 200 + ".json"))
+    assert pk.profil_laden(pfad).kennung == "a" * 200
+
+
+def test_fehlermeldungen_zeigen_dateinamen_ohne_steuerzeichen(tmp_path):
+    fehlt = tmp_path / "f\u2028ehlt.json"
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_laden(fehlt)
+    assert "\u2028" not in str(info.value) and "f?ehlt.json" in str(info.value)
+    modus_kaputt = _profil_schreiben(tmp_path / "m\u202eodus.json")
+    daten = json.loads(modus_kaputt.read_text(encoding="utf-8"))
+    daten["modi"][0]["breite"] = 99999
+    modus_kaputt.write_text(json.dumps(daten), encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_laden(modus_kaputt)
+    assert str(info.value).startswith("Profil m?odus.json: ")
+
+
+@pytest.mark.parametrize(
+    "aenderung",
+    [
+        {"herkunft": {"de": "gut", "en": "b\nöse"}},
+        {"name": {"de": "Mein", "en": "My\u2028system"}},
+    ],
+    ids=["herkunft_englisch", "name_nur_englisch"],
+)
+def test_steuerzeichen_auch_in_herkunft_und_englischem_namen(tmp_path, aenderung):
+    pfad = _profil_schreiben(tmp_path / "s.json", **aenderung)
+    with pytest.raises(pk.PixelkornFehler, match="enthält Steuerzeichen"):
+        pk.profil_laden(pfad)
+
+
+def test_steuerzeichen_im_modusnamen(tmp_path):
+    pfad = _profil_schreiben(tmp_path / "s.json")
+    daten = json.loads(pfad.read_text(encoding="utf-8"))
+    daten["modi"][0]["name"] = "kl\x1bein"
+    pfad.write_text(json.dumps(daten), encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler, match="enthält Steuerzeichen"):
+        pk.profil_laden(pfad)
+
+
+@pytest.mark.parametrize(
+    ("roh", "gezeigt"),
+    [("a\tb", "a?b"), ("x\u202ey\u2029", "x?y?"), ("Größe ★ – 8", "Größe ★ – 8"), ("", "")],
+)
+def test_lesbar(roh, gezeigt):
+    assert pk.lesbar(roh) == gezeigt
+    assert pk.hat_steuerzeichen(roh) is (roh != gezeigt)
+
+
+def test_genannte_mindestbreite_reicht_fuer_jede_pixelform():
+    bild = np.zeros((64, 64, 4), np.uint8)
+    for a in range(1, 17):
+        for b in range(1, 17):
+            modus = pk.Modus("M", "M", 64, 64, pixelform=(a, b), bits=(1, 1, 1), gleichzeitig=8)
+            try:
+                pk.raster_waehlen(bild, pk.Einstellungen(block=1, modus=modus))
+                assert a <= b, (a, b)  # hohe und quadratische Pixel: Block 1 geht immer
+            except pk.PixelkornFehler as fehler:
+                assert a > b, (a, b)
+                genannt = float(str(fehler).split("mindestens ")[1].split(" Pixel")[0])
+                pk.raster_waehlen(bild, pk.Einstellungen(block=genannt, modus=modus))
+
+
+def test_block_knapp_unter_der_mindestbreite():
+    modus = pk.Modus("Breit", "Wide", 64, 64, pixelform=(16, 1), bits=(1, 1, 1), gleichzeitig=8)
+    with pytest.raises(pk.PixelkornFehler, match="mindestens 16 Pixel"):
+        pk.raster_waehlen(
+            np.zeros((64, 64, 4), np.uint8), pk.Einstellungen(block=15.99, modus=modus)
+        )
