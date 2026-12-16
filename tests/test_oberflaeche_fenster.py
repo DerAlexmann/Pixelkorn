@@ -2623,3 +2623,31 @@ def test_zu_grosser_bildschirm_export_wird_gemeldet(app, ui, monkeypatch, vorlag
     assert not app.bild_speichern(warten=True)
     assert not ziel.exists()
     assert app.status[0] == "fehler" and "zu groß zum Speichern" in app.status[1]
+
+
+def test_festgehaltene_farbe_zeigt_kontrast_der_anderen(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._festhalten((0, 0))
+    assert app._festgehalten == (255, 0, 0)
+    liste = app.farbliste
+    rechts = sorted(liste.itemcget(i, "text") for i in liste.find_withtag("rechts"))
+    # Weiß 4,0 : 1, Grün 2,9 : 1, Blau 2,1 : 1; die festgehaltene Farbe behält ihren Anteil.
+    assert rechts == ["2,1 : 1", "2,9 : 1", "25,0 %", "3,9 : 1"]
+    assert len(liste.find_withtag("schwach")) == 2
+    app._festhalten(None)
+    rechts = [liste.itemcget(i, "text") for i in liste.find_withtag("rechts")]
+    assert rechts == ["25,0 %"] * 4
+    assert not liste.find_withtag("schwach")
+
+
+def test_klick_in_die_farbliste_zeigt_und_loest_den_kontrast(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    liste = app.farbliste
+    liste.event_generate("<ButtonRelease-1>", x=20, y=5)
+    liste.update()
+    rechts = [liste.itemcget(i, "text") for i in liste.find_withtag("rechts")]
+    assert sum(t.endswith(" : 1") for t in rechts) == 3 and rechts.count("25,0 %") == 1
+    liste.event_generate("<ButtonRelease-1>", x=20, y=5)
+    liste.update()
+    rechts = [liste.itemcget(i, "text") for i in liste.find_withtag("rechts")]
+    assert rechts == ["25,0 %"] * 4 and not liste.find_withtag("schwach")

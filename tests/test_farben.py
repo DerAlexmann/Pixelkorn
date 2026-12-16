@@ -106,3 +106,53 @@ def test_kmeans_gewichtet_nach_haeufigkeit():
     bild[0, :2] = rgba(0, 0, 250)
     farbe = pk.kmeans_palette(bild, 1)[0].astype(int)
     assert farbe[0] > 200 and farbe[2] < 50
+
+
+# --- Kontrast nach WCAG -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "erwartet"),
+    [
+        ((0, 0, 0), (255, 255, 255), 21.0),
+        ((119, 119, 119), (255, 255, 255), 4.478),  # WCAG-Beispiel #777 auf Weiß: 4,48
+        ((255, 0, 0), (255, 255, 255), 3.998),
+        ((0, 0, 255), (0, 0, 0), 2.444),
+        ((40, 90, 160), (40, 90, 160), 1.0),
+    ],
+)
+def test_kontrastverhaeltnis(a, b, erwartet):
+    assert pk.kontrastverhaeltnis(a, b) == pytest.approx(erwartet, abs=1e-3)
+    assert pk.kontrastverhaeltnis(b, a) == pytest.approx(erwartet, abs=1e-3)
+
+
+def test_relative_luminanz_nach_kanal():
+    werte = pk.relative_luminanz(np.array([[255, 0, 0], [0, 255, 0], [0, 0, 255]]))
+    assert werte.tolist() == pytest.approx([0.2126, 0.7152, 0.0722])
+
+
+def test_kontrast_paare_schwaechste_zuerst():
+    cga = pk.profil_finden("cga:4")[1].palette
+    paare = pk.kontrast_paare(cga)
+    assert [(a, b) for a, b, _ in paare] == [
+        ((85, 255, 255), (255, 255, 255)),
+        ((85, 255, 255), (255, 85, 255)),
+        ((255, 85, 255), (255, 255, 255)),
+    ]
+    assert [round(w, 2) for _, _, w in paare] == [1.23, 2.14, 2.63]
+
+
+def test_kontrast_paare_grenze_und_doppelte():
+    farben = np.array([[0, 0, 0], [0, 0, 0], [255, 255, 255], [119, 119, 119]], np.uint8)
+    assert pk.kontrast_paare(farben) == []
+    assert [w for *_, w in pk.kontrast_paare(farben, grenze=5)] == pytest.approx(
+        [4.478, 4.69], abs=1e-2
+    )
+    assert pk.kontrast_paare(farben[:1]) == []
+    assert pk.kontrast_paare(farben, grenze=21.5)[-1][2] == pytest.approx(21.0)
+
+
+def test_kontrast_paare_verlangt_rgb():
+    with pytest.raises(pk.PixelkornFehler, match="drei Kanäle"):
+        pk.kontrast_paare(np.zeros((4, 4), np.uint8))
+    assert pk.kontrast_paare(np.zeros((0, 3), np.uint8)) == []

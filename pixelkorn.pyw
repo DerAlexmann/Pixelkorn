@@ -582,9 +582,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_farbliste": (
         "Zeigt rechts alle Farben des Ergebnisses mit ihrem Anteil. Ein Klick auf eine "
-        "Farbe hebt sie im Bild hervor.",
+        "Farbe hebt sie im Bild hervor und zeigt den Kontrast der anderen Farben zu ihr "
+        "(WCAG); ▲ markiert Paare unter 3 : 1.",
         "Shows all colours of the result on the right with their share. A click on a "
-        "colour highlights it in the image.",
+        "colour highlights it in the image and shows the contrast of the other colours to "
+        "it (WCAG); ▲ marks pairs below 3 : 1.",
     ),
     "original": ("Original", "Original"),
     "ergebnis": ("Ergebnis", "Result"),
@@ -1321,6 +1323,17 @@ def anteil_text(anzahl: int, gesamt: int, sprache: str) -> str:
     """Anteil in Prozent mit einer Nachkommastelle, im Deutschen mit Komma."""
     zahl = f"{100 * anzahl / max(gesamt, 1):.1f}"
     return zahl.replace(".", ",") if sprache == "de" else zahl
+
+
+def kontrast_text(verhaeltnis: float, sprache: str) -> str:
+    """Kontrastverhältnis mit einer Nachkommastelle, im Deutschen mit Komma; abgerundet,
+    damit 2,96 nicht als „3,0 : 1“ über der Grenze zu liegen scheint."""
+    zahl = f"{math.floor(verhaeltnis * 10) / 10:.1f}"
+    return (zahl.replace(".", ",") if sprache == "de" else zahl) + " : 1"
+
+
+def kontrast_schwach(verhaeltnis: float) -> bool:
+    return verhaeltnis < pk.KONTRAST_GRENZE
 
 
 def pixel_unter(
@@ -3798,14 +3811,33 @@ class App:
                 font=FONT_MONO,
                 fill=schrift,
             )
-            liste.create_text(
+            vergleich = self._festgehalten is not None and rgb != self._festgehalten
+            if vergleich:
+                wert = pk.kontrastverhaeltnis(rgb, self._festgehalten)
+                rechts = kontrast_text(wert, self.sprache)
+            else:
+                rechts = f"{anteil_text(anzahl, gesamt, self.sprache)} %"
+            text_id = liste.create_text(
                 breite - 8,
                 y + zeile // 2,
-                text=f"{anteil_text(anzahl, gesamt, self.sprache)} %",
+                text=rechts,
                 anchor="e",
                 font=FONT_SMALL,
                 fill=schrift,
+                tags="rechts",
             )
+            # Das Zeichen trägt die Warnung, nicht die Farbe allein (Farbsehschwäche).
+            if vergleich and kontrast_schwach(wert):
+                links = liste.bbox(text_id)[0]
+                liste.create_text(
+                    links - 4,
+                    y + zeile // 2,
+                    text="▲",
+                    anchor="e",
+                    font=FONT_SMALL,
+                    fill=f["DANGER"],
+                    tags="schwach",
+                )
         hoehe = len(eintraege) * zeile
         liste.configure(scrollregion=(0, 0, breite, hoehe))
         if neu:

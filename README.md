@@ -75,6 +75,7 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 ```
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
+`--kontrast-pruefen` meldet die Farbpaare der Palette mit weniger als 3 : 1 Kontrast (WCAG).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
 werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt
@@ -125,7 +126,8 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   sie in der Farbliste. Ziehen verschiebt die Vorschau immer; ohne Pipette bewirkt ein Klick ins
   Bild nichts.
 - **Farbliste**: rechts neben der Vorschau, alle Farben des Ergebnisses nach Häufigkeit; ein Klick
-  auf eine Zeile markiert die Farbe. Die Liste lässt sich über der Vorschau ausblenden.
+  auf eine Zeile markiert die Farbe und zeigt bei allen anderen Farben den Kontrast zu ihr (WCAG);
+  ▲ markiert Paare unter 3 : 1. Die Liste lässt sich über der Vorschau ausblenden.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
   einen freien Dateinamen vor. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
   Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder

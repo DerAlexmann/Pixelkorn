@@ -73,7 +73,8 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 ```
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save as on screen);
-`--profile` lists all modes.
+`--profile` lists all modes. `--kontrast-pruefen` reports palette colour pairs with less than
+3 : 1 contrast (WCAG).
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
 `--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as
@@ -123,7 +124,8 @@ The window tests need a display and are skipped without one. Setting the environ
   in the colour list. Dragging always moves the preview; without the picker a click in the image
   does nothing.
 - **Colour list**: next to the preview, every colour of the result by frequency; clicking a row
-  highlights the colour. The list can be hidden above the preview.
+  highlights the colour and shows the contrast of every other colour to it (WCAG); ▲ marks pairs
+  below 3 : 1. The list can be hidden above the preview.
 - **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
   name. If the result has changed since it was last saved, Pixelkorn asks before a new image,
   before "Clear" and before closing: Save, Discard or Cancel.

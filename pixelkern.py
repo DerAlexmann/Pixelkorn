@@ -434,6 +434,49 @@ def srgb_zu_oklab(rgb: np.ndarray) -> np.ndarray:
     return lms @ _LMS_ZU_LAB.T
 
 
+KONTRAST_GRENZE = 3.0
+KONTRAST_LISTE = 10
+
+
+def relative_luminanz(rgb: np.ndarray) -> np.ndarray:
+    """Relative Leuchtdichte nach WCAG 2 (0 Schwarz bis 1 Weiß), Form … × 3 → …."""
+    c = np.asarray(rgb, dtype=np.float64) / 255.0
+    linear = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return linear @ np.array([0.2126, 0.7152, 0.0722])
+
+
+def kontrastverhaeltnis(a: Sequence[int], b: Sequence[int]) -> float:
+    """Kontrast zweier Farben nach WCAG 2, von 1 (gleich hell) bis 21 (Schwarz/Weiß)."""
+    hell, dunkel = sorted(relative_luminanz(np.array([a, b])).tolist(), reverse=True)
+    return (hell + 0.05) / (dunkel + 0.05)
+
+
+def kontrast_paare(
+    palette: np.ndarray, grenze: float = KONTRAST_GRENZE
+) -> list[tuple[tuple[int, int, int], tuple[int, int, int], float]]:
+    """Farbpaare der Palette mit Kontrast unter ``grenze``, schwächste zuerst.
+
+    Gleiche Farben zählen nur einmal; jedes Paar steht einmal in der Liste.
+    """
+    farben = np.asarray(palette, np.uint8)
+    if farben.ndim != 2 or farben.shape[1] != 3:
+        raise PixelkornFehler(
+            "Die Palette braucht drei Kanäle (RGB) je Farbe.",
+            "The palette needs three channels (RGB) per colour.",
+        )
+    farben = np.unique(farben, axis=0)
+    lum = relative_luminanz(farben) + 0.05
+    verhaeltnis = np.maximum(lum[:, None], lum[None, :]) / np.minimum(lum[:, None], lum[None, :])
+    i, j = np.triu_indices(len(farben), k=1)
+    schwach = verhaeltnis[i, j] < grenze
+    i, j, werte = i[schwach], j[schwach], verhaeltnis[i, j][schwach]
+    ordnung = np.argsort(werte, kind="stable")
+    return [
+        (tuple(farben[i[k]].tolist()), tuple(farben[j[k]].tolist()), float(werte[k]))
+        for k in ordnung
+    ]
+
+
 def oklab_zu_srgb(lab: np.ndarray) -> np.ndarray:
     """OKLab nach sRGB (0–255, gerundet und begrenzt, uint8)."""
     lms = (np.asarray(lab, dtype=np.float64) @ _LAB_ZU_LMS.T) ** 3
@@ -2666,6 +2709,19 @@ class _ProfileZeigen(argparse.Action):
         parser.exit()
 
 
+def _kontrast_melden(palette: np.ndarray) -> None:
+    paare = kontrast_paare(palette)
+    print(f"  Kontrast: {len(paare)} Farbpaare unter {KONTRAST_GRENZE:g}:1")
+    for a, b, wert in paare[:KONTRAST_LISTE]:
+        print(f"    #{_hex6(a)} / #{_hex6(b)}  {wert:.2f}:1")
+    if len(paare) > KONTRAST_LISTE:
+        print(f"    … und {len(paare) - KONTRAST_LISTE} weitere")
+
+
+def _hex6(rgb: Sequence[int]) -> str:
+    return "".join(f"{int(k):02x}" for k in rgb)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pixelkern",
@@ -2730,6 +2786,11 @@ def _parser() -> argparse.ArgumentParser:
         help="harte Transparenz ab dieser Deckkraft",
     )
     p.add_argument("--einzelpixel", action="store_true", help="Einzelpixel entfernen")
+    p.add_argument(
+        "--kontrast-pruefen",
+        action="store_true",
+        help=f"Farbpaare der Palette unter {KONTRAST_GRENZE:g}:1 Kontrast (WCAG) melden",
+    )
     p.add_argument("--umriss", type=_hexfarbe, metavar="RRGGBB", help="1-px-Umriss")
     p.add_argument(
         "--umriss-erweitern", action="store_true", help="Bild für den Umriss um 1 px erweitern"
@@ -2858,6 +2919,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if modus is not None:
             groesse += f", {len(palette)} von {modus.farbzahl} Farben"
         print(f"{eingabe} -> {ziel} ({groesse})")
+        if args.kontrast_pruefen:
+            _kontrast_melden(palette)
         if not palette_offen:
             continue
         neue = Palette(palette, feste.namen if feste else [], eingabe.stem)

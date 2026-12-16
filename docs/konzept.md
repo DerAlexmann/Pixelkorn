@@ -184,7 +184,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Atari 8 Bit; X68000 ungeprüft. Abgeleitete Farben: Amiga EHB (OCS-Lowres, Kanäle
   halbiert und abgerundet) und Mega Drive Shadow/Highlight (TmEEs Stufen); gewählt werden nur
   die Grundfarben, Schatten und Licht frei je Pixel statt nach Priorität.
-- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus), Kontrastprüfung der Palette.
+- **Kontrastprüfung:** Kontrast nach WCAG 2; in der Farbliste zeigt eine festgehaltene Farbe den
+  Kontrast aller anderen zu ihr, ▲ markiert Paare unter 3 : 1 (Zeichen statt nur Farbe);
+  Kommandozeile `--kontrast-pruefen` mit den zehn schwächsten Paaren.
+- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus).
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

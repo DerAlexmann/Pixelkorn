@@ -401,3 +401,44 @@ def test_dithering_wird_durchgereicht(vorlage, tmp_path, monkeypatch, argumente,
     assert pk.main([str(vorlage), "--breite", "4", "-o", str(ziel), *argumente]) == 0
     assert gesehen == [erwartet]
     assert ziel.exists()
+
+
+def test_kontrast_meldet_schwache_paare(vorlage, capsys):
+    assert pk.main([str(vorlage), "--breite", "8", "--kontrast-pruefen"]) == 0
+    aus = capsys.readouterr().out
+    assert "Kontrast: 3 Farbpaare unter 3:1" in aus
+    assert "#00ff00 / #ff0000  2.91:1" in aus
+    assert "weitere" not in aus
+
+
+def test_kontrast_kuerzt_lange_listen(vorlage, tmp_path, capsys):
+    grau = tmp_path / "grau.hex"
+    grau.write_text("".join(f"{v:02x}" * 3 + "\n" for v in range(100, 160, 5)))
+    assert (
+        pk.main([str(vorlage), "--breite", "8", "--palette", str(grau), "--kontrast-pruefen"]) == 0
+    )
+    aus = capsys.readouterr().out
+    assert "Kontrast: 66 Farbpaare unter 3:1" in aus
+    assert aus.count("    #") == 10
+    assert "… und 56 weitere" in aus
+
+
+def test_ohne_kontrast_keine_meldung(vorlage, capsys):
+    assert pk.main([str(vorlage), "--breite", "8"]) == 0
+    assert "Kontrast" not in capsys.readouterr().out
+
+
+def test_kontrast_je_eingabe_im_stapel(vorlage, tmp_path, capsys):
+    zweite = tmp_path / "zweite.png"
+    zweite.write_bytes(vorlage.read_bytes())
+    fehlt = tmp_path / "fehlt.png"
+    code = pk.main([str(vorlage), str(fehlt), str(zweite), "--breite", "8", "--kontrast-pruefen"])
+    assert code == 1
+    assert capsys.readouterr().out.count("Kontrast: 3 Farbpaare") == 2
+
+
+def test_kontrast_mit_profil_prueft_dessen_palette(vorlage, capsys):
+    assert pk.main([str(vorlage), "--profil", "cga:4", "--kontrast-pruefen"]) == 0
+    aus = capsys.readouterr().out
+    assert "Kontrast: 3 Farbpaare unter 3:1" in aus
+    assert "#55ffff / #ffffff  1.23:1" in aus

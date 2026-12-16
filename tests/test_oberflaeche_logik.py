@@ -1175,3 +1175,23 @@ def test_config_tief_oder_falsch_kodiert(ui, caplog, inhalt):
     with caplog.at_level(logging.ERROR, logger="pixelkorn"):
         assert ui.config_laden() == {}
     assert "Einstellungen nicht lesbar" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("wert", "sprache", "erwartet"),
+    [
+        (21.0, "de", "21,0 : 1"),
+        (4.478, "de", "4,4 : 1"),
+        (4.478, "en", "4.4 : 1"),
+        (2.96, "de", "2,9 : 1"),
+        (3.0, "de", "3,0 : 1"),
+        (1.0, "en", "1.0 : 1"),
+    ],
+)
+def test_kontrast_text_rundet_ab(ui_modul, wert, sprache, erwartet):
+    assert ui_modul.kontrast_text(wert, sprache) == erwartet
+
+
+def test_kontrast_schwach_unter_drei(ui_modul):
+    assert ui_modul.kontrast_schwach(2.999)
+    assert not ui_modul.kontrast_schwach(3.0)
