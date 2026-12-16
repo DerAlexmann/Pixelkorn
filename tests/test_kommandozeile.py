@@ -442,3 +442,38 @@ def test_kontrast_mit_profil_prueft_dessen_palette(vorlage, capsys):
     aus = capsys.readouterr().out
     assert "Kontrast: 3 Farbpaare unter 3:1" in aus
     assert "#55ffff / #ffffff  1.23:1" in aus
+
+
+def test_zuschnitt_vor_allen_schritten(vorlage, tmp_path):
+    ziel = tmp_path / "aus.png"
+    code = pk.main([str(vorlage), "--zuschnitt", "16,0,16,16", "--breite", "2", "-o", str(ziel)])
+    assert code == 0
+    ergebnis = pk.bild_laden(ziel)
+    assert ergebnis.shape == (2, 2, 4)
+    assert {tuple(p) for p in ergebnis.reshape(-1, 4).tolist()} == {(0, 255, 0, 255)}
+
+
+@pytest.mark.parametrize("wert", ["1,2,3", "1,2,3,4,5", "a,0,4,4", ""])
+def test_zuschnitt_falsches_format(vorlage, wert, capsys):
+    with pytest.raises(SystemExit):
+        pk.main([str(vorlage), "--zuschnitt", wert, "--breite", "2"])
+    assert "X,Y,B,H" in capsys.readouterr().err
+
+
+def test_zuschnitt_ausserhalb_ist_fehler_je_bild(vorlage, capsys):
+    assert pk.main([str(vorlage), "--zuschnitt", "20,0,16,16", "--breite", "2"]) == 1
+    assert "über das Bild" in capsys.readouterr().err
+
+
+def test_zuschnitt_im_stapel_macht_nach_fehler_weiter(vorlage, tmp_path, vier_felder, capsys):
+    klein = tmp_path / "klein.png"
+    pk.png_speichern(vier_felder, klein)  # 8 × 8: zu klein für den Zuschnitt
+    ordner = tmp_path / "aus"
+    ordner.mkdir()
+    code = pk.main(
+        [str(klein), str(vorlage), "--zuschnitt", "16,0,16,16", "--breite", "2", "-o", str(ordner)]
+    )
+    assert code == 1
+    assert "Fehler bei" in capsys.readouterr().err
+    (ergebnis,) = ordner.iterdir()
+    assert pk.bild_laden(ergebnis)[0, 0].tolist() == [0, 255, 0, 255]

@@ -74,7 +74,8 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save as on screen);
 `--profile` lists all modes. `--kontrast-pruefen` reports palette colour pairs with less than
-3 : 1 contrast (WCAG).
+3 : 1 contrast (WCAG). `--zuschnitt X,Y,B,H` crops the source before all other steps (source
+pixels).
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
 `--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as
@@ -104,9 +105,13 @@ The window tests need a display and are skipped without one. Setting the environ
   saving, "As on screen" makes non-square pixels as wide and tall as the system showed them. Your
   own profiles (`docs/profile.en.md`) are JSON files in the `profile` folder next to
   `pixelkorn.json`; Pixelkorn names faulty ones at start-up.
-- **Undo**: Ctrl+Z or ↶ takes back the last change to the settings, Ctrl+Y or ↷ restores it, up
-  to 200 steps. A dragged slider counts as one step. "Reset all" sets every setting back to its
-  default and can be undone as well. A new image starts a new history.
+- **Crop**: the "Crop" button below the source or the C key switches it on, Esc ends it. When on,
+  drag a rectangle over the image: only that part of the source is converted. Another rectangle
+  crops the selection further, "Full image" removes the crop. It applies to the current image
+  only and is not saved.
+- **Undo**: Ctrl+Z or ↶ takes back the last change to the settings or the crop, Ctrl+Y or ↷
+  restores it, up to 200 steps. A dragged slider counts as one step. "Reset all" sets every
+  setting back to its default and can be undone as well. A new image starts a new history.
 - **Preview**: source and result are shown side by side and stay on the same spot when you drag.
   Under "View" you can switch to "Split": one area with the source on the left and the result on
   the right, divided by a line with a round handle that you drag with the mouse; double-clicking it

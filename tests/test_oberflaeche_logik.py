@@ -1195,3 +1195,35 @@ def test_kontrast_text_rundet_ab(ui_modul, wert, sprache, erwartet):
 def test_kontrast_schwach_unter_drei(ui_modul):
     assert ui_modul.kontrast_schwach(2.999)
     assert not ui_modul.kontrast_schwach(3.0)
+
+
+# Original 32 × 32 Leinwandpixel ab (10, 20): vier Ergebnispixel zu je 8 px.
+_ORIGINAL = (10, 20, 4, 4)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "groesse", "erwartet"),
+    [
+        ((10, 20), (26, 36), (32, 32), (0, 0, 16, 16)),
+        ((26, 36), (10, 20), (32, 32), (0, 0, 16, 16)),  # andersherum gezogen
+        ((12.5, 22), (25.2, 30), (32, 32), (2, 2, 14, 8)),  # angeschnittene zählen mit
+        ((0, 0), (100, 100), (32, 32), (0, 0, 32, 32)),  # auf das Bild begrenzt
+        ((26, 36), (30, 40), (64, 64), (32, 32, 8, 8)),  # Vorlage doppelt so groß
+        ((0, 0), (9, 19), (32, 32), None),  # ganz daneben
+        ((20, 20), (20, 40), (32, 32), None),  # keine Breite
+    ],
+)
+def test_zuschnitt_rechteck(ui_modul, a, b, groesse, erwartet):
+    assert ui_modul.zuschnitt_rechteck(a, b, _ORIGINAL, 8, groesse) == erwartet
+
+
+def test_zuschnitt_verketten(ui_modul):
+    assert ui_modul.zuschnitt_verketten(None, (1, 2, 3, 4)) == (1, 2, 3, 4)
+    assert ui_modul.zuschnitt_verketten((10, 20, 50, 50), (1, 2, 3, 4)) == (11, 22, 3, 4)
+
+
+def test_stand_vergleicht_den_zuschnitt(ui_modul):
+    a = ui_modul.Stand({"helligkeit": 100}, None, (0, 0, 4, 4))
+    assert a.gleich(ui_modul.Stand({"helligkeit": 100}, None, (0, 0, 4, 4)))
+    assert not a.gleich(ui_modul.Stand({"helligkeit": 100}, None))
+    assert not a.gleich(ui_modul.Stand({"helligkeit": 100}, None, (0, 0, 4, 5)))

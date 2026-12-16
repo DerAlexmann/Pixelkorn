@@ -1083,6 +1083,23 @@ def umriss(bild: np.ndarray, farbe: Sequence[int], erweitern: bool = False) -> n
 # ---------------------------------------------------------------------------
 
 
+def zuschneiden(bild: np.ndarray, x: int, y: int, breite: int, hoehe: int) -> np.ndarray:
+    """Ausschnitt ab Spalte ``x``, Zeile ``y`` als eigene Kopie; das Rechteck muss
+    ganz im Bild liegen und mindestens ein Pixel groß sein."""
+    h, w = bild.shape[:2]
+    if breite < 1 or hoehe < 1:
+        raise PixelkornFehler(
+            f"Der Zuschnitt muss mindestens 1 × 1 Pixel groß sein, nicht {breite} × {hoehe}.",
+            f"The crop must be at least 1 × 1 pixel, not {breite} × {hoehe}.",
+        )
+    if x < 0 or y < 0 or x + breite > w or y + hoehe > h:
+        raise PixelkornFehler(
+            f"Der Zuschnitt {x},{y},{breite},{hoehe} reicht über das Bild ({w} × {h}) hinaus.",
+            f"The crop {x},{y},{breite},{hoehe} extends beyond the image ({w} × {h}).",
+        )
+    return bild[y : y + hoehe, x : x + breite].copy()
+
+
 def vergroessern(bild: np.ndarray, faktor_x: int, faktor_y: int | None = None) -> np.ndarray:
     """Ganzzahlig vergrößern (Pixelwiederholung); getrennte Faktoren für nicht
     quadratische Bildschirmpixel."""
@@ -2672,6 +2689,17 @@ def _blockgroesse(text: str) -> float:
     return block
 
 
+def _zuschnitt(text: str) -> tuple[int, int, int, int]:
+    teile = text.split(",")
+    try:
+        werte = tuple(int(t) for t in teile)
+    except ValueError as fehler:
+        raise argparse.ArgumentTypeError(f"kein Zuschnitt im Format X,Y,B,H: {text!r}") from fehler
+    if len(werte) != 4:
+        raise argparse.ArgumentTypeError(f"kein Zuschnitt im Format X,Y,B,H: {text!r}")
+    return werte
+
+
 def _faktor(text: str) -> float:
     try:
         faktor = float(text)
@@ -2787,6 +2815,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--einzelpixel", action="store_true", help="Einzelpixel entfernen")
     p.add_argument(
+        "--zuschnitt",
+        type=_zuschnitt,
+        metavar="X,Y,B,H",
+        help="vor allem anderen auf dieses Rechteck zuschneiden (Pixel der Vorlage)",
+    )
+    p.add_argument(
         "--kontrast-pruefen",
         action="store_true",
         help=f"Farbpaare der Palette unter {KONTRAST_GRENZE:g}:1 Kontrast (WCAG) melden",
@@ -2898,6 +2932,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for eingabe in args.eingaben:
         try:
             vorlage = bild_laden(eingabe)
+            if args.zuschnitt is not None:
+                vorlage = zuschneiden(vorlage, *args.zuschnitt)
             ergebnis, palette = verarbeiten(vorlage, einstellungen)
             faktoren = (
                 bildschirm_faktoren(modus.pixelform, args.skalieren)

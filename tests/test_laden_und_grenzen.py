@@ -74,3 +74,31 @@ def test_kommandozeile_meldet_zu_grosse_vergroesserung(tmp_path, monkeypatch, ca
     assert code == 1
     assert "zu groß zum Speichern" in capsys.readouterr().err
     assert not list(tmp_path.glob("e_pixelkorn*"))
+
+
+# --- Zuschnitt ---------------------------------------------------------------
+
+
+def test_zuschneiden_liefert_kopie_des_rechtecks(vier_felder):
+    teil = pk.zuschneiden(vier_felder, 4, 0, 4, 2)
+    assert teil.shape == (2, 4, 4)
+    assert (teil == vier_felder[0, 4]).all()  # nur Grün
+    teil[:] = 0
+    assert vier_felder[0, 4].tolist() == [0, 255, 0, 255]  # Vorlage unverändert
+    assert pk.zuschneiden(vier_felder, 0, 0, 8, 8).tolist() == vier_felder.tolist()
+
+
+@pytest.mark.parametrize(
+    ("rechteck", "teil"),
+    [
+        ((0, 0, 0, 4), "mindestens 1 × 1"),
+        ((0, 0, 4, -1), "mindestens 1 × 1"),
+        ((-1, 0, 4, 4), "über das Bild"),
+        ((0, -1, 4, 4), "über das Bild"),
+        ((5, 0, 4, 4), "über das Bild"),
+        ((0, 5, 4, 4), "über das Bild"),
+    ],
+)
+def test_zuschneiden_lehnt_falsche_rechtecke_ab(vier_felder, rechteck, teil):
+    with pytest.raises(pk.PixelkornFehler, match=teil):
+        pk.zuschneiden(vier_felder, *rechteck)

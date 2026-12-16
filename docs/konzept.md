@@ -187,7 +187,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
 - **Kontrastprüfung:** Kontrast nach WCAG 2; in der Farbliste zeigt eine festgehaltene Farbe den
   Kontrast aller anderen zu ihr, ▲ markiert Paare unter 3 : 1 (Zeichen statt nur Farbe);
   Kommandozeile `--kontrast-pruefen` mit den zehn schwächsten Paaren.
-- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus).
+- **Zuschnitt:** Werkzeug „Zuschnitt“ (Taste C) in der Karte der Vorlage; ein gezogenes
+  Rechteck wird zur Vorlage, angeschnittene Pixel zählen mit, ein weiteres Rechteck schneidet
+  weiter zu. Eigener Schritt im Verlauf, gilt nur für das aktuelle Bild und leert das erkannte
+  Raster. Kommandozeile `--zuschnitt X,Y,B,H` vor allen anderen Schritten.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

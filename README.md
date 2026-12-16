@@ -76,6 +76,7 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
 `--kontrast-pruefen` meldet die Farbpaare der Palette mit weniger als 3 : 1 Kontrast (WCAG).
+`--zuschnitt X,Y,B,H` schneidet die Vorlage vor allen anderen Schritten zu (Pixel der Vorlage).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
 werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt
@@ -104,10 +105,14 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   solange gesperrt. Beim Speichern macht „Wie auf dem Bildschirm“ nicht quadratische Pixel so
   breit und hoch, wie das System sie zeigte. Eigene Profile (`docs/profile.md`) liegen als
   JSON-Dateien im Ordner `profile` neben `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
-- **Rückgängig**: Strg+Z oder ↶ nimmt die letzte Änderung an den Einstellungen zurück, Strg+Y oder
-  ↷ stellt sie wieder her, bis zu 200 Schritte. Ein gezogener Regler zählt als ein Schritt.
-  „Alles zurücksetzen“ stellt alle Einstellungen auf die Vorgaben und lässt sich ebenfalls
-  zurücknehmen. Ein neues Bild beginnt einen neuen Verlauf.
+- **Zuschnitt**: Der Knopf „Zuschnitt“ unter der Vorlage oder die Taste C schaltet ihn ein, Esc
+  beendet ihn. Eingeschaltet ein Rechteck über das Bild ziehen: Nur dieser Teil der Vorlage wird
+  umgewandelt. Ein weiteres Rechteck schneidet den Ausschnitt weiter zu, „Ganzes Bild“ hebt den
+  Zuschnitt auf. Er gilt nur für das aktuelle Bild und wird nicht gespeichert.
+- **Rückgängig**: Strg+Z oder ↶ nimmt die letzte Änderung an den Einstellungen oder am Zuschnitt
+  zurück, Strg+Y oder ↷ stellt sie wieder her, bis zu 200 Schritte. Ein gezogener Regler zählt
+  als ein Schritt. „Alles zurücksetzen“ stellt alle Einstellungen auf die Vorgaben und lässt sich
+  ebenfalls zurücknehmen. Ein neues Bild beginnt einen neuen Verlauf.
 - **Vorschau**: Original und Ergebnis stehen nebeneinander und zeigen beim Verschieben dieselbe
   Stelle. Unter „Ansicht“ lässt sich auf „Überblenden“ umschalten: eine Fläche, links das Original,
   rechts das Ergebnis, getrennt durch eine Linie mit rundem Griff, die du mit der Maus ziehst; ein

@@ -2651,3 +2651,214 @@ def test_klick_in_die_farbliste_zeigt_und_loest_den_kontrast(app, vorlage_pfad):
     liste.update()
     rechts = [liste.itemcget(i, "text") for i in liste.find_withtag("rechts")]
     assert rechts == ["25,0 %"] * 4 and not liste.find_withtag("schwach")
+
+
+# ----------------------------------------------------------------- Zuschnitt
+
+
+def _zuschnitt_ziehen(app, von, bis):
+    """Rechteck in Pixeln der 32 × 32-Vorlage ziehen (Zoom 8: 1 Vorlagepixel = 1 px)."""
+    ox, oy = app._lage["original"][:2]
+    app._zuschnitt_umschalten(True)
+    _klick(app.ansichten["ergebnis"], (ox + von[0], oy + von[1]), bis=(ox + bis[0], oy + bis[1]))
+
+
+def _zuschnitt_fertig(app):
+    warten(app.root, lambda: app.ergebnis is not None and fertig(app))
+    assert app.status[0] == "fertig", app.status
+
+
+def test_zuschnitt_per_maus_mit_rueckgaengig(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    assert app.zuschnitt_weg_knopf.cget("state") == "disabled"
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    _zuschnitt_fertig(app)
+    assert app.zuschnitt == (0, 0, 16, 16) and app.vorlage.shape == (16, 16, 4)
+    assert not app._zuschnitt_werkzeug  # ein Rechteck je Einschalten
+    assert app.quelle.shape == (32, 32, 4)
+    assert {tuple(p) for p in app.ergebnis.bild.reshape(-1, 4).tolist()} == {(255, 0, 0, 255)}
+    assert app.vorlage_label.cget("text").endswith("16 × 16 Pixel, zugeschnitten")
+    assert app.zuschnitt_weg_knopf.cget("state") == "normal"
+    assert not app.ansichten["ergebnis"].find_withtag("zuschnitt")
+    app.rueckgaengig()
+    assert app.zuschnitt is None and app.vorlage.shape == (32, 32, 4)
+    assert app.zuschnitt_weg_knopf.cget("state") == "disabled"
+    app.wiederholen()
+    assert app.zuschnitt == (0, 0, 16, 16)
+    app.zuschnitt_weg_knopf.invoke()
+    assert app.zuschnitt is None and app.vorlage is app.quelle
+    app.rueckgaengig()
+    assert app.zuschnitt == (0, 0, 16, 16)
+
+
+def test_zuschnitt_im_zuschnitt_rechnet_auf_das_ganze_bild(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (0, 0), (32, 16))  # obere Hälfte
+    _zuschnitt_fertig(app)
+    _zoom(app, 8)
+    ox, oy, spalten, zeilen = app._lage["original"]
+    # Rechte Hälfte des Ausschnitts: in Leinwandpunkten des neuen, halb so hohen Bildes.
+    breite = spalten * app._lage["faktor"]
+    app._zuschnitt_umschalten(True)
+    _klick(
+        app.ansichten["ergebnis"],
+        (ox + breite / 2, oy),
+        bis=(ox + breite, oy + zeilen * app._lage["faktor"]),
+    )
+    _zuschnitt_fertig(app)
+    assert app.zuschnitt == (16, 0, 16, 16)
+    assert {tuple(p) for p in app.ergebnis.bild.reshape(-1, 4).tolist()} == {(0, 255, 0, 255)}
+
+
+def test_zuschnitt_neben_das_bild_aendert_nichts(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    ox, oy = app._lage["original"][:2]
+    app._zuschnitt_umschalten(True)
+    _klick(app.ansichten["ergebnis"], (ox - 20, oy - 20), bis=(ox - 5, oy + 30))
+    assert app.zuschnitt is None and app._zuschnitt_werkzeug
+    _klick(app.ansichten["ergebnis"], (ox + 4, oy + 4))  # Klick ohne Ziehen
+    assert app.zuschnitt is None
+
+
+def test_neue_vorlage_vergisst_den_zuschnitt(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    warten(app.root, lambda: fertig(app))
+    app.erkannt_cache[99] = "alt"
+    laden_und_warten(app, vorlage_pfad)
+    assert app.zuschnitt is None and app.vorlage.shape == (32, 32, 4)
+    assert 99 not in app.erkannt_cache
+    assert not app._verlauf.kann_zurueck()
+
+
+def test_zuschnitt_leert_das_erkannte_raster(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    app.erkannt_cache[99] = "alt"
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    assert 99 not in app.erkannt_cache
+
+
+def test_zuschnitt_und_pipette_schliessen_sich_aus(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._pipette_umschalten(True)
+    app._zuschnitt_umschalten(True)
+    assert app._zuschnitt_werkzeug and not app.pipette.get()
+    app._pipette_umschalten(True)
+    assert app.pipette.get() and not app._zuschnitt_werkzeug
+
+
+def test_esc_bricht_rechteck_und_werkzeug_ab(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    ansicht = app.ansichten["ergebnis"]
+    ox, oy = app._lage["original"][:2]
+    app._zuschnitt_umschalten(True)
+    x, y = _fenster(ansicht, (ox + 2, oy + 2))
+    ansicht.event_generate("<ButtonPress-1>", x=x, y=y)
+    x, y = _fenster(ansicht, (ox + 20, oy + 20))
+    ansicht.event_generate("<B1-Motion>", x=x, y=y, state=0x100)
+    assert ansicht.find_withtag("zuschnitt")
+    assert app._pipette_beenden_taste(None) == "break"
+    assert not ansicht.find_withtag("zuschnitt") and app._zuschnitt_werkzeug
+    ansicht.event_generate("<ButtonRelease-1>", x=x, y=y)
+    assert app.zuschnitt is None
+    assert app._pipette_beenden_taste(None) == "break"
+    assert not app._zuschnitt_werkzeug
+    assert app._pipette_beenden_taste(None) is None
+
+
+def test_taste_c_schaltet_den_zuschnitt(app, vorlage_pfad):
+    ereignis = type("E", (), {"widget": app.root, "state": 0})()
+    assert app._zuschnitt_taste(ereignis) is None  # ohne Bild nichts zuzuschneiden
+    laden_und_warten(app, vorlage_pfad)
+    assert app._zuschnitt_taste(ereignis) == "break" and app._zuschnitt_werkzeug
+    ereignis.state = 0x4  # Strg+C bleibt Kopieren
+    assert app._zuschnitt_taste(ereignis) is None and app._zuschnitt_werkzeug
+
+
+@pytest.mark.parametrize("sprache", ["de", "en"])
+def test_zuschnitt_knoepfe_passen_in_die_karte(ui, tk_wurzel, sprache):
+    ui.config_speichern({"sprache": sprache})
+    app = ui.App(tk_wurzel, ablage_aktiv=False)
+    tk_wurzel.geometry(f"{app._px(900)}x{app._px(600)}+0+0")
+    tk_wurzel.update()
+    leiste = app.zuschnitt_knopf.master
+    rechts = leiste.winfo_rootx() + leiste.winfo_width()
+    for kind in leiste.winfo_children():
+        assert kind.winfo_width() >= kind.winfo_reqwidth(), kind
+        assert kind.winfo_rootx() + kind.winfo_width() <= rechts, kind
+
+
+def test_bild_speichern_nach_zuschnitt(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    app.vars["skalieren"].set("1")
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    _zuschnitt_fertig(app)
+    ziel = tmp_path / "aus.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    app.bild_speichern()
+    warten(app.root, lambda: app.status[0] == "fertig" and "Gespeichert" in app.status[1])
+    gespeichert = pk.bild_laden(ziel)
+    assert gespeichert.shape == (4, 4, 4)
+    assert {tuple(p) for p in gespeichert.reshape(-1, 4).tolist()} == {(255, 0, 0, 255)}
+
+
+def test_zuschnitt_fragt_vor_neuem_bild_auch_ohne_ergebnis(
+    app, nachfragen, vorlage_pfad, vier_felder
+):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    assert app.ergebnis is None  # die neue Rechnung läuft noch
+    nachfragen["antwort"] = None
+    app.vorlage_setzen(vier_felder, "andere.png")
+    assert nachfragen["fragen"] and app.vorlage_name == "felder.png"
+
+
+def test_zuschnitt_in_der_ueberblend_ansicht(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (16, 16), (32, 32))
+    _zuschnitt_fertig(app)
+    assert app.zuschnitt == (16, 16, 16, 16) and app._trenner == 0.5
+    assert {tuple(p) for p in app.ergebnis.bild.reshape(-1, 4).tolist()} == {(255, 255, 255, 255)}
+
+
+def test_neu_gezeichnete_vorschau_bricht_das_rechteck_ab(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    ansicht = app.ansichten["ergebnis"]
+    ox, oy = app._lage["original"][:2]
+    app._zuschnitt_umschalten(True)
+    x, y = _fenster(ansicht, (ox + 2, oy + 2))
+    ansicht.event_generate("<ButtonPress-1>", x=x, y=y)
+    x, y = _fenster(ansicht, (ox + 20, oy + 20))
+    ansicht.event_generate("<B1-Motion>", x=x, y=y, state=0x100)
+    app._vorschau_zeichnen()  # etwa ein neues Ergebnis oder eine neue Fenstergröße
+    ansicht.event_generate("<ButtonRelease-1>", x=x, y=y)
+    assert app.zuschnitt is None and app._zuschnitt_werkzeug
+
+
+def test_zuschnitt_werkzeug_ohne_lage_schiebt_nicht(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._zuschnitt_umschalten(True)
+    app._lage = None
+    app._druecken(app.ansichten["ergebnis"], SimpleNamespace(x=10, y=10))
+    assert app._ziehen == {}
+
+
+def test_zuschnitt_hinweis_auf_englisch(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    _zoom(app, 8)
+    _zuschnitt_ziehen(app, (0, 0), (16, 16))
+    app.sprache = "en"
+    app._vorlage_zeigen()
+    assert app.vorlage_label.cget("text").endswith("16 × 16 pixels, cropped")

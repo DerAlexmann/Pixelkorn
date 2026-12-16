@@ -265,6 +265,10 @@ TEXTE: dict[str, tuple[str, str]] = {
     "einfuegen": ("Einfügen", "Paste"),
     "keine_vorlage": ("Noch keine Vorlage geladen.", "No source loaded yet."),
     "vorlage_info": ("{name}\n{breite} × {hoehe} Pixel", "{name}\n{breite} × {hoehe} pixels"),
+    "vorlage_info_zuschnitt": (
+        "{name}\n{breite} × {hoehe} Pixel, zugeschnitten",
+        "{name}\n{breite} × {hoehe} pixels, cropped",
+    ),
     "zwischenablage": ("Zwischenablage", "Clipboard"),
     "karte_profil": ("Systemprofil", "System profile"),
     "profil_system": ("System", "System"),
@@ -566,6 +570,18 @@ TEXTE: dict[str, tuple[str, str]] = {
     "antwort_speichern": ("Speichern", "Save"),
     "antwort_verwerfen": ("Verwerfen", "Discard"),
     "antwort_abbrechen": ("Abbrechen", "Cancel"),
+    "tipp_zuschnitt": (
+        "Zuschnitt ein- und ausschalten (Taste C, Esc beendet). Eingeschaltet ein Rechteck "
+        "über das Bild ziehen: Nur dieser Teil der Vorlage wird umgewandelt. Strg+Z nimmt "
+        "den Zuschnitt zurück; er gilt nur für dieses Bild und wird nicht gespeichert.",
+        "Switch cropping on and off (key C, Esc ends it). When on, drag a rectangle over the "
+        "image: only that part of the source is converted. Ctrl+Z undoes the crop; it applies "
+        "to this image only and is not saved.",
+    ),
+    "tipp_zuschnitt_weg": (
+        "Zuschnitt aufheben und wieder das ganze Bild umwandeln.",
+        "Remove the crop and convert the whole image again.",
+    ),
     "tipp_pipette": (
         "Pipette ein- und ausschalten (Taste I, Esc beendet). Eingeschaltet steht über dem "
         "Bild Position, Farbe und Anteil des Pixels unter dem Zeiger; ein Klick hält die "
@@ -604,6 +620,8 @@ TEXTE: dict[str, tuple[str, str]] = {
     "farbliste": ("Farbliste", "Colour list"),
     "farbliste_titel": ("{anzahl} Farben", "{anzahl} colours"),
     "pipette": ("Pipette", "Colour picker"),
+    "zuschnitt": ("Zuschnitt", "Crop"),
+    "zuschnitt_weg": ("Ganzes Bild", "Full image"),
     "pipette_hinweis": (
         "Zeiger über das Bild führen – ein Klick hält die Farbe fest.",
         "Move the pointer over the image – a click pins the colour.",
@@ -1347,6 +1365,37 @@ def pixel_unter(
     return None
 
 
+def zuschnitt_rechteck(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    original: tuple[float, float, int, int],
+    faktor: int,
+    vorlage_groesse: tuple[int, int],
+) -> tuple[int, int, int, int] | None:
+    """Ein zwischen den Leinwandpunkten ``a`` und ``b`` gezogenes Rechteck in Pixeln der
+    Vorlage (x, y, Breite, Höhe), auf das Bild begrenzt; None, wenn nichts davon bleibt.
+    Angeschnittene Vorlagepixel zählen mit, damit der Rand nicht abgeschnitten wird."""
+    ox, oy, spalten, zeilen = original
+    vh, vw = vorlage_groesse
+    sx, sy = vw / (spalten * faktor), vh / (zeilen * faktor)
+    links = max(0, math.floor((min(a[0], b[0]) - ox) * sx))
+    rechts = min(vw, math.ceil((max(a[0], b[0]) - ox) * sx))
+    oben = max(0, math.floor((min(a[1], b[1]) - oy) * sy))
+    unten = min(vh, math.ceil((max(a[1], b[1]) - oy) * sy))
+    if rechts - links < 1 or unten - oben < 1:
+        return None
+    return links, oben, rechts - links, unten - oben
+
+
+def zuschnitt_verketten(
+    alt: tuple[int, int, int, int] | None, neu: tuple[int, int, int, int]
+) -> tuple[int, int, int, int]:
+    """Ein Zuschnitt im schon zugeschnittenen Bild, umgerechnet auf das ganze Bild."""
+    if alt is None:
+        return neu
+    return alt[0] + neu[0], alt[1] + neu[1], neu[2], neu[3]
+
+
 def linien(kanten, massstab: float, versatz: float) -> list[int]:
     """Bildschirmlage von Zellgrenzen: Grenze ``k`` liegt bei ``versatz + k * massstab``."""
     return [round(versatz + float(k) * massstab) for k in kanten]
@@ -1674,10 +1723,12 @@ class Stand:
 
     werte: dict[str, object]
     palette: pk.Palette | None
+    # Zuschnitt der Vorlage (x, y, Breite, Höhe); gehört zum Bild, nicht zu den Einstellungen.
+    zuschnitt: tuple[int, int, int, int] | None = None
 
     def gleich(self, anderer: Stand, ohne: tuple[str, ...] = ()) -> bool:
         # Die Palette zählt als dieselbe Datei, wenn es dasselbe geladene Objekt ist.
-        return self.palette is anderer.palette and all(
+        return (self.palette is anderer.palette and self.zuschnitt == anderer.zuschnitt) and all(
             self.werte.get(n) == anderer.werte.get(n)
             for n in self.werte.keys() | anderer.werte.keys()
             if n not in ohne
@@ -1771,6 +1822,10 @@ class App:
         self._anteile: dict[tuple[int, int, int], int] = {}
 
         self.vorlage: np.ndarray | None = None
+        # Das geladene Bild ohne Zuschnitt; ``vorlage`` ist der umgewandelte Ausschnitt.
+        self.quelle: np.ndarray | None = None
+        self.zuschnitt: tuple[int, int, int, int] | None = None
+        self._zuschnitt_werkzeug = False
         self._vorschau_quelle: np.ndarray | None = None
         self.vorlage_name = ""
         self.palette: pk.Palette | None = None
@@ -2352,6 +2407,20 @@ class App:
             innen, font=FONT_SMALL, bg=f["CARD"], fg=f["MUTED"], anchor="w", justify="left"
         )
         self.vorlage_label.pack(fill="x", pady=(6, 0))
+        zeile = self._zeile(innen)
+        self.zuschnitt_knopf = self._knopf(zeile, "zuschnitt", self._zuschnitt_umschalten)
+        # Nach den Farben von _knopf und neben dem Tooltip: Ein an Knopf ist farbig.
+        self.zuschnitt_knopf.bind(
+            "<Enter>", lambda _e: self._zuschnitt_knopf_faerben(hover=True), add="+"
+        )
+        self.zuschnitt_knopf.bind("<Leave>", lambda _e: self._zuschnitt_knopf_faerben(), add="+")
+        self.zuschnitt_knopf.pack(side="left")
+        self._zuschnitt_knopf_faerben()
+        self.zuschnitt_weg_knopf = self._knopf(
+            zeile, "zuschnitt_weg", lambda: self._zuschnitt_aendern(None)
+        )
+        self.zuschnitt_weg_knopf.pack(side="left", padx=(8, 0))
+        self._zuschnitt_knoepfe()
 
     def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> ttk.Scale:
         f = self.farben
@@ -2691,6 +2760,8 @@ class App:
             r.bind_all(taste, frei(lambda _e: self._zoom_setzen("fit")))
         for taste in ("<KeyPress-i>", "<KeyPress-I>"):
             r.bind_all(taste, frei(self._pipette_taste))
+        for taste in ("<KeyPress-c>", "<KeyPress-C>"):
+            r.bind_all(taste, frei(self._zuschnitt_taste))
         r.bind_all("<Escape>", frei(self._pipette_beenden_taste), add="+")
 
     def _ohne_nachfrage(self, rueckruf: Callable) -> Callable:
@@ -2825,9 +2896,18 @@ class App:
     def vorlage_setzen(self, bild: np.ndarray, name: str) -> None:
         if not self._verwerfen_ok():
             return
+        self.quelle = bild
+        self.zuschnitt = None
+        self.vorlage_name = name
+        self._vorlage_wechseln(bild)
+        self._zuschnitt_knoepfe()
+        # Ein neues Bild beginnt einen neuen Verlauf; ungespeichert ist es erst nach Änderungen.
+        self._verlauf_neu()
+        self._gespeichert = self._verlauf.aktuell
+
+    def _vorlage_wechseln(self, bild: np.ndarray) -> None:
         self.vorlage = bild
         self._vorschau_quelle = vorschau_quelle(bild)
-        self.vorlage_name = name
         # Ergebnisse zur alten Vorlage, die noch unterwegs sind, gelten nicht mehr.
         self.rechner.verwerfen()
         self.erkannt_cache.clear()
@@ -2843,16 +2923,14 @@ class App:
         self._vorlage_zeigen()
         self._vorschau_zeichnen()
         self.neu_rechnen()
-        # Ein neues Bild beginnt einen neuen Verlauf; ungespeichert ist es erst nach Änderungen.
-        self._verlauf_neu()
-        self._gespeichert = self._verlauf.aktuell
 
     def _vorlage_zeigen(self) -> None:
         if self.vorlage is None:
             inhalt = self.t("keine_vorlage")
         else:
             h, w = self.vorlage.shape[:2]
-            inhalt = self.t("vorlage_info", name=self.vorlage_name, breite=w, hoehe=h)
+            schluessel = "vorlage_info" if self.zuschnitt is None else "vorlage_info_zuschnitt"
+            inhalt = self.t(schluessel, name=self.vorlage_name, breite=w, hoehe=h)
         self.vorlage_label.configure(text=inhalt)
 
     # ------------------------------------------------------------- Palette
@@ -2913,7 +2991,7 @@ class App:
     # ------------------------------------------------------------- Verlauf
     def _stand(self) -> Stand:
         werte = {n: self.root.getvar(str(v)) for n, v in self.vars.items()}
-        return Stand(werte, self.palette)
+        return Stand(werte, self.palette, self.zuschnitt)
 
     def _stand_setzen(self, werte: dict[str, object], palette: pk.Palette | None) -> None:
         for name, wert in werte.items():
@@ -2967,6 +3045,7 @@ class App:
         stand = schritt()
         if stand is not None:
             self._stand_setzen(stand.werte, stand.palette)
+            self._zuschnitt_anwenden(stand.zuschnitt)
             self._verlauf_festhalten(sofort=True)
         self._verlauf_knoepfe()
 
@@ -2977,9 +3056,10 @@ class App:
 
     # ------------------------------------------------------------- Nachfragen
     def _ungespeichert(self) -> bool:
-        return self.ergebnis is not None and not self._stand().gleich(
-            self._gespeichert, ohne=NUR_SPEICHERN
-        )
+        # Nach einem Zuschnitt fehlt das Ergebnis kurz (oder ganz, wenn die Rechnung
+        # scheitert); verloren ginge trotzdem etwas.
+        etwas_da = self.ergebnis is not None or self.zuschnitt is not None
+        return etwas_da and not self._stand().gleich(self._gespeichert, ohne=NUR_SPEICHERN)
 
     def _verwerfen_ok(self) -> bool:
         """Vor neuem Bild, Leeren und Schließen: Ginge ein geändertes Ergebnis verloren,
@@ -3078,6 +3158,10 @@ class App:
             self.root.after_cancel(self._entprellen_id)
             self._entprellen_id = None
         self.vorlage = None
+        self.quelle = None
+        self.zuschnitt = None
+        self._zuschnitt_umschalten(False)
+        self._zuschnitt_knoepfe()
         self._vorschau_quelle = None
         self.vorlage_name = ""
         self.erkannt_cache.clear()
@@ -3303,6 +3387,9 @@ class App:
         self._vorschau_id = None
         if not hasattr(self, "ansichten"):
             return
+        # Ein halb gezogenes Rechteck bezöge sich auf die alte Lage des Bildes.
+        if self._ziehen.get("art") == "zuschnitt":
+            self._ziehen = {}
         if anker is None:
             anker = self._anker()
         f = self.farben
@@ -3565,6 +3652,17 @@ class App:
 
     # ------------------------------------------------------------- Maus in der Vorschau
     def _druecken(self, ansicht: tk.Canvas, e) -> None:
+        if self._zuschnitt_werkzeug:
+            if self._lage is None:  # noch kein Ergebnis: nichts zu messen, nichts zu schieben
+                self._ziehen = {}
+                return
+            self._ziehen = {
+                "art": "zuschnitt",
+                "start": (e.x, e.y),
+                "punkt": (ansicht.canvasx(e.x), ansicht.canvasy(e.y)),
+                "bewegt": False,
+            }
+            return
         greift = self._am_trenner(ansicht, e)
         if not greift:
             ansicht.scan_mark(e.x, e.y)
@@ -3583,7 +3681,11 @@ class App:
             z["bewegt"] = True
         if not z["bewegt"]:
             return
-        if z["art"] == "trenner":
+        if z["art"] == "zuschnitt":
+            self._zuschnitt_rahmen(
+                ansicht, z["punkt"], (ansicht.canvasx(e.x), ansicht.canvasy(e.y))
+            )
+        elif z["art"] == "trenner":
             if self._lage is not None:
                 self._trenner_auf(ansicht.canvasx(e.x))
         else:
@@ -3595,6 +3697,20 @@ class App:
 
     def _loslassen(self, ansicht: tk.Canvas, e) -> None:
         z, self._ziehen = self._ziehen, {}
+        if z and z["art"] == "zuschnitt":
+            self._zuschnitt_rahmen_weg()
+            if z["bewegt"] and self._lage is not None and self.vorlage is not None:
+                rechteck = zuschnitt_rechteck(
+                    z["punkt"],
+                    (ansicht.canvasx(e.x), ansicht.canvasy(e.y)),
+                    self._lage["original"],
+                    self._lage["faktor"],
+                    self.vorlage.shape[:2],
+                )
+                if rechteck is not None:
+                    self._zuschnitt_umschalten(False)
+                    self._zuschnitt_aendern(zuschnitt_verketten(self.zuschnitt, rechteck))
+            return
         # Ein Klick auf die Trennlinie greift sie nur; er hält keine Farbe fest.
         if z and not z["bewegt"] and z["art"] == "schieben" and self.pipette.get():
             self._festhalten(self._pixel_bei(ansicht, e))
@@ -3626,9 +3742,12 @@ class App:
         if (
             self.ansicht.get() == "ueberblenden"
             and self._lage is not None
+            and not self._zuschnitt_werkzeug
             and self._am_trenner(ansicht, e)
         ):
             zeiger = "sb_h_double_arrow"
+        elif self._zuschnitt_werkzeug and pos is not None:
+            zeiger = "tcross"
         elif self.pipette.get() and pos is not None:
             zeiger = self._pipette_zeiger()
         else:
@@ -3662,36 +3781,107 @@ class App:
             ansicht.configure(cursor="")
         self._pipette_zeigen()
 
+    # ------------------------------------------------------------- Zuschnitt
+    def _zuschnitt_umschalten(self, an: bool | None = None) -> None:
+        an = (not self._zuschnitt_werkzeug) if an is None else an
+        if an and self.vorlage is None:
+            an = False
+        if an and self.pipette.get():
+            self._pipette_umschalten(False)
+        self._zuschnitt_werkzeug = an
+        if not an and self._ziehen.get("art") == "zuschnitt":
+            self._ziehen = {}
+        self._zuschnitt_rahmen_weg()
+        self._zuschnitt_knopf_faerben()
+        self._zeiger_auffrischen()
+
+    def _zuschnitt_knopf_faerben(self, hover: bool = False) -> None:
+        self._werkzeug_knopf_faerben("zuschnitt_knopf", self._zuschnitt_werkzeug, hover)
+
+    def _zuschnitt_knoepfe(self) -> None:
+        knopf = getattr(self, "zuschnitt_weg_knopf", None)
+        if knopf is not None and knopf.winfo_exists():
+            knopf.configure(state="disabled" if self.zuschnitt is None else "normal")
+
+    def _zuschnitt_rahmen(
+        self, ansicht: tk.Canvas, a: tuple[float, float], b: tuple[float, float]
+    ) -> None:
+        self._zuschnitt_rahmen_weg()
+        # Schwarz unter weißen Strichen: auf hellen wie dunklen Bildern zu sehen.
+        ansicht.create_rectangle(*a, *b, outline="#000000", width=1, tags="zuschnitt")
+        ansicht.create_rectangle(*a, *b, outline="#ffffff", dash=(4, 4), tags="zuschnitt")
+
+    def _zuschnitt_rahmen_weg(self) -> None:
+        for ansicht in getattr(self, "ansichten", {}).values():
+            ansicht.delete("zuschnitt")
+
+    def _zuschnitt_aendern(self, zuschnitt: tuple[int, int, int, int] | None) -> None:
+        """Ein Zuschnitt ist ein eigener Schritt im Verlauf."""
+        if self.quelle is None or zuschnitt == self.zuschnitt:
+            return
+        self._verlauf_festhalten(sofort=True)
+        self._zuschnitt_anwenden(zuschnitt)
+        self._verlauf_festhalten(sofort=True)
+
+    def _zuschnitt_anwenden(self, zuschnitt: tuple[int, int, int, int] | None) -> None:
+        if self.quelle is None or zuschnitt == self.zuschnitt:
+            return
+        bild = self.quelle if zuschnitt is None else pk.zuschneiden(self.quelle, *zuschnitt)
+        self.zuschnitt = zuschnitt
+        self._vorlage_wechseln(bild)
+        self._zuschnitt_knoepfe()
+
     # ------------------------------------------------------------- Pipette als Werkzeug
     def _pipette_umschalten(self, an: bool | None = None) -> None:
         self.pipette.set(not self.pipette.get() if an is None else an)
+        if self.pipette.get() and self._zuschnitt_werkzeug:
+            self._zuschnitt_umschalten(False)
         self._pipette_knopf_faerben()
         self._zeiger_auffrischen()
 
     def _pipette_knopf_faerben(self, hover: bool = False) -> None:
-        knopf = getattr(self, "pipette_knopf", None)
+        self._werkzeug_knopf_faerben("pipette_knopf", self.pipette.get(), hover)
+
+    def _werkzeug_knopf_faerben(self, name: str, an: bool, hover: bool) -> None:
+        knopf = getattr(self, name, None)
         if knopf is None or not knopf.winfo_exists():
             return
         f = self.farben
-        if self.pipette.get():
+        if an:
             bg, fg = (f["ACCENT_DARK"] if hover else f["ACCENT"]), f["ON_ACCENT"]
         else:
             bg, fg = (f["BTN_HOVER"] if hover else f["BTN_BG"]), f["BTN_TEXT"]
         knopf.configure(bg=bg, fg=fg, activebackground=bg, activeforeground=fg)
 
     def _pipette_taste(self, e) -> str | None:
-        # In Eingabefeldern ist „i“ ein Buchstabe; nur feste Auswahllisten tippen nichts.
+        return self._werkzeug_taste(e, self._pipette_umschalten)
+
+    def _zuschnitt_taste(self, e) -> str | None:
+        if self.vorlage is None:
+            return None
+        return self._werkzeug_taste(e, self._zuschnitt_umschalten)
+
+    def _werkzeug_taste(self, e, umschalten: Callable[[], None]) -> str | None:
+        # In Eingabefeldern ist ein Buchstabe ein Buchstabe; nur feste Auswahllisten tippen nichts.
         w = e.widget
         if isinstance(w, (tk.Entry, ttk.Entry)) and not (
             isinstance(w, ttk.Combobox) and w.instate(["readonly"])
         ):
             return None
-        if e.state & 0x4:  # Strg+I bleibt frei
+        if e.state & 0x4:  # Strg+I und Strg+C bleiben frei
             return None
-        self._pipette_umschalten()
+        umschalten()
         return "break"
 
     def _pipette_beenden_taste(self, _e) -> str | None:
+        # Esc bricht zuerst ein laufendes Rechteck ab, dann das Zuschnitt-Werkzeug.
+        if self._ziehen.get("art") == "zuschnitt":
+            self._ziehen = {}
+            self._zuschnitt_rahmen_weg()
+            return "break"
+        if self._zuschnitt_werkzeug:
+            self._zuschnitt_umschalten(False)
+            return "break"
         if not self.pipette.get():
             return None
         self._pipette_umschalten(False)
