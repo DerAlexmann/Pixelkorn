@@ -96,9 +96,9 @@ Pixelkorn takes the pixel shape into account in two places:
 
 - **Grid**: on the system's screen the result keeps the aspect ratio of the source. A 4:3 photo
   thus becomes a full 320 × 200 pixels on CGA.
-- **Saving “as on screen”** (command line `--bildschirm`): the image is enlarged in the pixel
+- **Saving in the “System pixel shape”** (command line `--bildschirm`): the image is enlarged in the pixel
   shape, e.g. every pixel 5 wide and 6 high. Every pixel becomes at least as wide and high as the
-  chosen scale.
+  chosen scale. For square pixels the option is disabled in the interface.
 
 ## Grid with a profile
 
@@ -182,7 +182,7 @@ On the command line, a custom profile is given by its path, the mode after a col
 py -3 pixelkern.py photo.jpg --profil my_system.json:2
 ```
 
-In the interface, custom profiles appear when their files are in the `profile` folder next to
+In the interface, custom profiles are listed first, marked “(custom)”, when their files are in the `profile` folder next to
 `pixelkorn.json`, at most 100. The identifier is the file name without `.json`, in lower case,
 at most 255 characters and without control characters; if a file is accidentally called
 `….json.txt`, Pixelkorn points it out. A file whose identifier is already taken (including by a

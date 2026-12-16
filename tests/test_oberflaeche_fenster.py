@@ -2413,7 +2413,9 @@ def test_alles_zuruecksetzen_stellt_dithering_ab(app, schnell):
 
 
 def _profil_index(app, kennung):
-    return next(i for i, p in enumerate(app.profile) if p.kennung == kennung) + 1
+    # Die Liste zeigt die Profile sortiert; die Nummer folgt dieser Reihenfolge.
+    reihe = sys.modules[type(app).__module__].profil_reihe(app.profile, app.sprache)
+    return next(i for i, p in enumerate(reihe) if p.kennung == kennung) + 1
 
 
 def _gesperrt(widget):
@@ -2549,14 +2551,21 @@ def test_eigene_profile_erscheinen_und_fehler_werden_gezeigt(ui, tk_wurzel, tmp_
     anwendung.sprache = "de"
     anwendung._aufbauen()
     assert anwendung.profile[-1].kennung == "mein"
-    assert anwendung.profil_wahl.cget("values")[-1] == "Mein Rechner"
+    # Eigene Profile stehen gleich nach „Keins“, dann die eingebauten alphabetisch.
+    werte = list(anwendung.profil_wahl.cget("values"))
+    assert werte[:3] == ["Keins – freie Wahl", "Mein Rechner (eigen)", "Amiga AGA"]
+    eingebaute = werte[2:]
+    assert eingebaute == sorted(eingebaute, key=str.casefold)
     # Beide Fehler stehen in der einen Statuszeile, keiner verdeckt den anderen.
     assert anwendung.status[0] == "fehler"
     assert "cga.json" in anwendung.status[1] and "kaputt.json" in anwendung.status[1]
-    anwendung._profil_gewaehlt(len(anwendung.profile))
+    anwendung._profil_gewaehlt(1)
+    assert anwendung.vars["profil"].get() == "mein"
     assert anwendung.modus_wahl.get() == "Modus 1"
+    # Quadratische Pixel: „Pixelform des Systems“ würde nichts ändern.
+    assert anwendung.bildschirm_haken.instate(["disabled"])
     anwendung._sprache_setzen("en")
-    assert anwendung.profil_wahl.get() == "My computer"
+    assert anwendung.profil_wahl.get() == "My computer (custom)"
     assert anwendung.modus_wahl.get() == "Mode 1"
     anwendung._sprache_setzen("de")
     assert anwendung.profil_label.cget("text") == (
@@ -2862,3 +2871,44 @@ def test_zuschnitt_hinweis_auf_englisch(app, vorlage_pfad):
     app.sprache = "en"
     app._vorlage_zeigen()
     assert app.vorlage_label.cget("text").endswith("16 × 16 pixels, cropped")
+
+
+@pytest.mark.parametrize(("kennung", "modus", "gesperrt"), [("cga", 1, False), ("mac", 1, True)])
+def test_pixelform_des_systems_nur_bei_eckigen_pixeln(app, kennung, modus, gesperrt):
+    app._profil_gewaehlt(_profil_index(app, kennung))
+    app._modus_gewaehlt(modus - 1)
+    assert _gesperrt(app.bildschirm_haken) is gesperrt
+
+
+def test_profilwahl_bleibt_beim_sprachwechsel(ui, tk_wurzel, tmp_path):
+    # Zwei eigene Profile, die auf Deutsch und Englisch verschieden sortiert werden.
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    for kennung, de, en in (("mein", "Mein Rechner", "My computer"), ("zeta", "Zeta", "Alpha")):
+        (ordner / f"{kennung}.json").write_text(
+            f'{{"format": 1, "name": {{"de": "{de}", "en": "{en}"}},'
+            ' "modi": [{"breite": 8, "hoehe": 8, "bits": [1, 1, 1], "gleichzeitig": 4}]}',
+            encoding="utf-8",
+        )
+    anwendung = ui.App(tk_wurzel, ablage_aktiv=False)
+    anwendung.sprache = "de"
+    anwendung._aufbauen()
+    anwendung._profil_gewaehlt(_profil_index(anwendung, "zeta"))
+    assert anwendung.profil_wahl.current() == 2
+    anwendung._sprache_setzen("en")
+    assert anwendung.vars["profil"].get() == "zeta"
+    assert anwendung.profil_wahl.current() == 1
+    assert anwendung.profil_wahl.get() == "Alpha (custom)"
+    anwendung._profil_gewaehlt(2)  # in der englischen Liste: „My computer“
+    assert anwendung.vars["profil"].get() == "mein"
+
+
+def test_rueckgaengig_stellt_die_sperre_wieder_her(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    app._verlauf_festhalten(sofort=True)
+    app._profil_gewaehlt(_profil_index(app, "mac"))
+    app._verlauf_festhalten(sofort=True)
+    assert _gesperrt(app.bildschirm_haken)
+    app.rueckgaengig()
+    assert app.vars["profil"].get() == "cga" and not _gesperrt(app.bildschirm_haken)

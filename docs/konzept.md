@@ -34,7 +34,7 @@ Farben und Grenzen eines Systems der 80er und 90er.
 5. Dithering: aus, Bayer 2/4/8, Floyd-Steinberg, Atkinson; Stärke regelbar
 6. Aufräumen: Einzelpixel, 1-px-Umriss, harte Transparenz
 7. Export: PNG im echten Raster (auch indiziert) und ganzzahlig vergrößert;
-   bei Systemen mit nicht quadratischen Pixeln auch „wie auf dem Bildschirm“
+   bei Systemen mit nicht quadratischen Pixeln auch in der „Pixelform des Systems“
 
 Palettendateien: `.gpl`, `.hex`, `.pal`, `.ase` lesen und schreiben; geladen werden höchstens
 256 Farben (Schutz vor präparierten Dateien, mehr fasst auch kein indiziertes PNG).
@@ -166,7 +166,7 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Vorlagenpixel); Breite, Höhe und Block folgen der Pixelform, größere Ergebnisse als der
   Modus werden gemeldet. Farben: feste Palette ganz, sonst k-means mit der Zahl gleichzeitiger
   Farben und Einrasten (Bit-Räume je Kanal, Listen in OKLab); der Umriss rastet ein und belegt
-  einen Platz. Export „wie auf dem Bildschirm“: Faktoren Pixelform × k, jedes Pixel mindestens
+  einen Platz. Export „Pixelform des Systems“: Faktoren Pixelform × k, jedes Pixel mindestens
   so groß wie die Vergrößerung. Kommandozeile `--profil`, `--profile`, `--bildschirm`.
   Oberfläche: Karte „Systemprofil“ unter „Vorlage“ (System, Modus, Pixelform und Herkunft),
   Rastermodus „Ins Systemprofil einpassen“, gesperrte Farbkarte, Schalter „Wie auf dem

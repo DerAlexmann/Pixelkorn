@@ -284,15 +284,16 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Please choose a mode – until then Pixelkorn does not compute.",
     ),
     "profil_ohne": (
-        "Ohne Profil gelten Raster und Farben, wie du sie unten einstellst.",
-        "Without a profile, grid and colours apply as you set them below.",
+        "Ohne Profil gelten Raster und Farben aus den Einstellungen darunter.",
+        "Without a profile, the grid and colour settings below apply.",
     ),
     "farben_vom_profil": (
         "Die Farben kommen aus dem Systemprofil.",
         "The colours come from the system profile.",
     ),
     "raster_einpassen": ("Ins Systemprofil einpassen", "Fit to system profile"),
-    "bildschirm": ("Wie auf dem Bildschirm", "As on screen"),
+    "bildschirm": ("Pixelform des Systems", "System pixel shape"),
+    "profil_eigen": ("{name} (eigen)", "{name} (custom)"),
     "karte_vorbereiten": ("1  Vorbereiten", "1  Prepare"),
     "helligkeit": ("Helligkeit", "Brightness"),
     "kontrast": ("Kontrast", "Contrast"),
@@ -464,11 +465,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_profil_system": (
         "Übernimmt Auflösung, Farben und Pixelform eines alten Computers oder einer Konsole. "
-        "Eigene Profile legst du als JSON-Datei in den Ordner „profile“ neben der "
-        "Einstellungsdatei; sie erscheinen nach einem Neustart.",
+        "Eigene Profile (JSON-Dateien im Ordner „profile“ neben der Einstellungsdatei) "
+        "stehen oben in der Liste und erscheinen nach einem Neustart.",
         "Takes the resolution, colours and pixel shape of an old computer or console. "
-        "Put custom profiles as JSON files in the “profile” folder next to the settings "
-        "file; they appear after a restart.",
+        "Custom profiles (JSON files in the “profile” folder next to the settings file) "
+        "are listed first and appear after a restart.",
     ),
     "tipp_profil_modus": (
         "Der Bildschirmmodus des Systems: Auflösung und wie viele Farben gleichzeitig gehen.",
@@ -481,12 +482,14 @@ TEXTE: dict[str, tuple[str, str]] = {
         "aspect ratio on screen.",
     ),
     "tipp_bildschirm": (
-        "Viele alte Systeme hatten keine quadratischen Pixel. Speichert jedes Pixel in der "
-        "Form des Systemprofils, damit das Bild aussieht wie damals auf dem Bildschirm. "
-        "Jedes Pixel wird dabei mindestens so groß wie „Vergrößern“.",
-        "Many old systems did not have square pixels. Saves each pixel in the shape of the "
-        "system profile so the image looks as it did on screen back then. Each pixel is "
-        "at least as large as “Scale”.",
+        "Speichert jedes Pixel in der Form des Systems statt quadratisch – bei CGA 5 breit "
+        "und 6 hoch. So wird aus 320 × 200 ein 4:3-Bild wie auf dem Monitor von damals. "
+        "Jedes Pixel wird dabei mindestens so groß wie „Vergrößern“. Ohne Profil und bei "
+        "quadratischen Pixeln gesperrt, weil sich nichts ändern würde.",
+        "Saves each pixel in the system's shape instead of square – 5 wide and 6 tall for "
+        "CGA. This turns 320 × 200 into a 4:3 image as on the monitor of the time. Each "
+        "pixel is at least as large as “Scale”. Disabled without a profile and for square "
+        "pixels, since nothing would change.",
     ),
     "tipp_skalieren": (
         "Speichert jedes Pixel als Quadrat dieser Größe (1 bis 64), damit die kleine "
@@ -698,7 +701,7 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "fehler_profil_ordner": (
         "Der Ordner „{ordner}“ für eigene Profile ließ sich nicht lesen ({grund}).",
-        "The folder “{ordner}” for your own profiles could not be read ({grund}).",
+        "The folder “{ordner}” for custom profiles could not be read ({grund}).",
     ),
     "fehler_profil_zu_viele": (
         "Im Ordner „profile“ liegen mehr als {anzahl} Profile; die übrigen fehlen in der Liste.",
@@ -911,6 +914,27 @@ def profile_sammeln(ordner: Path) -> tuple[list[pk.Profil], list[pk.PixelkornFeh
     for grund in fehler:
         log.error("Profil nicht geladen: %s", grund)
     return profile, fehler
+
+
+_EINGEBAUT = frozenset(p.kennung for p in pk.EINGEBAUTE_PROFILE)
+
+
+def profil_reihe(profile: Sequence[pk.Profil], sprache: str) -> list[pk.Profil]:
+    """Reihenfolge der Auswahlliste: eigene Profile zuerst – wer sie anlegt, nutzt sie
+    auch –, dann die eingebauten, beide alphabetisch nach dem angezeigten Namen."""
+
+    def name(p: pk.Profil) -> str:
+        return p.anzeigename(sprache).casefold()
+
+    eigene = sorted((p for p in profile if p.kennung not in _EINGEBAUT), key=name)
+    eingebaute = sorted((p for p in profile if p.kennung in _EINGEBAUT), key=name)
+    return eigene + eingebaute
+
+
+def profil_listenname(profil: pk.Profil, sprache: str) -> str:
+    if profil.kennung in _EINGEBAUT:
+        return profil.anzeigename(sprache)
+    return text(sprache, "profil_eigen", name=profil.anzeigename(sprache))
 
 
 def profil_zu(kennung: str, profile: Sequence[pk.Profil]) -> pk.Profil | None:
@@ -2497,7 +2521,7 @@ class App:
             if self.vars["raster_modus"].get() == "einpassen":
                 self.vars["raster_modus"].set("breite")
             return
-        self.vars["profil"].set(self.profile[index - 1].kennung)
+        self.vars["profil"].set(profil_reihe(self.profile, self.sprache)[index - 1].kennung)
         self.vars["profil_modus"].set(1)
         self.vars["raster_modus"].set("einpassen")
 
@@ -2511,7 +2535,8 @@ class App:
             return  # Die Karten entstehen noch.
         kennung = self.vars["profil"].get()
         profil = self._aktuelles_profil()
-        namen = [self.t("profil_keins")] + [p.anzeigename(self.sprache) for p in self.profile]
+        reihe = profil_reihe(self.profile, self.sprache)
+        namen = [self.t("profil_keins")] + [profil_listenname(p, self.sprache) for p in reihe]
         self.profil_wahl.configure(values=namen)
         modus = None
         if profil is None:
@@ -2519,7 +2544,7 @@ class App:
             self.modus_wahl.configure(values=[])
             self.modus_wahl.set("")
         else:
-            self.profil_wahl.current(self.profile.index(profil) + 1)
+            self.profil_wahl.current(reihe.index(profil) + 1)
             self.modus_wahl.configure(values=[m.anzeigename(self.sprache) for m in profil.modi])
             nummer = self._ganz(self.vars["profil_modus"])
             if nummer is not None and 1 <= nummer <= len(profil.modi):
@@ -2535,8 +2560,10 @@ class App:
                 widget.configure(state="disabled" if mit else "normal")
             else:
                 widget.state(["disabled" if mit else "!disabled"])
-        for widget in (self.einpassen_wahl, self.bildschirm_haken):
-            widget.state(["!disabled" if mit else "disabled"])
+        self.einpassen_wahl.state(["!disabled" if mit else "disabled"])
+        # Bei quadratischen Pixeln speichert die Option nichts anders – also gesperrt.
+        eckig = modus is not None and modus.pixelform[0] != modus.pixelform[1]
+        self.bildschirm_haken.state(["!disabled" if eckig else "disabled"])
         self._palette_zeigen()
 
     def _profil_text(self, profil: pk.Profil | None, modus: pk.Modus | None) -> str:

@@ -2517,7 +2517,10 @@ def _mit_ableitungen(grund: np.ndarray, modus: Modus) -> np.ndarray:
 def bildschirm_faktoren(pixelform: tuple[int, int], skalieren: int) -> tuple[int, int]:
     """Vergrößerung „wie auf dem Bildschirm“: jedes Pixel wird mindestens
     ``skalieren`` breit und hoch und behält die Pixelform."""
-    a, b = pixelform
+    # Gekürzt rechnen: Eine quadratische Form wie 2 : 2 ändert sonst die Größe, obwohl
+    # nichts zu verzerren ist, und 10 : 12 würde unnötig groß.
+    teiler = math.gcd(*pixelform)
+    a, b = pixelform[0] // teiler, pixelform[1] // teiler
     k = max(1, math.ceil(skalieren / min(a, b)))
     return a * k, b * k
 
@@ -2835,7 +2838,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--bildschirm",
         action="store_true",
-        help="mit der Pixelform des Profils vergrößern, wie auf dem Bildschirm",
+        help="jedes Pixel in der Pixelform des Systems vergrößern statt quadratisch",
     )
     p.add_argument("--indiziert", action="store_true", help="als indiziertes PNG speichern")
     p.add_argument(

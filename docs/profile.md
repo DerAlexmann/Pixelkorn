@@ -96,9 +96,10 @@ Pixelkorn berücksichtigt die Pixelform an zwei Stellen:
 
 - **Raster**: Das Ergebnis behält auf dem Bildschirm des Systems das Seitenverhältnis der Vorlage.
   Aus einem 4:3-Foto werden bei CGA so volle 320 × 200 Pixel.
-- **Speichern „wie auf dem Bildschirm“** (Kommandozeile `--bildschirm`): Das Bild wird in der
-  Pixelform vergrößert, z. B. jedes Pixel 5 breit und 6 hoch. Jedes Pixel wird mindestens so
-  breit und hoch wie die gewählte Vergrößerung.
+- **Speichern in der „Pixelform des Systems“** (Kommandozeile `--bildschirm`): Das Bild wird
+  in der Pixelform vergrößert, z. B. jedes Pixel 5 breit und 6 hoch. Jedes Pixel wird
+  mindestens so breit und hoch wie die gewählte Vergrößerung. Bei quadratischen Pixeln ist die
+  Option in der Oberfläche gesperrt.
 
 ## Raster mit Profil
 
@@ -184,7 +185,7 @@ Doppelpunkt:
 py -3 pixelkern.py foto.jpg --profil mein_system.json:2
 ```
 
-In der Oberfläche erscheinen eigene Profile, wenn ihre Dateien im Ordner `profile` neben
+In der Oberfläche stehen eigene Profile mit dem Zusatz „(eigen)“ oben in der Liste, wenn ihre Dateien im Ordner `profile` neben
 `pixelkorn.json` liegen, höchstens 100. Die Kennung ist der Dateiname ohne `.json`, klein
 geschrieben, höchstens 255 Zeichen und ohne Steuerzeichen; heißt eine Datei versehentlich
 `….json.txt`, weist Pixelkorn darauf hin. Eine Datei, deren Kennung schon vergeben ist (auch an

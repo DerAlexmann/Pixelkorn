@@ -1046,7 +1046,7 @@ def test_profile_sammeln_ordner_ist_eine_datei(ui_modul, tmp_path, caplog):
     assert profile == list(pk.EINGEBAUTE_PROFILE)
     assert len(fehler) == 1 and "Profilordner" in caplog.text
     assert fehler[0].text("de").startswith("Der Ordner „profile“ für eigene Profile ließ")
-    assert fehler[0].text("en").startswith("The folder “profile” for your own profiles")
+    assert fehler[0].text("en").startswith("The folder “profile” for custom profiles")
 
 
 def test_profile_sammeln_nimmt_json_in_jeder_schreibweise(ui_modul, tmp_path):
@@ -1227,3 +1227,38 @@ def test_stand_vergleicht_den_zuschnitt(ui_modul):
     assert a.gleich(ui_modul.Stand({"helligkeit": 100}, None, (0, 0, 4, 4)))
     assert not a.gleich(ui_modul.Stand({"helligkeit": 100}, None))
     assert not a.gleich(ui_modul.Stand({"helligkeit": 100}, None, (0, 0, 4, 5)))
+
+
+def test_profil_reihe_eigene_zuerst_dann_alphabetisch(ui_modul):
+    eigen = [
+        pk.Profil(k, n, n, "", "", pk.EINGEBAUTE_PROFILE[0].modi)
+        for k, n in (("zx", "zx eigen"), ("abc", "Abc eigen"))
+    ]
+    reihe = ui_modul.profil_reihe([*pk.EINGEBAUTE_PROFILE, *eigen], "de")
+    assert [p.kennung for p in reihe[:2]] == ["abc", "zx"]
+    namen = [p.anzeigename("de") for p in reihe[2:]]
+    assert namen == sorted(namen, key=str.casefold)
+    assert len(reihe) == len(pk.EINGEBAUTE_PROFILE) + 2
+    assert ui_modul.profil_listenname(reihe[0], "de") == "Abc eigen (eigen)"
+    assert ui_modul.profil_listenname(reihe[0], "en") == "Abc eigen (custom)"
+    assert ui_modul.profil_listenname(reihe[2], "de") == reihe[2].anzeigename("de")
+
+
+def test_profil_reihe_folgt_der_sprache(ui_modul):
+    for sprache in ("de", "en"):
+        namen = [
+            p.anzeigename(sprache) for p in ui_modul.profil_reihe(pk.EINGEBAUTE_PROFILE, sprache)
+        ]
+        assert namen == sorted(namen, key=str.casefold)
+
+
+def test_oberflaeche_spricht_niemanden_persoenlich_an(ui_modul):
+    # Wie bei Silberkorn beschreiben die Texte nur, was eine Funktion tut.
+    anrede_de = re.compile(r"\b(du|dir|dich|dein\w*|Sie|Ihr\w*)\b")
+    anrede_en = re.compile(r"\b(you|your\w*)\b", re.IGNORECASE)
+    funde = [
+        name
+        for name, (de, en) in ui_modul.TEXTE.items()
+        if anrede_de.search(de) or anrede_en.search(en)
+    ]
+    assert funde == []

@@ -22,8 +22,8 @@
   (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
 - **Systemprofile**: Auflösung, Pixelform und Farben von 25 Systemen der 80er und 90er Jahre,
   etwa CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive und SNES – auf Wunsch
-  gespeichert „wie auf dem Bildschirm“ mit nicht quadratischen Pixeln; eigene Profile als JSON-Datei (siehe
-  [docs/profile.md](docs/profile.md)).
+  gespeichert in der Pixelform des Systems mit nicht quadratischen Pixeln; eigene Profile als
+  JSON-Datei (siehe [docs/profile.md](docs/profile.md)).
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
   Kanten hart machen.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
@@ -102,9 +102,11 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
 - **Systemprofil**: Die Karte unter „Vorlage“ wählt ein System und seinen Modus. Pixelkorn
   passt das Bild dann in dessen Auflösung ein („Ins Systemprofil einpassen“ unter Raster; Breite,
   Höhe oder Blockgröße rechnen kleiner) und nimmt die Farben des Systems – die Karte „Farben“ ist
-  solange gesperrt. Beim Speichern macht „Wie auf dem Bildschirm“ nicht quadratische Pixel so
-  breit und hoch, wie das System sie zeigte. Eigene Profile (`docs/profile.md`) liegen als
-  JSON-Dateien im Ordner `profile` neben `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
+  solange gesperrt. Beim Speichern macht „Pixelform des Systems“ nicht quadratische Pixel so
+  breit und hoch, wie das System sie zeigte; bei quadratischen Pixeln ist die Option gesperrt.
+  Die Liste nennt erst die eigenen Profile, dann die eingebauten, beide alphabetisch. Eigene
+  Profile (`docs/profile.md`) liegen als JSON-Dateien im Ordner `profile` neben
+  `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
 - **Zuschnitt**: Der Knopf „Zuschnitt“ unter der Vorlage oder die Taste C schaltet ihn ein, Esc
   beendet ihn. Eingeschaltet ein Rechteck über das Bild ziehen: Nur dieser Teil der Vorlage wird
   umgewandelt. Ein weiteres Rechteck schneidet den Ausschnitt weiter zu, „Ganzes Bild“ hebt den

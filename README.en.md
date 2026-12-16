@@ -21,7 +21,7 @@
   Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
 - **System profiles**: resolution, pixel shape and colours of 25 systems from the 1980s and
   1990s, such as CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive and SNES – optionally
-  saved “as on screen” with non-square pixels; custom profiles as a JSON file (see
+  saved in the system pixel shape with non-square pixels; custom profiles as a JSON file (see
   [docs/profile.en.md](docs/profile.en.md)).
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
@@ -72,7 +72,7 @@ py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-s
 py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
 ```
 
-`--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save as on screen);
+`--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save in the system pixel shape);
 `--profile` lists all modes. `--kontrast-pruefen` reports palette colour pairs with less than
 3 : 1 contrast (WCAG). `--zuschnitt X,Y,B,H` crops the source before all other steps (source
 pixels).
@@ -102,9 +102,11 @@ The window tests need a display and are skipped without one. Setting the environ
 - **System profile**: the card below "Source" picks a system and its mode. Pixelkorn then fits
   the image into its resolution ("Fit to system profile" under Grid; width, height or block size
   compute smaller) and takes the system's colours – the "Colours" card is locked meanwhile. When
-  saving, "As on screen" makes non-square pixels as wide and tall as the system showed them. Your
-  own profiles (`docs/profile.en.md`) are JSON files in the `profile` folder next to
-  `pixelkorn.json`; Pixelkorn names faulty ones at start-up.
+  saving, "System pixel shape" makes non-square pixels as wide and tall as the system showed
+  them; for square pixels the option is disabled. The list shows custom profiles first, then the
+  built-in ones, both in alphabetical order. Custom profiles (`docs/profile.en.md`) are JSON
+  files in the `profile` folder next to `pixelkorn.json`; Pixelkorn names faulty ones at
+  start-up.
 - **Crop**: the "Crop" button below the source or the C key switches it on, Esc ends it. When on,
   drag a rectangle over the image: only that part of the source is converted. Another rectangle
   crops the selection further, "Full image" removes the crop. It applies to the current image

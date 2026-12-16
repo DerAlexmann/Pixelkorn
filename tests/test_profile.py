@@ -360,7 +360,14 @@ def test_profil_und_feste_palette_schliessen_sich_aus():
 
 @pytest.mark.parametrize(
     ("form", "skalieren", "faktoren"),
-    [((5, 6), 4, (5, 6)), ((1, 1), 4, (4, 4)), ((5, 12), 1, (5, 12)), ((16, 15), 20, (32, 30))],
+    [
+        ((5, 6), 4, (5, 6)),
+        ((1, 1), 4, (4, 4)),
+        ((5, 12), 1, (5, 12)),
+        ((16, 15), 20, (32, 30)),
+        ((2, 2), 3, (3, 3)),
+        ((10, 12), 4, (5, 6)),
+    ],
 )
 def test_bildschirm_faktoren(form, skalieren, faktoren):
     assert pk.bildschirm_faktoren(form, skalieren) == faktoren
