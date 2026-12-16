@@ -15,7 +15,7 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `atari-st` | Atari ST | 320 × 200 mit 16, 640 × 200 mit 4 aus 512 Farben |
 | `atari-st-mono` | Atari ST (SM124) | 640 × 400 Schwarz/Weiß |
 | `atari-ste` | Atari STE | 320 × 200 mit 16, 640 × 200 mit 4 aus 4096 Farben |
-| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) und 320 × 200 (NTSC) mit 32, 640 × 256 und 640 × 200 mit 16 aus 4096 |
+| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) und 320 × 200 (NTSC) mit 32, 640 × 256 und 640 × 200 mit 16 aus 4096; Lowres auch als EHB mit 32 + 32 halbhellen |
 | `amiga-aga` | Amiga AGA | dieselben Auflösungen und SuperHires 1280 × 256 und 1280 × 200, je mit 256 aus 16,7 Millionen Farben |
 | `cpc` | Amstrad CPC | Modus 0 160 × 200 mit 16, Modus 1 320 × 200 mit 4, Modus 2 640 × 200 mit 2 aus 27 Farben |
 | `bbc` | BBC Micro | Mode 0 640 × 256 mit 2, Mode 1 320 × 256 mit 4, Mode 2 160 × 256 mit 8 Farben |
@@ -28,7 +28,7 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `nes` | Nintendo NES | 256 × 240 und 256 × 224 mit 25 aus 54 Farben |
 | `master-system` | Sega Master System | 256 × 192 mit 32 aus 64 Farben |
 | `game-gear` | Sega Game Gear | 160 × 144 mit 32 aus 4096 Farben |
-| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) und 256 × 224 mit 61 aus 512 Farben |
+| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) und 256 × 224 mit 61 aus 512 Farben, jeweils auch mit Shadow/Highlight |
 | `snes` | Super Nintendo | 256 × 224 (NTSC) und 256 × 239 (PAL) mit 256 aus 32 768 Farben |
 | `game-boy-color` | Game Boy Color | 160 × 144 mit 56 aus 32 768 Farben |
 | `game-boy-advance` | Game Boy Advance | 240 × 160 mit 256 aus 32 768 Farben |
@@ -63,12 +63,26 @@ Die Farben entstehen aus Formeln der Hardware oder aus veröffentlichten Messung
 - **Mega Drive**: acht Stufen je Kanal, gemessen von TmEE (Spritesmind, 2015):
   0, 52, 87, 116, 144, 172, 206, 255.
 
+### Abgeleitete Farben
+
+Manche Systeme bilden aus den gewählten Farben weitere. Pixelkorn wählt dann nur die
+Grundfarben passend zum Bild; die abgeleiteten kommen von selbst dazu und stehen dem
+Dithering zur Verfügung.
+
+- **Amiga Extra Half-Brite** (Amiga Hardware Reference Manual): Die sechste Bitebene
+  halbiert die Farbe; jeder 4-Bit-Kanal wird abgerundet (aus 15 wird 7). 32 freie Farben und
+  ihre halbhellen Fassungen, nur in Lowres.
+- **Mega Drive Shadow/Highlight**: Jede Farbe gibt es zusätzlich abgedunkelt und aufgehellt,
+  mit den Stufen von TmEE: Schatten 0, 29, 52, 70, 87, 101, 116, 130; Licht 130, 144, 158,
+  172, 187, 206, 228, 255.
+
 Vereinfachungen: Blinkfarben des BBC Micro sind nicht nachgebildet; beim Lynx gelten 16 Farben für
 das ganze Bild, obwohl die Hardware 16 je Zeile erlaubt. Bei CGA ist der Hintergrund immer
 Schwarz. Farbgrenzen je Zelle oder Kachel (C64, TMS9918A, NES, Konsolen) folgen mit Etappe 5;
 bis dahin gelten die Farben des Modus für das ganze Bild. Die Farbbetonung des NES und das
 Dunkel-Bit des Neo Geo sind nicht nachgebildet; der Neo Geo zeigt bis zu 3840 Farben,
-Pixelkorn höchstens 256.
+Pixelkorn höchstens 256. Shadow/Highlight hängt auf dem Mega Drive an Ebenen-Priorität und
+besonderen Sprite-Farben; Pixelkorn erlaubt Schatten und Licht frei in jedem Pixel.
 
 ## Pixelform
 

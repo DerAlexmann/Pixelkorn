@@ -566,7 +566,7 @@ SOLL = {
     "atari-st-mono": [(640, 400, 2, 2)],
     "atari-ste": [(320, 200, 16, 4096), (640, 200, 4, 4096)],
     "amiga-ocs": [(320, 256, 32, 4096), (320, 200, 32, 4096), (640, 256, 16, 4096),
-                  (640, 200, 16, 4096)],
+                  (640, 200, 16, 4096), (320, 256, 64, 4096), (320, 200, 64, 4096)],
     "amiga-aga": [(b, h, 256, 1 << 24) for b in (320, 640, 1280) for h in (256, 200)],
     "cpc": [(160, 200, 16, 27), (320, 200, 4, 27), (640, 200, 2, 27)],
     "bbc": [(640, 256, 2, 8), (320, 256, 4, 8), (160, 256, 8, 8)],
@@ -579,7 +579,8 @@ SOLL = {
     "nes": [(256, 240, 25, 54), (256, 224, 25, 54)],
     "master-system": [(256, 192, 32, 64)],
     "game-gear": [(160, 144, 32, 4096)],
-    "mega-drive": [(320, 224, 61, 512), (320, 240, 61, 512), (256, 224, 61, 512)],
+    "mega-drive": [(320, 224, 61, 512), (320, 240, 61, 512), (256, 224, 61, 512),
+                   (320, 224, 183, 512), (320, 240, 183, 512), (256, 224, 183, 512)],
     "snes": [(256, 224, 256, 1 << 15), (256, 239, 256, 1 << 15)],
     "game-boy-color": [(160, 144, 56, 1 << 15)],
     "game-boy-advance": [(240, 160, 256, 1 << 15)],
@@ -1050,3 +1051,139 @@ def test_block_knapp_unter_der_mindestbreite():
         pk.raster_waehlen(
             np.zeros((64, 64, 4), np.uint8), pk.Einstellungen(block=15.99, modus=modus)
         )
+
+
+# --- Abgeleitete Farben (Amiga EHB, Mega Drive Shadow/Highlight) -------------
+
+
+def test_ehb_halbiert_jeden_4_bit_kanal_abgerundet():
+    tabelle = pk.ehb_tabelle()
+    assert tabelle.dtype == np.uint8 and tabelle.shape == (256,)
+    stufen = np.arange(16) * 17
+    assert tabelle[stufen].tolist() == [(n // 2) * 17 for n in range(16)]
+    assert tabelle[255] == 119 and tabelle[17] == 0
+
+
+def test_mega_drive_schatten_und_licht_nach_tmee():
+    assert pk.MEGA_DRIVE_SCHATTEN == (0, 29, 52, 70, 87, 101, 116, 130)
+    assert pk.MEGA_DRIVE_LICHT == (130, 144, 158, 172, 187, 206, 228, 255)
+    modus = pk.profil_finden("mega-drive:4")[1]
+    schatten, licht = modus.ableitungen
+    stufen = list(pk.MEGA_DRIVE_STUFEN)
+    assert schatten[stufen].tolist() == list(pk.MEGA_DRIVE_SCHATTEN)
+    assert licht[stufen].tolist() == list(pk.MEGA_DRIVE_LICHT)
+
+
+@pytest.mark.parametrize("name", ["amiga-ocs:5", "amiga-ocs:6", "mega-drive:4", "mega-drive:6"])
+def test_abgeleitete_modi_waehlen_grundfarben_und_fuegen_ableitungen_an(name):
+    modus = pk.profil_finden(name)[1]
+    bild = _verlauf()
+    palette = pk.modus_palette(bild, modus)
+    grund = np.unique(
+        pk.farben_einrasten(pk.kmeans_palette(bild, modus.gleichzeitig), modus), axis=0
+    )
+    erwartet = {tuple(g) for g in grund.tolist()}
+    for tabelle in modus.ableitungen:
+        erwartet |= {tuple(f) for f in tabelle[grund].tolist()}
+    assert {tuple(f) for f in palette.tolist()} == erwartet
+    assert len(grund) < len(palette) <= modus.farbzahl
+
+
+def test_mega_drive_palette_hat_schatten_und_licht():
+    palette = pk.modus_palette(_verlauf(), pk.profil_finden("mega-drive:4")[1])
+    nur_schatten = {29, 70, 101, 130}
+    nur_licht = {158, 187, 228}
+    werte = set(palette.ravel().tolist())
+    assert werte & nur_schatten and werte & nur_licht
+
+
+def test_ehb_ergibt_halbhelle_fassung_jeder_grundfarbe():
+    modus = pk.profil_finden("amiga-ocs:5")[1]
+    palette = pk.modus_palette(_verlauf(), modus)
+    farben = {tuple(f) for f in palette.tolist()}
+    hell = [f for f in farben if max(f) > 119]
+    assert hell
+    for f in hell:
+        assert tuple((v // 17 // 2) * 17 for v in f) in farben, f
+
+
+def test_ableitungen_verbessern_das_ergebnis():
+    bild = _verlauf()
+    q = pk.srgb_zu_oklab(bild[..., :3].reshape(-1, 3))
+
+    def fehler(palette):
+        p = pk.srgb_zu_oklab(palette)
+        return float(((q[:, None] - p[None]) ** 2).sum(2).min(1).mean())
+
+    for ohne, mit in (("amiga-ocs:1", "amiga-ocs:5"), ("mega-drive:1", "mega-drive:4")):
+        a = fehler(pk.modus_palette(bild, pk.profil_finden(ohne)[1]))
+        b = fehler(pk.modus_palette(bild, pk.profil_finden(mit)[1]))
+        assert b < a * 0.9, (mit, a, b)
+
+
+def test_ableitung_wird_geprueft():
+    with pytest.raises(pk.PixelkornFehler, match="256 Werten"):
+        pk.Modus("x", "x", 8, 8, (1, 1), bits=(4, 4, 4), gleichzeitig=4,
+                 ableitungen=(np.zeros(16, np.uint8),))  # fmt: skip
+    with pytest.raises(pk.PixelkornFehler, match="256 Werten"):
+        pk.Modus("x", "x", 8, 8, (1, 1), bits=(4, 4, 4), gleichzeitig=4,
+                 ableitungen=(np.zeros(256, np.int64),))  # fmt: skip
+    with pytest.raises(pk.PixelkornFehler, match="Ableitungen"):
+        pk.Modus("x", "x", 8, 8, (1, 1), bits=(4, 4, 4), gleichzeitig=200,
+                 ableitungen=(pk.ehb_tabelle(),))  # fmt: skip
+    modus = pk.Modus("x", "x", 8, 8, (1, 1), bits=(4, 4, 4), gleichzeitig=128,
+                     ableitungen=(pk.ehb_tabelle(),))  # fmt: skip
+    assert modus.farbzahl == 256
+
+
+def test_umriss_mit_ehb_haelt_einen_grundplatz_frei(monkeypatch):
+    gefragt = []
+    echt = pk.kmeans_palette
+
+    def merken(bild, anzahl, seed=0, iterationen=50):
+        gefragt.append(anzahl)
+        return echt(bild, anzahl, seed, iterationen)
+
+    monkeypatch.setattr(pk, "kmeans_palette", merken)
+    modus = pk.profil_finden("amiga-ocs:5")[1]
+    palette = pk.modus_palette(_verlauf(), modus, frei=1)
+    assert gefragt == [31]
+    assert len(palette) <= 62
+
+
+@pytest.mark.parametrize("name", ["amiga-ocs:5", "mega-drive:4"])
+@pytest.mark.parametrize("dithering", ["floyd-steinberg", "bayer4"])
+def test_kette_mit_ableitungen_bleibt_in_der_palette(name, dithering):
+    modus = pk.profil_finden(name)[1]
+    e = pk.Einstellungen(ziel_breite=48, modus=modus, dithering=dithering)
+    ergebnis, palette = pk.verarbeiten(_verlauf(), e)
+    assert len(palette) <= modus.farbzahl
+    assert _farben(ergebnis) <= {tuple(f) for f in palette.tolist()}
+
+
+def test_umriss_mit_ehb_landet_in_palette_und_bild():
+    modus = pk.profil_finden("amiga-ocs:5")[1]
+    # Die Pixelform 5 : 6 macht das Raster höher; 30 Spalten passen in die Vorlage.
+    e = pk.Einstellungen(ziel_breite=30, modus=modus, umriss_farbe=(10, 250, 10))
+    ergebnis, palette = pk.verarbeiten(_quadrat_mit_rand(), e)
+    gruen = (17, 255, 17)  # auf 4 Bit je Kanal eingerastet
+    assert gruen in {tuple(f) for f in palette.tolist()}
+    assert gruen in _farben(ergebnis)
+    assert len(palette) <= modus.farbzahl
+    assert _farben(ergebnis) <= {tuple(f) for f in palette.tolist()}
+
+
+def test_kleiner_farbraum_bekommt_alle_ableitungen():
+    raum = np.array([[0, 0, 0], [255, 255, 255], [255, 0, 0], [34, 68, 102]], np.uint8)
+    modus = _modus(farbraum=raum, gleichzeitig=8, ableitungen=(pk.ehb_tabelle(),))
+    palette = pk.modus_palette(_verlauf(), modus)
+    erwartet = {tuple(f) for f in raum.tolist()} | {
+        tuple(f) for f in pk.ehb_tabelle()[raum].tolist()
+    }
+    assert {tuple(f) for f in palette.tolist()} == erwartet
+
+
+def test_cli_ehb_meldet_die_farbzahl_mit_ableitungen(vorlage, tmp_path, capsys):
+    ziel = tmp_path / "aus.png"
+    assert pk.main([str(vorlage), "--profil", "amiga-ocs:5", "-o", str(ziel)]) == 0
+    assert "von 64 Farben" in capsys.readouterr().out

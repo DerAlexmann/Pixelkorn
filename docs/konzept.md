@@ -181,10 +181,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Kanal; Handhelds mit quadratischen Pixeln, TMS-Textmodus ebenso (gleicher Pixeltakt).
   Amiga AGA mit SuperHires 1280 breit und der Lisa-Spezifikation als Quelle. Kachelregeln
   folgen in Etappe 5. Ohne Primärquelle und deshalb offen: Game Boy, Virtual Boy, Mac 4 Bit,
-  Atari 8 Bit; X68000 ungeprüft.
-- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
-  Amiga EHB und Mega Drive Shadow/Highlight (4b, zweiter Schritt), Kontrastprüfung der
-  Palette.
+  Atari 8 Bit; X68000 ungeprüft. Abgeleitete Farben: Amiga EHB (OCS-Lowres, Kanäle
+  halbiert und abgerundet) und Mega Drive Shadow/Highlight (TmEEs Stufen); gewählt werden nur
+  die Grundfarben, Schatten und Licht frei je Pixel statt nach Priorität.
+- **Noch nicht umgesetzt:** Zuschnitt (später, per Maus), Kontrastprüfung der Palette.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

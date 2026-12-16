@@ -1450,6 +1450,9 @@ class Modus:
     ``farbraum`` (Liste darstellbarer Farben) oder ``bits`` (Farbtiefe je Kanal);
     bei den beiden letzten wählt Pixelkorn ``gleichzeitig`` Farben passend zum Bild.
     ``pixelform`` ist Breite : Höhe eines Bildschirmpixels.
+    ``ableitungen``: Tabellen je Kanal (256 Einträge), mit denen die Hardware aus jeder
+    gewählten Farbe weitere bildet – etwa die halbe Helligkeit bei Amiga EHB. Nur für
+    eingebaute Profile; die gewählten Farben bleiben ``gleichzeitig``.
     """
 
     name: str
@@ -1461,6 +1464,7 @@ class Modus:
     farbraum: np.ndarray | None = None
     bits: tuple[int, int, int] | None = None
     gleichzeitig: int = 0
+    ableitungen: tuple[np.ndarray, ...] = ()
 
     def __post_init__(self) -> None:
         def fehler(de: str, en: str) -> PixelkornFehler:
@@ -1514,6 +1518,20 @@ class Modus:
                 f"gleichzeitig muss zwischen 1 und {MAX_PALETTENFARBEN} liegen.",
                 f"gleichzeitig must be between 1 and {MAX_PALETTENFARBEN}.",
             )
+        for tabelle in self.ableitungen:
+            if not (isinstance(tabelle, np.ndarray) and tabelle.shape == (256,)
+                    and tabelle.dtype == np.uint8):  # fmt: skip
+                raise fehler(
+                    "Eine Ableitung braucht eine Tabelle mit 256 Werten (uint8).",
+                    "a derivation needs a table of 256 values (uint8).",
+                )
+        if self.farbzahl > MAX_PALETTENFARBEN:
+            raise fehler(
+                f"Mit Ableitungen wären es {self.farbzahl} Farben, höchstens "
+                f"{MAX_PALETTENFARBEN} gehen.",
+                f"with derivations there would be {self.farbzahl} colours, at most "
+                f"{MAX_PALETTENFARBEN} are allowed.",
+            )
 
     def anzeigename(self, sprache: str = "de") -> str:
         return self.name if sprache == "de" else self.name_en
@@ -1523,7 +1541,7 @@ class Modus:
         """Wie viele Farben gleichzeitig auf dem Bildschirm stehen können."""
         if self.palette is not None:
             return len(self.palette)
-        return min(self.gleichzeitig, self.raumgroesse)
+        return min(self.gleichzeitig, self.raumgroesse) * (1 + len(self.ableitungen))
 
     @property
     def raumgroesse(self) -> int:
@@ -1720,6 +1738,22 @@ def nes_farben() -> np.ndarray:
 
 # TmEE, „MD VDP color levels“ (Spritesmind, 20.10.2015): gemessene Stufen je Kanal.
 MEGA_DRIVE_STUFEN = (0, 52, 87, 116, 144, 172, 206, 255)
+MEGA_DRIVE_SCHATTEN = (0, 29, 52, 70, 87, 101, 116, 130)
+MEGA_DRIVE_LICHT = (130, 144, 158, 172, 187, 206, 228, 255)
+
+
+def _stufentabelle(von: Sequence[int], nach: Sequence[int]) -> np.ndarray:
+    """Tabelle 0–255: jeder Wert rastet auf die nächste Stufe in ``von`` und wird zur
+    Stufe gleichen Rangs in ``nach``."""
+    von_ = np.asarray(von, np.int64)
+    rang = np.abs(np.arange(256)[:, None] - von_[None, :]).argmin(1)
+    return np.asarray(nach, np.uint8)[rang]
+
+
+def ehb_tabelle() -> np.ndarray:
+    """Amiga Extra Half-Brite: jeder 4-Bit-Kanal halbiert und abgerundet."""
+    stufen = _stufen(4)
+    return _stufentabelle(stufen, stufen[np.arange(16) // 2])
 
 
 def stufen_farben(stufen: Sequence[int]) -> np.ndarray:
@@ -1792,7 +1826,7 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         "deviate from it.",
     )
 
-    def bits_profil(kennung, name, bits, liste, de, en, form=None):
+    def bits_profil(kennung, name, bits, liste, de, en, form=None, extra=()):
         modi = tuple(
             _auswahl(
                 f"{b} × {h}, {n} aus {1 << sum(bits)} Farben",
@@ -1805,9 +1839,9 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             )
             for b, h, n in liste
         )
-        return Profil(kennung, name, name, de, en, modi)
+        return Profil(kennung, name, name, de, en, modi + tuple(extra))
 
-    def raum_profil(kennung, name, raum, liste, de, en):
+    def raum_profil(kennung, name, raum, liste, de, en, extra=()):
         verschieden = len(np.unique(raum, axis=0))
         modi = tuple(
             _auswahl(
@@ -1820,7 +1854,39 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             )
             for b, h, n in liste
         )
-        return Profil(kennung, name, name, de, en, modi)
+        return Profil(kennung, name, name, de, en, modi + tuple(extra))
+
+    ehb = tuple(
+        Modus(
+            f"{b} × {h}, 32 aus 4096 Farben, EHB",
+            f"{b} × {h}, 32 of 4096 colours, EHB",
+            b,
+            h,
+            pixelform_4_3(b, h),
+            bits=(4, 4, 4),
+            gleichzeitig=32,
+            ableitungen=(ehb_tabelle(),),
+        )
+        for b, h in ((320, 256), (320, 200))
+    )
+    md_raum = stufen_farben(MEGA_DRIVE_STUFEN)
+    schatten_licht = (
+        _stufentabelle(MEGA_DRIVE_STUFEN, MEGA_DRIVE_SCHATTEN),
+        _stufentabelle(MEGA_DRIVE_STUFEN, MEGA_DRIVE_LICHT),
+    )
+    md_sh = tuple(
+        Modus(
+            f"{b} × {h}, 61 aus 512 Farben, Shadow/Highlight",
+            f"{b} × {h}, 61 of 512 colours, shadow/highlight",
+            b,
+            h,
+            pixelform_4_3(b, h),
+            farbraum=md_raum,
+            gleichzeitig=61,
+            ableitungen=schatten_licht,
+        )
+        for b, h in ((320, 224), (320, 240), (256, 224))
+    )
 
     lcd_de = " Pixel des LCD als quadratisch angenommen."
     lcd_en = " LCD pixels assumed square."
@@ -1908,8 +1974,13 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "Amiga OCS/ECS",
             (4, 4, 4),
             ((320, 256, 32), (320, 200, 32), (640, 256, 16), (640, 200, 16)),
-            stufen_de.format(4) + " 256 Zeilen PAL, 200 Zeilen NTSC.",
-            stufen_en.format(4) + " 256 lines PAL, 200 lines NTSC.",
+            stufen_de.format(4) + " 256 Zeilen PAL, 200 Zeilen NTSC. Extra Half-Brite "
+            "(Amiga Hardware Reference Manual): 32 freie Farben und dieselben mit halber "
+            "Helligkeit, je Kanal abgerundet; nur in Lowres.",
+            stufen_en.format(4) + " 256 lines PAL, 200 lines NTSC. Extra Half-Brite (Amiga "
+            "Hardware Reference Manual): 32 free colours and the same at half brightness, "
+            "rounded down per channel; lowres only.",
+            extra=ehb,
         ),
         bits_profil(
             "amiga-aga",
@@ -2093,14 +2164,19 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         raum_profil(
             "mega-drive",
             "Sega Mega Drive",
-            stufen_farben(MEGA_DRIVE_STUFEN),
+            md_raum,
             ((320, 224, 61), (320, 240, 61), (256, 224, 61)),
             "Stufen je Kanal gemessen von TmEE (Spritesmind „MD VDP color levels“, 2015): "
             "0 52 87 116 144 172 206 255. 61 Farben gleichzeitig (4 Paletten × 15 und "
-            "Hintergrund); 240 Zeilen PAL, 256 breit im H32-Modus (Sega Retro)." + kachel_de,
+            "Hintergrund); 240 Zeilen PAL, 256 breit im H32-Modus (Sega Retro). "
+            "Shadow/Highlight: jede Farbe zusätzlich abgedunkelt (0 29 52 70 87 101 116 130) "
+            "und aufgehellt (130 144 158 172 187 206 228 255), ebenfalls nach TmEE." + kachel_de,
             "Steps per channel measured by TmEE (Spritesmind “MD VDP color levels”, 2015): "
             "0 52 87 116 144 172 206 255. 61 colours at once (4 palettes × 15 plus "
-            "background); 240 lines PAL, 256 wide in H32 mode (Sega Retro)." + kachel_en,
+            "background); 240 lines PAL, 256 wide in H32 mode (Sega Retro). "
+            "Shadow/highlight: every colour also darkened (0 29 52 70 87 101 116 130) "
+            "and brightened (130 144 158 172 187 206 228 255), also after TmEE." + kachel_en,
+            extra=md_sh,
         ),
         bits_profil(
             "snes",
@@ -2368,9 +2444,14 @@ def modus_palette(bild: np.ndarray, modus: Modus, seed: int = 0, frei: int = 0) 
         )
     if modus.raumgroesse <= min(platz, MAX_FARBRAUM):
         alle = modus.farbraum if modus.farbraum is not None else _alle_farben(modus.bits)
-        return _nach_helligkeit(alle)
-    gewaehlt = farben_einrasten(kmeans_palette(bild, platz, seed), modus)
-    return _nach_helligkeit(np.unique(gewaehlt, axis=0))
+        return _nach_helligkeit(_mit_ableitungen(alle, modus))
+    gewaehlt = np.unique(farben_einrasten(kmeans_palette(bild, platz, seed), modus), axis=0)
+    return _nach_helligkeit(_mit_ableitungen(gewaehlt, modus))
+
+
+def _mit_ableitungen(grund: np.ndarray, modus: Modus) -> np.ndarray:
+    """Grundfarben samt allen Farben, die die Hardware daraus ableitet."""
+    return np.unique(np.vstack([grund, *(t[grund] for t in modus.ableitungen)]), axis=0)
 
 
 def bildschirm_faktoren(pixelform: tuple[int, int], skalieren: int) -> tuple[int, int]:

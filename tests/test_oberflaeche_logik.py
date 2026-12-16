@@ -925,6 +925,13 @@ def test_einstellungen_aus_mit_profil(ui_modul):
     assert e.palette is None
 
 
+def test_einstellungen_aus_mit_abgeleitetem_modus(ui_modul):
+    werte = _werte(ui_modul, profil="amiga-ocs", profil_modus=5, raster_modus="einpassen")
+    e = ui_modul.einstellungen_aus(werte, None, pk.EINGEBAUTE_PROFILE)
+    assert e.modus is pk.profil_finden("amiga-ocs:5")[1]
+    assert len(e.modus.ableitungen) == 1
+
+
 def test_einstellungen_aus_profil_mit_raster(ui_modul):
     werte = _werte(ui_modul, profil="ega", profil_modus=3, raster_modus="breite", breite="100")
     e = ui_modul.einstellungen_aus(werte, None, pk.EINGEBAUTE_PROFILE)
