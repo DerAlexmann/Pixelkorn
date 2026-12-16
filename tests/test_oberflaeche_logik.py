@@ -934,7 +934,7 @@ def test_einstellungen_aus_profil_mit_raster(ui_modul):
 @pytest.mark.parametrize(
     ("aenderungen", "deutsch", "englisch"),
     [
-        ({"profil": "c64"}, "Systemprofil „c64“ gibt es nicht", "System profile “c64” does not"),
+        ({"profil": "zx81"}, "Systemprofil „zx81“ gibt es nicht", "System profile “zx81” does not"),
         ({"profil": "cga", "profil_modus": 8}, "Modus: bitte eine ganze Zahl von 1 bis 7", "Mode:"),
         ({"profil": "cga", "profil_modus": None}, "Modus: bitte", "Mode: please"),
         ({"raster_modus": "einpassen"}, "Einpassen: bitte erst ein", "Fit: please choose"),

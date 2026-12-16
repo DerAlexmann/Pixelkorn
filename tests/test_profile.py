@@ -69,6 +69,74 @@ def test_stufen_je_kanal():
     assert len({tuple(f) for f in cpc.tolist()}) == 27
 
 
+def _hex(farben):
+    return " ".join("".join(f"{k:02x}" for k in f) for f in farben.tolist())
+
+
+def test_colodore_mit_peptos_vorgaben():
+    assert _hex(pk.colodore_farben()) == (
+        "000000 ffffff 813338 75cec8 8e3c97 56ac4d 2e2c9b edf171 "
+        "8e5029 553800 c46c71 4a4a4a 7b7b7b a9ff9f 706deb b2b2b2"
+    )
+    # Die Regler wirken: ohne Sättigung bleibt nur Grau.
+    grau = pk.colodore_farben(saettigung=0)
+    assert (grau.max(axis=1) == grau.min(axis=1)).all()
+
+
+def test_pepto_2001_wie_veroeffentlicht():
+    farben = pk.pepto_2001_farben()
+    # Zeilenweise wie auf pepto.de/projects/colorvic/2001/ („palette in hex-format“).
+    seite = """00 00 00\nFF FF FF\n68 37 2B\n70 A4 B2\n6F 3D 86\n58 8D 43\n35 28 79\nB8 C7 6F
+6F 4F 25\n43 39 00\n9A 67 59\n44 44 44\n6C 6C 6C\n9A D2 84\n6C 5E B5\n95 95 95"""
+    soll = [[int(k, 16) for k in zeile.split()] for zeile in seite.split("\n")]
+    assert farben.dtype == np.uint8 and farben.tolist() == soll
+
+
+def test_tms9918a_aus_dem_datenblatt():
+    farben = pk.tms9918a_farben()
+    assert farben.shape == (15, 3)
+    # Gegenprobe: MAMEs Kommentar in tms9928a.cpp rechnet dieselbe Tabelle, gerundet je Schritt.
+    mame = [
+        (0, 0, 0), (33, 200, 66), (94, 220, 120), (84, 85, 237), (125, 118, 252),
+        (212, 82, 77), (66, 235, 245), (252, 85, 84), (255, 121, 120), (212, 193, 84),
+        (230, 206, 128), (33, 176, 59), (201, 91, 186), (204, 204, 204), (255, 255, 255),
+    ]  # fmt: skip
+    assert np.abs(farben.astype(int) - np.array(mame)).max() <= 1
+    assert farben[8].tolist()[0] == 255  # Hellrot liegt über Weiß und wird begrenzt
+
+
+def test_nes_aus_den_spannungen():
+    farben = pk.nes_farben()
+    assert farben.shape == (64, 3)
+    # Gegenproben der Startsitzung, eigenständig gerechnet.
+    proben = {0x02: "2404c6", 0x06: "730b00", 0x0A: "005c00", 0x16: "c13400", 0x21: "66a1ff",
+              0x28: "a6d300"}  # fmt: skip
+    for platz, soll in proben.items():
+        assert _hex(farben[[platz]]) == soll, hex(platz)
+    # Schnappschuss aller 64 Plätze, damit kein einzelner Farbton unbemerkt kippt.
+    assert _hex(farben) == (
+        "626262 001fb0 2404c6 5100b0 730075 7f0024 730b00 512800 "
+        "244300 005600 005c00 005224 003c75 000000 000000 000000 "
+        "ababab 1750ff 552bff 9311ff c109c4 d11655 c13400 935b00 "
+        "558000 179a00 00a200 009555 0077c4 000000 000000 000000 "
+        "ffffff 66a1ff a67aff e75fff ff57ff ff65a6 ff8434 e7ac00 "
+        "a6d300 66ee00 37f534 26e8a6 37c9ff 4e4e4e 000000 000000 "
+        "ffffff c2d9ff dbcaff f5bfff ffbcff ffc1db ffcead f5de8c "
+        "dbed7f c2f88c affbad a8f6db afe9ff b8b8b8 000000 000000"
+    )
+    assert farben[0x20].tolist() == farben[0x30].tolist() == [255, 255, 255]
+    for zeile in range(0, 64, 16):
+        assert farben[zeile + 0x0E].tolist() == farben[zeile + 0x0F].tolist() == [0, 0, 0]
+    assert len(np.unique(farben, axis=0)) == 54
+
+
+def test_mega_drive_stufen():
+    raum = pk.profil_finden("mega-drive")[1].farbraum
+    assert pk.MEGA_DRIVE_STUFEN == (0, 52, 87, 116, 144, 172, 206, 255)
+    assert len(raum) == 512
+    assert sorted(set(raum.ravel().tolist())) == list(pk.MEGA_DRIVE_STUFEN)
+
+
 @pytest.mark.parametrize(
     ("aufloesung", "form"),
     [((320, 200), (5, 6)), ((640, 200), (5, 12)), ((640, 480), (1, 1)), ((160, 200), (5, 3))],
@@ -499,15 +567,25 @@ SOLL = {
     "atari-ste": [(320, 200, 16, 4096), (640, 200, 4, 4096)],
     "amiga-ocs": [(320, 256, 32, 4096), (320, 200, 32, 4096), (640, 256, 16, 4096),
                   (640, 200, 16, 4096)],
-    "amiga-aga": [(b, h, 256, 1 << 24)
-                  for b, h in ((320, 256), (320, 200), (640, 256), (640, 200))],
+    "amiga-aga": [(b, h, 256, 1 << 24) for b in (320, 640, 1280) for h in (256, 200)],
     "cpc": [(160, 200, 16, 27), (320, 200, 4, 27), (640, 200, 2, 27)],
     "bbc": [(640, 256, 2, 8), (320, 256, 4, 8), (160, 256, 8, 8)],
     "pc-98": [(640, 400, 16, 4096)],
     "lynx": [(160, 102, 16, 4096)],
     "hercules": [(720, 348, 2, 2)],
     "mac": [(512, 342, 2, 2)],
+    "c64": [(320, 200, 16, 16), (160, 200, 16, 16)] * 2,
+    "tms9918a": [(256, 192, 15, 15), (240, 192, 2, 15), (64, 48, 15, 15)],
+    "nes": [(256, 240, 25, 54), (256, 224, 25, 54)],
+    "master-system": [(256, 192, 32, 64)],
+    "game-gear": [(160, 144, 32, 4096)],
+    "mega-drive": [(320, 224, 61, 512), (320, 240, 61, 512), (256, 224, 61, 512)],
+    "snes": [(256, 224, 256, 1 << 15), (256, 239, 256, 1 << 15)],
+    "game-boy-color": [(160, 144, 56, 1 << 15)],
+    "game-boy-advance": [(240, 160, 256, 1 << 15)],
+    "neo-geo": [(320, 224, 256, 1 << 15)],
 }  # fmt: skip
+QUADRATISCH = {"lynx", "mac", "game-gear", "game-boy-color", "game-boy-advance", "tms9918a:2"}
 
 
 def test_profiltabelle_stimmt_mit_der_doku():
@@ -522,9 +600,35 @@ def test_profiltabelle_stimmt_mit_der_doku():
         for kennung in SOLL:
             assert f"| `{kennung}` |" in text, (datei, kennung)
     for profil in pk.EINGEBAUTE_PROFILE:
-        for modus in profil.modi:
-            if profil.kennung not in ("lynx", "mac"):
+        for nummer, modus in enumerate(profil.modi, 1):
+            if {profil.kennung, f"{profil.kennung}:{nummer}"} & QUADRATISCH:
+                assert modus.pixelform == (1, 1), (profil.kennung, nummer)
+            else:
                 assert modus.pixelform == pk.pixelform_4_3(modus.breite, modus.hoehe)
+
+
+def test_modusnamen_nennen_die_echte_farbzahl():
+    for profil in pk.EINGEBAUTE_PROFILE:
+        for modus in profil.modi:
+            if modus.palette is None and modus.gleichzeitig < modus.raumgroesse:
+                assert f"{modus.gleichzeitig} aus {modus.raumgroesse} Farben" in modus.name, (
+                    modus.name
+                )
+                assert f"{modus.gleichzeitig} of {modus.raumgroesse} colours" in modus.name_en
+
+
+def test_herkunft_zweisprachig_und_readme_zaehlt_die_profile():
+    for profil in pk.EINGEBAUTE_PROFILE:
+        assert profil.herkunft and profil.herkunft_en, profil.kennung
+        assert profil.herkunft != profil.herkunft_en, profil.kennung
+        for wort in (" nicht ", " und ", " je ", " Farben"):
+            assert wort not in profil.herkunft_en, (profil.kennung, wort)
+        for wort in (" not ", " and ", " per ", " colours"):
+            assert wort not in profil.herkunft, (profil.kennung, wort)
+    wurzel = __import__("pathlib").Path(__file__).resolve().parent.parent
+    zahl = len(pk.EINGEBAUTE_PROFILE)
+    assert f"von {zahl} Systemen" in (wurzel / "README.md").read_text(encoding="utf-8")
+    assert f"of {zahl} systems" in (wurzel / "README.en.md").read_text(encoding="utf-8")
 
 
 def test_stichproben_der_formeln():
@@ -536,6 +640,28 @@ def test_stichproben_der_formeln():
     assert len(bbc) == 8 and set(np.unique(bbc).tolist()) == {0, 255}
     assert pk.profil_finden("atari-ste")[1].bits == (4, 4, 4)
     assert pk.profil_finden("tandy:3")[1].farbraum.tolist() == (pk.rgbi_farben().tolist())
+    colodore, pepto = pk.colodore_farben(), pk.pepto_2001_farben()
+    for nummer, farben, breite in (
+        (1, colodore, 320),
+        (2, colodore, 160),
+        (3, pepto, 320),
+        (4, pepto, 160),
+    ):
+        modus = pk.profil_finden(f"c64:{nummer}")[1]
+        assert modus.palette.tolist() == farben.tolist() and modus.breite == breite, nummer
+    tms = pk.tms9918a_farben().tolist()
+    assert pk.profil_finden("tms9918a:1")[1].palette.tolist() == tms
+    assert pk.profil_finden("tms9918a:2")[1].farbraum.tolist() == tms
+    assert pk.profil_finden("tms9918a:3")[1].palette.tolist() == tms
+    bits = {"master-system": (2, 2, 2), "game-gear": (4, 4, 4), "snes": (5, 5, 5),
+            "game-boy-color": (5, 5, 5), "game-boy-advance": (5, 5, 5),
+            "neo-geo": (5, 5, 5)}  # fmt: skip
+    for kennung, soll in bits.items():
+        assert {m.bits for m in pk.profil_finden(kennung)[0].modi} == {soll}, kennung
+    md = pk.profil_finden("mega-drive")[0].modi
+    assert all(m.farbraum.tolist() == md[0].farbraum.tolist() for m in md)
+    nes = pk.profil_finden("nes")[1].farbraum
+    assert sorted(map(tuple, nes.tolist())) == sorted(set(map(tuple, pk.nes_farben().tolist())))
 
 
 @pytest.mark.parametrize(("breite", "hoehe"), [(4000, 3000), (800, 600), (1024, 768), (640, 480)])

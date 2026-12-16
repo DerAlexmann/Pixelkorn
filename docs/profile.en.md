@@ -16,38 +16,67 @@ if it had been made on that system.
 | `atari-st-mono` | Atari ST (SM124) | 640 × 400 black/white |
 | `atari-ste` | Atari STE | 320 × 200 with 16, 640 × 200 with 4 of 4096 colours |
 | `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) and 320 × 200 (NTSC) with 32, 640 × 256 and 640 × 200 with 16 of 4096 |
-| `amiga-aga` | Amiga AGA | the same resolutions with 256 of 16.7 million colours |
+| `amiga-aga` | Amiga AGA | the same resolutions and SuperHires 1280 × 256 and 1280 × 200, each with 256 of 16.7 million colours |
 | `cpc` | Amstrad CPC | mode 0 160 × 200 with 16, mode 1 320 × 200 with 4, mode 2 640 × 200 with 2 of 27 colours |
 | `bbc` | BBC Micro | mode 0 640 × 256 with 2, mode 1 320 × 256 with 4, mode 2 160 × 256 with 8 colours |
 | `pc-98` | NEC PC-98 | 640 × 400 with 16 of 4096 colours |
 | `lynx` | Atari Lynx | 160 × 102 with 16 of 4096 colours |
 | `hercules` | Hercules | 720 × 348 black/white |
 | `mac` | Apple Macintosh (1 bit) | 512 × 342 black/white |
+| `c64` | Commodore 64 | 320 × 200 and 160 × 200 with 16 colours, each from Colodore and from Pepto's palette of 2001 |
+| `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | 256 × 192 with 15 colours, text 240 × 192 with 2 of 15, multicolour 64 × 48 with 15 |
+| `nes` | Nintendo NES | 256 × 240 and 256 × 224 with 25 of 54 colours |
+| `master-system` | Sega Master System | 256 × 192 with 32 of 64 colours |
+| `game-gear` | Sega Game Gear | 160 × 144 with 32 of 4096 colours |
+| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) and 256 × 224 with 61 of 512 colours |
+| `snes` | Super Nintendo | 256 × 224 (NTSC) and 256 × 239 (PAL) with 256 of 32,768 colours |
+| `game-boy-color` | Game Boy Color | 160 × 144 with 56 of 32,768 colours |
+| `game-boy-advance` | Game Boy Advance | 240 × 160 with 256 of 32,768 colours |
+| `neo-geo` | SNK Neo Geo | 320 × 224 with 256 of 32,768 colours |
 
 `py -3 pixelkern.py --profile` lists all modes with their number.
 
 ## Where the values come from
 
-The colours are computed from hardware formulas, not copied from tables:
+The colours are computed from hardware formulas or published measurements, not copied from emulator tables:
 
 - **RGBI** (CGA, PCjr/Tandy, EGA in 200-line mode): each base bit gives 2/3 of full brightness,
   the intensity bit adds 1/3; colour 6 becomes brown with half green. This is the mapping IBM
   defined in the default EGA and VGA palette registers. Single monitors deviate from it – the
   IBM 5153, for example, shows a lighter brown.
 - **EGA 64 colours**: two bits per channel (rgbRGB), primary bit 2/3, secondary bit 1/3.
-- **Bits per channel** (VGA 6 bits, Atari ST 3 bits, STE, Amiga OCS, PC-98 and Lynx 4 bits,
-  Amiga AGA 8 bits, BBC 1 bit): even steps from 0 to 255.
+- **Bits per channel** (VGA 6 bits, Atari ST 3 bits, Master System 2 bits, STE, Amiga OCS,
+  PC-98, Lynx and Game Gear 4 bits, SNES, Game Boy Color, Game Boy Advance and Neo Geo
+  5 bits, Amiga AGA 8 bits, BBC 1 bit): even steps from 0 to 255.
 - **Amstrad CPC**: three steps per channel (0, half, full), 27 colours in all.
+- **Commodore 64**: Pepto's Colodore model (2017) with its defaults – luma levels and hue
+  angles of the VIC-II, YUV with the adjustment of the Commodore 1084S, gamma PAL 2.8 to
+  sRGB 2.2. In addition Pepto's older palette of 2001, as he published it.
+- **TMS9918A**: table 2-3 of the TI data manual (1982) gives Y, R-Y and B-Y; R and B follow
+  from the colour differences around 0.47, G from Y = 0.299 R + 0.587 G + 0.114 B. Light red
+  lies above white and is clipped.
+- **NES**: voltages of the 2C02, measured by lidnariq (NESdev, “NTSC video”). Hues are
+  square waves between the low and high level; their fundamental gives the saturation, hue 8
+  lies on the colour burst. Normalised between blanking level (black) and $20 (white), YUV
+  per SMPTE 170M; channels outside the range are clipped, $0D below blanking level becomes
+  black. Of 64 entries, 54 colours are distinct.
+- **Mega Drive**: eight steps per channel, measured by TmEE (Spritesmind, 2015):
+  0, 52, 87, 116, 144, 172, 206, 255.
 
 Simplifications: the flashing colours of the BBC Micro are not modelled; on the Lynx, 16 colours
 apply to the whole image, although the hardware allows 16 per line. On CGA the background is
-always black.
+always black. Colour limits per cell or tile (C64, TMS9918A, NES, consoles) follow with
+stage 5; until then the mode's colours apply to the whole image. The NES colour emphasis
+and the Neo Geo dark bit are not modelled; the Neo Geo shows up to 3840 colours, Pixelkorn
+at most 256.
 
 ## Pixel shape
 
 Many old screens had no square pixels: 320 × 200 pixels filled a 4:3 picture tube, so every pixel
 was a little taller than wide (5 : 6). The built-in profiles compute the pixel shape from the 4:3
-area; only Lynx and Macintosh have square pixels.
+area. Square pixels are used by the handhelds (Lynx, Game Gear, Game Boy Color and
+Advance), the Macintosh and the TMS9918A text mode, which runs at the same pixel clock as
+256 × 192 and only has wider borders.
 
 Pixelkorn takes the pixel shape into account in two places:
 

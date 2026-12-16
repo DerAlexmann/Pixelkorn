@@ -20,9 +20,9 @@
   Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei (bis 256 Farben).
 - **Dithering**: Zwischentöne aus Mustern der Palettenfarben mischen – geordnet nach Bayer
   (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
-- **Systemprofile**: Auflösung, Pixelform und Farben von 15 Systemen der 80er und 90er Jahre,
-  etwa CGA, EGA, VGA, Atari ST, Amiga, Amstrad CPC und BBC Micro – auf Wunsch gespeichert „wie auf
-  dem Bildschirm“ mit nicht quadratischen Pixeln; eigene Profile als JSON-Datei (siehe
+- **Systemprofile**: Auflösung, Pixelform und Farben von 25 Systemen der 80er und 90er Jahre,
+  etwa CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive und SNES – auf Wunsch
+  gespeichert „wie auf dem Bildschirm“ mit nicht quadratischen Pixeln; eigene Profile als JSON-Datei (siehe
   [docs/profile.md](docs/profile.md)).
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
   Kanten hart machen.

@@ -1600,6 +1600,128 @@ def ega_farben() -> np.ndarray:
     return np.array(farben, np.uint8)
 
 
+# Pepto, „Calculating the color palette of the VIC II“ (Colodore, v1 Feb. 2017):
+# Helligkeitsstufen 0–32 (häufigste VIC-II-Revision) und Farbwinkel in 16 Sektoren.
+_VIC_STUFEN = (0, 32, 10, 20, 12, 16, 8, 24, 12, 8, 16, 10, 15, 24, 15, 20)
+_VIC_WINKEL = (0, 0, 4, 12, 2, 10, 15, 7, 5, 6, 4, 0, 0, 10, 15, 0)
+
+
+def colodore_farben(helligkeit: float = 50, kontrast: float = 100, saettigung: float = 50):
+    """Die 16 Farben des C64 nach Peptos Colodore-Modell, Vorgaben wie dort.
+
+    YUV mit dem Abgleich des Commodore-1084S, Umrechnung nach RGB, Gamma PAL 2,8 → sRGB 2,2.
+    Werte außerhalb 0–255 werden vor dem Gamma begrenzt (Weiß liegt schon mit den Vorgaben darüber).
+    """
+    sektor = 360 / 16
+    schirm = 1 / 5
+    farben = []
+    for stufe, winkel in zip(_VIC_STUFEN, _VIC_WINKEL, strict=True):
+        u = v = 0.0
+        if winkel:
+            grad = math.radians(sektor / 2 + winkel * sektor)
+            u = math.cos(grad) * saettigung * (1 - schirm)
+            v = math.sin(grad) * saettigung * (1 - schirm)
+        y = 8 * stufe + helligkeit - 50
+        faktor = kontrast / 100 + schirm
+        y, u, v = y * faktor, u * faktor, v * faktor
+        rgb = (y + 1.140 * v, y - 0.396 * u - 0.581 * v, y + 2.029 * u)
+        kanal = []
+        for wert in rgb:
+            wert = min(max(wert, 0.0), 255.0)
+            wert = 255 ** (1 - 2.8) * wert**2.8
+            kanal.append(round(255 ** (1 - 1 / 2.2) * wert ** (1 / 2.2)))
+        farben.append(kanal)
+    return np.array(farben, np.uint8)
+
+
+def pepto_2001_farben() -> np.ndarray:
+    """Peptos ältere C64-Palette von 2001, so wie er sie selbst veröffentlicht."""
+    hexwerte = (
+        "000000 FFFFFF 68372B 70A4B2 6F3D86 588D43 352879 B8C76F "
+        "6F4F25 433900 9A6759 444444 6C6C6C 9AD284 6C5EB5 959595"
+    )
+    return np.array(
+        [[int(h[i : i + 2], 16) for i in (0, 2, 4)] for h in hexwerte.split()], np.uint8
+    )
+
+
+# TI, TMS9918A/TMS9928A/TMS9929A Data Manual (Nov. 1982), Tabelle 2-3: Y, R-Y, B-Y der
+# Farben 1–15 als Anteil des Weiß-Schwarz-Hubs; Nullpunkt der Farbdifferenzen 0,47.
+_TMS_TABELLE = (
+    (0.00, 0.47, 0.47),
+    (0.53, 0.07, 0.20),
+    (0.67, 0.17, 0.27),
+    (0.40, 0.40, 1.00),
+    (0.53, 0.43, 0.93),
+    (0.47, 0.83, 0.30),
+    (0.73, 0.00, 0.70),
+    (0.53, 0.93, 0.27),
+    (0.67, 0.93, 0.27),
+    (0.73, 0.57, 0.07),
+    (0.80, 0.57, 0.17),
+    (0.47, 0.13, 0.23),
+    (0.53, 0.73, 0.67),
+    (0.80, 0.47, 0.47),
+    (1.00, 0.47, 0.47),
+)
+
+
+def tms9918a_farben() -> np.ndarray:
+    """Die 15 Farben des TMS9918A (ohne „transparent“) aus Tabelle 2-3 des Datenblatts.
+
+    R und B folgen aus den Farbdifferenzen, G aus Y = 0,299 R + 0,587 G + 0,114 B.
+    """
+    farben = []
+    for y, r_y, b_y in _TMS_TABELLE:
+        r = y + r_y - 0.47
+        b = y + b_y - 0.47
+        g = (y - 0.299 * r - 0.114 * b) / 0.587
+        farben.append([round(min(max(k, 0.0), 1.0) * 255) for k in (r, g, b)])
+    return np.array(farben, np.uint8)
+
+
+# lidnariq (NESdev, „NTSC video“): Spannung des 2C02 an 75 Ω in Volt, je Helligkeitszeile.
+_NES_TIEF = (0.228, 0.312, 0.552, 0.880)
+_NES_HOCH = (0.616, 0.840, 1.100, 1.100)
+_NES_SCHWARZ, _NES_WEISS = 0.312, 1.100
+
+
+def nes_farben() -> np.ndarray:
+    """Die 64 Palettenplätze des NES (2C02, NTSC) aus den gemessenen Spannungen.
+
+    Farbtöne 1–12 sind Rechteckwellen zwischen tiefem und hohem Pegel; ihre Grundwelle
+    (Faktor 4/π) gibt die Farbsättigung, Ton 8 liegt auf dem Farbburst (−U). Normiert
+    zwischen Austastpegel und $20, YUV nach SMPTE 170M; Farbbetonung und
+    Phasenverzerrung nicht nachgebildet. Kanäle außerhalb 0–1 werden begrenzt, so wird
+    $0D (unter dem Austastpegel) Schwarz.
+    """
+    hub = _NES_WEISS - _NES_SCHWARZ
+    farben = []
+    for zeile in range(4):
+        tief, hoch = _NES_TIEF[zeile], _NES_HOCH[zeile]
+        for ton in range(16):
+            u = v = 0.0
+            if ton == 0:
+                y = hoch
+            elif ton == 13:
+                y = tief
+            elif ton >= 14:
+                y = _NES_SCHWARZ
+            else:
+                y = (tief + hoch) / 2
+                staerke = 4 / math.pi * (hoch - tief) / 2 / hub
+                grad = math.radians(30 * ton - 60)
+                u, v = staerke * math.cos(grad), staerke * math.sin(grad)
+            y = (y - _NES_SCHWARZ) / hub
+            rgb = (y + 1.139883 * v, y - 0.394642 * u - 0.580622 * v, y + 2.032062 * u)
+            farben.append([round(min(max(k, 0.0), 1.0) * 255) for k in rgb])
+    return np.array(farben, np.uint8)
+
+
+# TmEE, „MD VDP color levels“ (Spritesmind, 20.10.2015): gemessene Stufen je Kanal.
+MEGA_DRIVE_STUFEN = (0, 52, 87, 116, 144, 172, 206, 255)
+
+
 def stufen_farben(stufen: Sequence[int]) -> np.ndarray:
     """Alle Mischungen aus gleichen Stufen je Kanal (z. B. 3 Stufen → 27 Farben)."""
     werte = np.asarray(stufen, np.uint8)
@@ -1670,7 +1792,7 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         "deviate from it.",
     )
 
-    def bits_profil(kennung, name, bits, liste, de, en):
+    def bits_profil(kennung, name, bits, liste, de, en, form=None):
         modi = tuple(
             _auswahl(
                 f"{b} × {h}, {n} aus {1 << sum(bits)} Farben",
@@ -1679,10 +1801,34 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
                 h,
                 n,
                 bits=bits,
+                form=form,
             )
             for b, h, n in liste
         )
         return Profil(kennung, name, name, de, en, modi)
+
+    def raum_profil(kennung, name, raum, liste, de, en):
+        verschieden = len(np.unique(raum, axis=0))
+        modi = tuple(
+            _auswahl(
+                f"{b} × {h}, {n} aus {verschieden} Farben",
+                f"{b} × {h}, {n} of {verschieden} colours",
+                b,
+                h,
+                n,
+                raum=raum,
+            )
+            for b, h, n in liste
+        )
+        return Profil(kennung, name, name, de, en, modi)
+
+    lcd_de = " Pixel des LCD als quadratisch angenommen."
+    lcd_en = " LCD pixels assumed square."
+    kachel_de = " Farbgrenzen je Kachel bildet Pixelkorn noch nicht nach."
+    kachel_en = " Pixelkorn does not yet model colour limits per tile."
+    colodore = colodore_farben()
+    pepto = pepto_2001_farben()
+    tms = tms9918a_farben()
 
     stufen_de = "{} Bit je Kanal, gleichmäßige Stufen."
     stufen_en = "{} bits per channel, even steps."
@@ -1769,9 +1915,13 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "amiga-aga",
             "Amiga AGA",
             (8, 8, 8),
-            ((320, 256, 256), (320, 200, 256), (640, 256, 256), (640, 200, 256)),
-            stufen_de.format(8) + " 256 Zeilen PAL, 200 Zeilen NTSC.",
-            stufen_en.format(8) + " 256 lines PAL, 200 lines NTSC.",
+            tuple((b, h, 256) for b in (320, 640, 1280) for h in (256, 200)),
+            stufen_de.format(8) + " 256 Zeilen PAL, 200 Zeilen NTSC. Commodore Lisa Display "
+            "Controller Specification (391227-01): 256 Farbregister mit 8 Bit je Kanal, 256 "
+            "Farben in allen Auflösungen, SuperHires 1280 Pixel breit.",
+            stufen_en.format(8) + " 256 lines PAL, 200 lines NTSC. Commodore Lisa Display "
+            "Controller Specification (391227-01): 256 colour registers with 8 bits per "
+            "channel, 256 colours in all resolutions, SuperHires 1280 pixels wide.",
         ),
         Profil(
             "cpc",
@@ -1861,6 +2011,140 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
                     form=(1, 1),
                 ),
             ),
+        ),
+        Profil(
+            "c64",
+            "Commodore 64",
+            "Commodore 64",
+            "16 feste Farben nach Peptos Colodore-Modell (Vorgaben Helligkeit 50, Kontrast "
+            "100, Sättigung 50; Gamma PAL 2,8 → sRGB 2,2); zum Vergleich Peptos ältere "
+            "Palette von 2001." + kachel_de,
+            "16 fixed colours from Pepto's Colodore model (defaults brightness 50, contrast "
+            "100, saturation 50; gamma PAL 2.8 → sRGB 2.2); for comparison Pepto's older "
+            "palette from 2001." + kachel_en,
+            tuple(
+                _fest(f"{b} × 200, {name}", f"{b} × 200, {name}", b, 200, farben)
+                for name, farben in (("Colodore", colodore), ("Pepto 2001", pepto))
+                for b in (320, 160)
+            ),
+        ),
+        Profil(
+            "tms9918a",
+            "TMS9918A (MSX1, TI-99/4A, ColecoVision)",
+            "TMS9918A (MSX1, TI-99/4A, ColecoVision)",
+            "15 feste Farben aus Tabelle 2-3 des TI-Datenblatts (Nov. 1982): R und B aus den "
+            "Farbdifferenzen um 0,47, G aus Y; Hellrot über Weiß begrenzt. Der Textmodus hat "
+            "denselben Pixeltakt, nur breitere Ränder." + kachel_de,
+            "15 fixed colours from table 2-3 of the TI data manual (Nov. 1982): R and B from "
+            "the colour differences around 0.47, G from Y; light red clipped at white. Text "
+            "mode has the same pixel clock, only wider borders." + kachel_en,
+            (
+                _fest("256 × 192, 15 Farben", "256 × 192, 15 colours", 256, 192, tms),
+                _auswahl(
+                    "Text 240 × 192, 2 aus 15 Farben",
+                    "text 240 × 192, 2 of 15 colours",
+                    240,
+                    192,
+                    2,
+                    raum=tms,
+                    form=(1, 1),
+                ),
+                _fest(
+                    "Multicolor 64 × 48, 15 Farben", "multicolour 64 × 48, 15 colours", 64, 48, tms
+                ),
+            ),
+        ),
+        raum_profil(
+            "nes",
+            "Nintendo NES",
+            nes_farben(),
+            ((256, 240, 25), (256, 224, 25)),
+            "Palette des 2C02 (NTSC) aus den Spannungen von lidnariq (NESdev „NTSC video“), "
+            "Farbtöne als Rechteckwelle, normiert zwischen Austastpegel und $20, YUV nach "
+            "SMPTE 170M; ohne Farbbetonung und Phasenverzerrung. 25 Farben gleichzeitig "
+            "(Hintergrund 13, Sprites 12); 224 Zeilen ohne den Rand, den NTSC-Fernseher oft "
+            "abschneiden." + kachel_de,
+            "2C02 palette (NTSC) from lidnariq's voltages (NESdev “NTSC video”), hues as "
+            "square waves, normalised between blanking level and $20, YUV per SMPTE 170M; "
+            "without emphasis and phase distortion. 25 colours at once (background 13, "
+            "sprites 12); 224 lines without the border NTSC TVs often cut off." + kachel_en,
+        ),
+        bits_profil(
+            "master-system",
+            "Sega Master System",
+            (2, 2, 2),
+            ((256, 192, 32),),
+            stufen_de.format(2)
+            + " Zwei Paletten mit je 16 Farben (SMS Power, %00BBGGRR)."
+            + kachel_de,
+            stufen_en.format(2)
+            + " Two palettes of 16 colours each (SMS Power, %00BBGGRR)."
+            + kachel_en,
+        ),
+        bits_profil(
+            "game-gear",
+            "Sega Game Gear",
+            (4, 4, 4),
+            ((160, 144, 32),),
+            stufen_de.format(4) + " Zwei Paletten mit je 16 Farben." + lcd_de + kachel_de,
+            stufen_en.format(4) + " Two palettes of 16 colours each." + lcd_en + kachel_en,
+            form=(1, 1),
+        ),
+        raum_profil(
+            "mega-drive",
+            "Sega Mega Drive",
+            stufen_farben(MEGA_DRIVE_STUFEN),
+            ((320, 224, 61), (320, 240, 61), (256, 224, 61)),
+            "Stufen je Kanal gemessen von TmEE (Spritesmind „MD VDP color levels“, 2015): "
+            "0 52 87 116 144 172 206 255. 61 Farben gleichzeitig (4 Paletten × 15 und "
+            "Hintergrund); 240 Zeilen PAL, 256 breit im H32-Modus (Sega Retro)." + kachel_de,
+            "Steps per channel measured by TmEE (Spritesmind “MD VDP color levels”, 2015): "
+            "0 52 87 116 144 172 206 255. 61 colours at once (4 palettes × 15 plus "
+            "background); 240 lines PAL, 256 wide in H32 mode (Sega Retro)." + kachel_en,
+        ),
+        bits_profil(
+            "snes",
+            "Super Nintendo",
+            (5, 5, 5),
+            ((256, 224, 256), (256, 239, 256)),
+            stufen_de.format(5)
+            + " 256 Einträge im CGRAM; 224 Zeilen NTSC, 239 Zeilen PAL."
+            + kachel_de,
+            stufen_en.format(5) + " 256 CGRAM entries; 224 lines NTSC, 239 lines PAL." + kachel_en,
+        ),
+        bits_profil(
+            "game-boy-color",
+            "Game Boy Color",
+            (5, 5, 5),
+            ((160, 144, 56),),
+            stufen_de.format(5) + " 56 Farben gleichzeitig (8 Hintergrund- und 8 "
+            "Sprite-Paletten mit 4 bzw. 3 Farben); ohne Farbkorrektur des Bildschirms."
+            + lcd_de
+            + kachel_de,
+            stufen_en.format(5) + " 56 colours at once (8 background and 8 sprite palettes "
+            "with 4 and 3 colours); without the screen's colour correction." + lcd_en + kachel_en,
+            form=(1, 1),
+        ),
+        bits_profil(
+            "game-boy-advance",
+            "Game Boy Advance",
+            (5, 5, 5),
+            ((240, 160, 256),),
+            stufen_de.format(5) + " Modus 4 mit 256 Farben; ohne Farbkorrektur des "
+            "Bildschirms." + lcd_de,
+            stufen_en.format(5) + " mode 4 with 256 colours; without the screen's colour "
+            "correction." + lcd_en,
+            form=(1, 1),
+        ),
+        bits_profil(
+            "neo-geo",
+            "SNK Neo Geo",
+            (5, 5, 5),
+            ((320, 224, 256),),
+            stufen_de.format(5) + " Das Dunkel-Bit ist nicht nachgebildet. Die Hardware zeigt "
+            "bis zu 3840 Farben gleichzeitig, Pixelkorn höchstens 256." + kachel_de,
+            stufen_en.format(5) + " The dark bit is not modelled. The hardware shows up to "
+            "3840 colours at once, Pixelkorn at most 256." + kachel_en,
         ),
     )
 

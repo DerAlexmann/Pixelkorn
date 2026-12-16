@@ -172,9 +172,19 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Rastermodus „Ins Systemprofil einpassen“, gesperrte Farbkarte, Schalter „Wie auf dem
   Bildschirm“ beim Speichern; eigene Profile aus dem Ordner `profile` neben `pixelkorn.json`
   (höchstens 100, Fehler und doppelte Namen beim Start gemeldet).
-  Analoge Paletten (C64, Game Boy, Virtual Boy, Mac 4 Bit, X68000, Atari 8 Bit) folgen in 4b.
+- **Systemprofile mit gemessenen und analogen Paletten** (Etappe 4b): zehn weitere
+  Profile. C64 nach Peptos Colodore-Formel und Peptos Palette 2001; TMS9918A aus Tabelle 2-3
+  des TI-Datenblatts (R, B aus den Farbdifferenzen um 0,47, G aus Y); NES aus lidnariqs
+  Spannungen (Rechteckwelle, Grundwelle 4/π, Ton 8 = −U, Normierung 0,312/1,100 V, SMPTE
+  170M, ohne Farbbetonung und Phasenverzerrung); Mega Drive mit TmEEs Stufen als Farbraum
+  (61 gleichzeitig); Master System, Game Gear, SNES, GBC, GBA und Neo Geo über Bit je
+  Kanal; Handhelds mit quadratischen Pixeln, TMS-Textmodus ebenso (gleicher Pixeltakt).
+  Amiga AGA mit SuperHires 1280 breit und der Lisa-Spezifikation als Quelle. Kachelregeln
+  folgen in Etappe 5. Ohne Primärquelle und deshalb offen: Game Boy, Virtual Boy, Mac 4 Bit,
+  Atari 8 Bit; X68000 ungeprüft.
 - **Noch nicht umgesetzt:** Zuschnitt (später, per Maus),
-  Systemprofile mit analogen Paletten (4b), Kontrastprüfung der Palette.
+  Amiga EHB und Mega Drive Shadow/Highlight (4b, zweiter Schritt), Kontrastprüfung der
+  Palette.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

@@ -19,9 +19,9 @@
   from a `.gpl`, `.hex`, `.pal` or `.ase` file (up to 256 colours).
 - **Dithering**: mix in-between shades from patterns of the palette colours – ordered after
   Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
-- **System profiles**: resolution, pixel shape and colours of 15 systems from the 1980s and
-  1990s, such as CGA, EGA, VGA, Atari ST, Amiga, Amstrad CPC and BBC Micro – optionally saved “as
-  on screen” with non-square pixels; custom profiles as a JSON file (see
+- **System profiles**: resolution, pixel shape and colours of 25 systems from the 1980s and
+  1990s, such as CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive and SNES – optionally
+  saved “as on screen” with non-square pixels; custom profiles as a JSON file (see
   [docs/profile.en.md](docs/profile.en.md)).
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
