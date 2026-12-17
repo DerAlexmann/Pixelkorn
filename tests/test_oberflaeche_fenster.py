@@ -2915,3 +2915,136 @@ def test_rueckgaengig_stellt_die_sperre_wieder_her(app, vorlage_pfad):
     assert _gesperrt(app.bildschirm_haken)
     app.rueckgaengig()
     assert app.vars["profil"].get() == "cga" and not _gesperrt(app.bildschirm_haken)
+
+
+# ----------------------------------------------------------------- Eigene Profile
+
+
+def _dialog_bedienen(ui, monkeypatch, bedienen):
+    """Ersetzt das modale Warten: ``bedienen`` füllt den Dialog aus, danach geht es weiter
+    wie nach einem Klick auf „Speichern“ oder „Abbrechen“."""
+    dialoge = []
+
+    def zeigen(dialog):
+        dialoge.append(dialog)
+        bedienen(dialog)
+        if dialog.fenster.winfo_exists():
+            dialog.fenster.destroy()
+        return dialog.ergebnis
+
+    monkeypatch.setattr(ui.ProfilDialog, "zeigen", zeigen)
+    return dialoge
+
+
+def test_neues_profil_erst_gueltig_dann_gewaehlt(app, ui, monkeypatch, tmp_path):
+    assert _gesperrt(app.profil_bearbeiten_knopf)
+
+    def bedienen(dialog):
+        assert str(dialog.speichern_knopf.cget("state")) == "disabled"
+        assert dialog.fehler_zeichen.cget("text") == "▲"
+        assert dialog.fehler_label.cget("text") == "Das Profil braucht einen Namen."
+        dialog.vars["name"].set("Mein Rechner")
+        assert str(dialog.speichern_knopf.cget("state")) == "normal"
+        assert dialog.fehler_zeichen.cget("text") == ""
+        dialog.vars["breite"].set("abc")
+        assert "„Breite“" in dialog.fehler_label.cget("text")
+        dialog.vars["breite"].set("160")
+        dialog.speichern()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_neu()
+    assert (tmp_path / "profile" / "mein-rechner.json").is_file()
+    assert app.vars["profil"].get() == "mein-rechner"
+    assert app.profil_wahl.get() == "Mein Rechner (eigen)"
+    assert not _gesperrt(app.profil_bearbeiten_knopf)
+
+
+def test_vorlage_aus_eingebautem_profil(app, ui, monkeypatch):
+    app._profil_gewaehlt(_profil_index(app, "amiga-ocs"))
+    gesehen = {}
+
+    def bedienen(dialog):
+        gesehen["name"] = dialog.vars["name"].get()
+        gesehen["hinweis"] = [
+            w.cget("text") for w in dialog.fenster.winfo_children() if isinstance(w, tk.Label)
+        ]
+        gesehen["modi"] = dialog.liste.size()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_neu()
+    assert gesehen["name"] == "Amiga OCS/ECS – Kopie"
+    assert any(h.startswith("Die Vorlage bildet") for h in gesehen["hinweis"])
+    assert gesehen["modi"] == len(pk.profil_finden("amiga-ocs")[0].modi)
+    # Abgebrochen: nichts gespeichert, das eingebaute Profil bleibt gewählt.
+    assert app.vars["profil"].get() == "amiga-ocs"
+
+
+def test_modi_bearbeiten_im_dialog(app, ui, monkeypatch):
+    def bedienen(dialog):
+        dialog.vars["name"].set("Liste")
+        dialog.vars["modus_name"].set("Erster")
+        dialog.modus_kopieren()
+        dialog.vars["modus_name"].set("Zweiter")
+        dialog.vars["art"].set("bits")
+        assert not dialog.farben_rahmen.winfo_manager()
+        assert dialog.bits_rahmen.winfo_manager() and dialog.gleich_rahmen.winfo_manager()
+        dialog.modus_verschieben(-1)
+        assert list(dialog.liste.get(0, "end")) == ["Zweiter", "Erster"]
+        assert _gesperrt(dialog.modus_knoepfe["pd_modus_hoch"])
+        dialog.modus_neu()
+        assert dialog.liste.get(2) == "Modus 3"
+        dialog.modus_entfernen()
+        dialog.liste.selection_clear(0, "end")
+        dialog.liste.selection_set(1)
+        dialog._liste_gewaehlt()
+        assert dialog.vars["modus_name"].get() == "Erster"
+        assert dialog.farben_rahmen.winfo_manager() and not dialog.gleich_rahmen.winfo_manager()
+        assert not dialog.bits_rahmen.winfo_manager()
+        dialog.speichern()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_neu()
+    modi = app._aktuelles_profil().modi
+    assert [m.name for m in modi] == ["Zweiter", "Erster"]
+    assert modi[0].bits == (3, 3, 2) and modi[1].palette is not None
+
+
+def test_bearbeiten_aendert_das_eigene_profil(app, ui, monkeypatch, tmp_path):
+    _dialog_bedienen(ui, monkeypatch, lambda d: (d.vars["name"].set("Alt"), d.speichern()))
+    app.profil_neu()
+
+    def bedienen(dialog):
+        assert dialog.fenster.title() == "Systemprofil bearbeiten"
+        dialog.vars["name"].set("Neu")
+        dialog.speichern()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_bearbeiten()
+    assert [d.name for d in (tmp_path / "profile").iterdir()] == ["alt.json"]
+    assert app.vars["profil"].get() == "alt"
+    assert app.profil_wahl.get() == "Neu (eigen)"
+
+
+def test_dialog_fragt_vor_dem_verwerfen_und_zeigt_schreibfehler(app, ui, monkeypatch, nachfragen):
+    dialog = ui.ProfilDialog(app, ui.ProfilEntwurf("de"), None)
+    dialog.abbrechen()  # unverändert: ohne Frage zu
+    assert not dialog.fenster.winfo_exists() and nachfragen["fragen"] == []
+
+    dialog = ui.ProfilDialog(app, ui.ProfilEntwurf("de"), None)
+    dialog.vars["name"].set("Rechner")
+    nachfragen["antwort"] = None
+    dialog.abbrechen()
+    assert dialog.fenster.winfo_exists()
+    assert nachfragen["fragen"][-1][0] == "Änderungen verwerfen?"
+
+    def scheitern(*_a):
+        raise OSError("Datenträger voll")
+
+    monkeypatch.setattr(ui, "profil_ablegen", scheitern)
+    dialog.speichern()
+    assert dialog.fenster.winfo_exists() and dialog.ergebnis is None
+    assert dialog.fehler_label.cget("text") == "Nicht gespeichert: Datenträger voll"
+
+    nachfragen["antwort"] = "verwerfen"
+    dialog.abbrechen()
+    assert not dialog.fenster.winfo_exists()

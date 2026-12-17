@@ -117,7 +117,22 @@ the result were larger than the mode, Pixelkorn reports it.
 
 ## Custom profiles
 
-A custom profile is a JSON file in UTF-8, at most 256 KB:
+The easiest way to create a custom profile is in the interface: “New profile …” in the
+“System profile” card opens a dialog for name, source and the modes – per mode resolution,
+pixel shape and colours, either as a fixed list, chosen from a list or as colour depth per
+channel. Colour lists can be typed, loaded from a palette file or taken from the current
+result. “Save” becomes available only once everything is valid; until then a line below the
+fields says what is missing. The saved profile appears in the list at once and is selected; no
+restart is needed. Cancel or Esc asks before changes are lost.
+
+If a profile is selected when creating one, it serves as the template, built-in ones included.
+No profile file can hold derived colours (Amiga EHB, Shadow/Highlight on the Mega Drive); the
+copy then uses the base colours only, and the dialog points this out. “Edit …” changes a custom
+profile in its file. The dialog has one field each for name and source; names taken over
+unchanged keep their second language, separate German and English versions otherwise go in the
+file by hand. Deleting happens in Explorer: “Open folder” shows the profile folder.
+
+By hand, a custom profile is a JSON file in UTF-8, at most 256 KB:
 
 ```json
 {
@@ -186,4 +201,5 @@ In the interface, custom profiles are listed first, marked “(custom)”, when 
 `pixelkorn.json`, at most 100. The identifier is the file name without `.json`, in lower case,
 at most 255 characters and without control characters; if a file is accidentally called
 `….json.txt`, Pixelkorn points it out. A file whose identifier is already taken (including by a
-built-in profile such as `cga`) is reported at start-up and skipped, just like a faulty one.
+built-in profile such as `cga`) is reported at start-up and skipped, just like a faulty one. Files from the dialog take their name from the profile name
+(such as `my-computer.json`) and never overwrite an existing file.

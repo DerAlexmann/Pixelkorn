@@ -104,9 +104,10 @@ The window tests need a display and are skipped without one. Setting the environ
   compute smaller) and takes the system's colours – the "Colours" card is locked meanwhile. When
   saving, "System pixel shape" makes non-square pixels as wide and tall as the system showed
   them; for square pixels the option is disabled. The list shows custom profiles first, then the
-  built-in ones, both in alphabetical order. Custom profiles (`docs/profile.en.md`) are JSON
-  files in the `profile` folder next to `pixelkorn.json`; Pixelkorn names faulty ones at
-  start-up.
+  built-in ones, both in alphabetical order. "New profile …" creates a custom profile, with the
+  selected one as the template; "Edit …" changes a custom one (`docs/profile.en.md`). Custom
+  profiles are JSON files in the `profile` folder next to `pixelkorn.json`; Pixelkorn names
+  faulty ones at start-up.
 - **Crop**: the "Crop" button below the source or the C key switches it on, Esc ends it. When on,
   drag a rectangle over the image: only that part of the source is converted. Another rectangle
   crops the selection further, "Full image" removes the crop. It applies to the current image

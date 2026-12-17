@@ -104,9 +104,10 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   Höhe oder Blockgröße rechnen kleiner) und nimmt die Farben des Systems – die Karte „Farben“ ist
   solange gesperrt. Beim Speichern macht „Pixelform des Systems“ nicht quadratische Pixel so
   breit und hoch, wie das System sie zeigte; bei quadratischen Pixeln ist die Option gesperrt.
-  Die Liste nennt erst die eigenen Profile, dann die eingebauten, beide alphabetisch. Eigene
-  Profile (`docs/profile.md`) liegen als JSON-Dateien im Ordner `profile` neben
-  `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
+  Die Liste nennt erst die eigenen Profile, dann die eingebauten, beide alphabetisch. „Neues
+  Profil …“ legt ein eigenes Profil an, mit dem gewählten als Vorlage; „Bearbeiten …“ ändert ein
+  eigenes (`docs/profile.md`). Eigene Profile liegen als JSON-Dateien im Ordner `profile`
+  neben `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
 - **Zuschnitt**: Der Knopf „Zuschnitt“ unter der Vorlage oder die Taste C schaltet ihn ein, Esc
   beendet ihn. Eingeschaltet ein Rechteck über das Bild ziehen: Nur dieser Teil der Vorlage wird
   umgewandelt. Ein weiteres Rechteck schneidet den Ausschnitt weiter zu, „Ganzes Bild“ hebt den

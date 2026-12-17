@@ -174,6 +174,11 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Rastermodus „Ins Systemprofil einpassen“, gesperrte Farbkarte, Schalter „Wie auf dem
   Bildschirm“ beim Speichern; eigene Profile aus dem Ordner `profile` neben `pixelkorn.json`
   (höchstens 100, Fehler und doppelte Namen beim Start gemeldet).
+- **Dialog für eigene Profile** (Etappe 4): „Neues Profil …“ und „Bearbeiten …“ in der Karte
+  „Systemprofil“; Name, Herkunft, Modi (Auflösung, Pixelform, feste Farben, Farbliste oder
+  Farbtiefe). Geprüft wird mit derselben Funktion wie beim Laden, „Speichern“ erst bei gültigen
+  Angaben; Vorlage ist das gewählte Profil, abgeleitete Farben fallen mit Hinweis weg. Freier
+  Dateiname aus dem Profilnamen, kein Löschen im Programm („Ordner öffnen“).
 - **Systemprofile mit gemessenen und analogen Paletten** (Etappe 4b): zehn weitere
   Profile. C64 nach Peptos Colodore-Formel und Peptos Palette 2001; TMS9918A aus Tabelle 2-3
   des TI-Datenblatts (R, B aus den Farbdifferenzen um 0,47, G aus Y); NES aus lidnariqs

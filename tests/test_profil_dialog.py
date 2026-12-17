@@ -1,0 +1,266 @@
+"""Logik des Dialogs für eigene Profile – ohne Fenster."""
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import pixelkern as pk
+
+
+@pytest.mark.parametrize("sprache", ["de", "en"])
+@pytest.mark.parametrize("profil", pk.EINGEBAUTE_PROFILE, ids=lambda p: p.kennung)
+def test_jedes_eingebaute_profil_uebersteht_den_entwurf(ui, profil, sprache):
+    entwurf = ui.entwurf_aus_profil(profil, sprache)
+    ergebnis, fehler = ui.entwurf_pruefen(entwurf, profil.kennung)
+    assert fehler is None
+    assert pk.profil_als_daten(ergebnis) == pk.profil_als_daten(pk.ohne_ableitungen(profil))
+
+
+def test_abgeleitete_farben_werden_gemeldet(ui):
+    assert ui.entwurf_aus_profil(pk.profil_finden("amiga-ocs")[0], "de").abgeleitet
+    assert not ui.entwurf_aus_profil(pk.profil_finden("cga")[0], "de").abgeleitet
+
+
+def test_geaenderter_name_gilt_in_beiden_sprachen(ui):
+    entwurf = ui.entwurf_aus_profil(pk.profil_finden("cga")[0], "en")
+    entwurf.modi[0].name = "Eigener Modus"
+    daten = ui.entwurf_als_daten(entwurf)
+    assert daten["modi"][0]["name"] == "Eigener Modus"
+    # Unverändert übernommene Modusnamen behalten ihre deutsche Fassung.
+    assert isinstance(daten["modi"][1]["name"], dict)
+    assert daten["modi"][1]["name"]["de"] == pk.profil_finden("cga")[0].modi[1].name
+
+
+def _entwurf(ui, **modus):
+    return ui.ProfilEntwurf("de", "Mein Rechner", modi=[ui.ModusEntwurf(**modus)])
+
+
+@pytest.mark.parametrize(
+    ("aenderung", "deutsch", "englisch"),
+    [
+        ({"breite": "x"}, "Modus 1: „Breite“ braucht", "Mode 1: “Width” needs"),
+        ({"pixel_h": ""}, "Modus 1: „Pixelform", "Mode 1: “Pixel shape"),
+        ({"art": "bits", "bits_g": "2,5"}, "„Bits Rot, Grün, Blau“", "“Bits red, green, blue”"),
+        ({"art": "farbraum", "gleichzeitig": "-1"}, "„Farben gleichzeitig“", "“Colours at once”"),
+    ],
+    ids=["breite", "pixelform", "bits", "gleichzeitig"],
+)
+def test_zahlenfehler_nennen_das_feld_der_oberflaeche(ui, aenderung, deutsch, englisch):
+    ergebnis, fehler = ui.entwurf_pruefen(_entwurf(ui, **aenderung))
+    assert ergebnis is None
+    assert deutsch in fehler.text("de") and englisch in fehler.text("en")
+
+
+def test_ohne_namen_kein_profil(ui):
+    entwurf = _entwurf(ui)
+    entwurf.name = "   "
+    assert ui.entwurf_pruefen(entwurf)[1].text("de") == "Das Profil braucht einen Namen."
+
+
+def test_bereichsfehler_kommen_aus_dem_kern(ui):
+    _profil, fehler = ui.entwurf_pruefen(_entwurf(ui, breite="0"))
+    assert "liegt nicht zwischen 1 und 4096" in fehler.text("de")
+    _profil, fehler = ui.entwurf_pruefen(_entwurf(ui, farben="#000000 rot"))
+    assert "'rot'" in fehler.text("de")
+    _profil, fehler = ui.entwurf_pruefen(_entwurf(ui, farben="  \n "))
+    assert "Farbliste fehlt" in fehler.text("de")
+
+
+def test_farben_duerfen_beliebig_getrennt_sein(ui):
+    profil, fehler = ui.entwurf_pruefen(_entwurf(ui, farben="#000000,#ff0000;\n 00FF00\t#0000ff"))
+    assert fehler is None
+    assert profil.modi[0].palette.tolist() == [[0, 0, 0], [255, 0, 0], [0, 255, 0], [0, 0, 255]]
+
+
+def test_farbart_bestimmt_die_angaben(ui):
+    daten = ui.entwurf_als_daten(
+        _entwurf(ui, art="bits", gleichzeitig="8", pixel_b="5", pixel_h="6")
+    )
+    modus = daten["modi"][0]
+    assert modus["bits"] == [3, 3, 2] and modus["gleichzeitig"] == 8
+    assert modus["pixelform"] == [5, 6] and "palette" not in modus
+    modus = ui.entwurf_als_daten(_entwurf(ui))["modi"][0]
+    assert "gleichzeitig" not in modus and "pixelform" not in modus
+    modus = ui.entwurf_als_daten(_entwurf(ui, art="farbraum"))["modi"][0]
+    assert modus["farbraum"] == ["#000000", "#FFFFFF"] and modus["gleichzeitig"] == 16
+
+
+def test_farben_als_text_hat_acht_je_zeile(ui):
+    farben = np.arange(30, dtype=np.uint8).reshape(10, 3)
+    zeilen = ui.farben_als_text(farben).split("\n")
+    assert [len(z.split()) for z in zeilen] == [8, 2]
+    assert zeilen[0].startswith("#000102 #030405")
+
+
+def test_neues_profil_bekommt_einen_freien_dateinamen(ui, tmp_path):
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    (ordner / "Mein-Rechner.json").write_text("{}", encoding="utf-8")
+    profil = ui.profil_ablegen(_entwurf(ui), ordner, list(pk.EINGEBAUTE_PROFILE), None)
+    assert profil.kennung == "mein-rechner-2"
+    assert pk.profil_laden(ordner / "mein-rechner-2.json").name == "Mein Rechner"
+    assert (ordner / "Mein-Rechner.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_neues_profil_ueberschreibt_kein_eingebautes(ui, tmp_path):
+    entwurf = _entwurf(ui)
+    entwurf.name = "CGA"
+    profil = ui.profil_ablegen(entwurf, tmp_path / "neu", list(pk.EINGEBAUTE_PROFILE), None)
+    assert profil.kennung == "cga-2"
+    assert (tmp_path / "neu" / "cga-2.json").is_file()
+
+
+def test_bearbeiten_ersetzt_die_vorhandene_datei(ui, tmp_path):
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    ui.profil_ablegen(_entwurf(ui), ordner, [], None)
+    (ordner / "mein-rechner.json").rename(ordner / "Mein-Rechner.json")
+    entwurf = _entwurf(ui, breite="640")
+    ui.profil_ablegen(entwurf, ordner, [], "mein-rechner")
+    assert [d.name for d in ordner.iterdir()] == ["Mein-Rechner.json"]
+    daten = json.loads((ordner / "Mein-Rechner.json").read_text(encoding="utf-8"))
+    assert daten["modi"][0]["breite"] == 640
+
+
+def test_fehlerhafter_entwurf_schreibt_nichts(ui, tmp_path):
+    with pytest.raises(pk.PixelkornFehler, match="braucht eine ganze Zahl"):
+        ui.profil_ablegen(_entwurf(ui, hoehe="?"), tmp_path / "profile", [], None)
+    assert not (tmp_path / "profile").exists()
+
+
+def test_grosse_zahl_meldet_den_bereich_nicht_die_form(ui):
+    _, fehler = ui.entwurf_pruefen(_entwurf(ui, breite="1000000"))
+    assert "ganze Zahl" not in fehler.text("de")
+    # Nur ASCII-Ziffern: andere Schriften gelten nicht als Zahl.
+    _, fehler = ui.entwurf_pruefen(_entwurf(ui, breite="\u0663\u0662\u0660"))
+    assert fehler.text("de") == "Modus 1: „Breite“ braucht eine ganze Zahl."
+
+
+def test_hundert_eigene_profile_sind_genug(ui, tmp_path):
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    for i in range(ui.MAX_EIGENE_PROFILE):
+        (ordner / f"p{i}.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler, match="100 eigene Profile"):
+        ui.profil_ablegen(_entwurf(ui), ordner, [], None)
+    assert not (ordner / "mein-rechner.json").exists()
+    # Bearbeiten eines vorhandenen bleibt möglich.
+    ui.profil_ablegen(_entwurf(ui), ordner, [], "p0")
+    assert pk.profil_laden(ordner / "p0.json").name == "Mein Rechner"
+
+
+def test_ueberfuellter_ordner_schreibt_nichts(ui, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui, "MAX_ORDNER_EINTRAEGE", 3)
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    for name in ("a.txt", "b.txt", "c.txt", "mein-rechner.json"):
+        (ordner / name).write_text("alt", encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler, match="mehr als 3 Einträge"):
+        ui.profil_ablegen(_entwurf(ui), ordner, [], None)
+    assert (ordner / "mein-rechner.json").read_text(encoding="utf-8") == "alt"
+
+
+def test_schreibfehler_laesst_die_alte_datei_stehen(ui, tmp_path, monkeypatch):
+    ordner = tmp_path / "profile"
+    ui.profil_ablegen(_entwurf(ui), ordner, [], None)
+    vorher = (ordner / "mein-rechner.json").read_bytes()
+
+    def scheitern(*_a):
+        raise OSError("Datenträger voll")
+
+    monkeypatch.setattr(pk.os, "replace", scheitern)
+    with pytest.raises(OSError, match="Datenträger voll"):
+        ui.profil_ablegen(_entwurf(ui, breite="640"), ordner, [], "mein-rechner")
+    assert (ordner / "mein-rechner.json").read_bytes() == vorher
+    assert [d.name for d in ordner.iterdir()] == ["mein-rechner.json"]
+
+
+@pytest.mark.parametrize("name", ["../../böse", "a/b\\c", "CON", "NUL.", "!!!", "x" * 300])
+def test_profilname_wird_nie_zum_pfad(ui, tmp_path, name):
+    ordner = tmp_path / "profile"
+    entwurf = _entwurf(ui)
+    entwurf.name = name[:100]
+    profil = ui.profil_ablegen(entwurf, ordner, [], None)
+    [datei] = ordner.iterdir()
+    assert datei.name == f"{profil.kennung}.json"
+    assert pk.profil_laden(datei).name == name[:100]
+
+
+@pytest.mark.parametrize("sprache", ["de", "en"])
+def test_unveraenderte_texte_behalten_die_zweite_sprache(ui, sprache):
+    profil = pk.profil_aus_daten(
+        {
+            "format": 1,
+            "name": {"de": "Rechner", "en": "Computer"},
+            "herkunft": {"de": "Handbuch", "en": "Manual"},
+            "modi": [{"name": "A", "breite": 8, "hoehe": 8, "bits": [1, 1, 1], "gleichzeitig": 8}],
+        },
+        "rechner",
+    )
+    daten = ui.entwurf_als_daten(ui.entwurf_aus_profil(profil, sprache))
+    assert daten["name"] == {"de": "Rechner", "en": "Computer"}
+    assert daten["herkunft"] == {"de": "Handbuch", "en": "Manual"}
+
+
+def _app_attrappe(ui, profile, gewaehlt="", modus=1):
+    """Gerade so viel App, wie ``profil_uebernehmen`` braucht – ohne Fenster."""
+
+    class Wert:
+        def __init__(self, wert):
+            self.wert = wert
+
+        def get(self):
+            return self.wert
+
+        def set(self, wert):
+            self.wert = wert
+
+    app = SimpleNamespace(
+        sprache="de",
+        vars={"profil": Wert(gewaehlt), "profil_modus": Wert(modus)},
+        meldungen=[],
+        gewaehlt=[],
+        aufrufe=[],
+    )
+    app.fehler_zeigen = app.meldungen.append
+    app._profil_gewaehlt = app.gewaehlt.append
+    app._profil_anwenden = lambda: app.aufrufe.append("anwenden")
+    app.neu_rechnen = lambda: app.aufrufe.append("rechnen")
+    app._ganz = lambda var: var.get()
+    return app
+
+
+def test_neues_profil_wird_gewaehlt(ui, tmp_path):
+    profil = ui.profil_ablegen(_entwurf(ui), tmp_path / "profile", [], None)
+    app = _app_attrappe(ui, [])
+    ui.App.profil_uebernehmen(app, profil)
+    reihe = ui.profil_reihe(app.profile, "de")
+    assert app.gewaehlt == [[p.kennung for p in reihe].index("mein-rechner") + 1]
+    assert app.meldungen == []
+
+
+def test_bearbeiten_behaelt_den_modus(ui, tmp_path):
+    entwurf = _entwurf(ui)
+    entwurf.modi.append(ui.ModusEntwurf(name="Zwei"))
+    profil = ui.profil_ablegen(entwurf, tmp_path / "profile", [], None)
+    app = _app_attrappe(ui, [], gewaehlt="mein-rechner", modus=2)
+    ui.App.profil_uebernehmen(app, profil)
+    assert app.gewaehlt == []
+    assert app.vars["profil_modus"].get() == 2
+    assert app.aufrufe == ["anwenden", "rechnen"]
+    # Fällt der gewählte Modus weg, gilt wieder der erste.
+    profil = ui.profil_ablegen(_entwurf(ui), tmp_path / "profile", [], "mein-rechner")
+    ui.App.profil_uebernehmen(app, profil)
+    assert app.vars["profil_modus"].get() == 1
+
+
+def test_nicht_geladenes_profil_wird_gemeldet(ui, tmp_path):
+    profil = ui.profil_ablegen(_entwurf(ui), tmp_path / "profile", [], None)
+    (tmp_path / "profile" / "mein-rechner.json").unlink()
+    app = _app_attrappe(ui, [])
+    ui.App.profil_uebernehmen(app, profil)
+    assert app.gewaehlt == []
+    [meldung] = app.meldungen
+    assert meldung.text("de") == "Gespeichert als „mein-rechner“, aber nicht in die Liste geladen."

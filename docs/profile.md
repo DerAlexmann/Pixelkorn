@@ -119,7 +119,23 @@ Pixelform. Wäre das Ergebnis größer als der Modus, meldet Pixelkorn das.
 
 ## Eigene Profile
 
-Ein eigenes Profil ist eine JSON-Datei in UTF-8, höchstens 256 KB groß:
+Am einfachsten entsteht ein eigenes Profil in der Oberfläche: „Neues Profil …“ in der Karte
+„Systemprofil“ öffnet einen Dialog für Name, Herkunft und die Modi – je Modus Auflösung,
+Pixelform und Farben, entweder als feste Liste, als Auswahl aus einer Liste oder als Farbtiefe
+je Kanal. Farblisten lassen sich eintippen, aus einer Palettendatei laden oder aus dem
+aktuellen Ergebnis übernehmen. „Speichern“ wird erst frei, wenn alles stimmt; bis dahin nennt
+eine Zeile unter den Feldern, was fehlt. Das gespeicherte Profil steht sofort in der Liste und
+ist gewählt, ein Neustart ist nicht nötig. Abbrechen oder Esc fragt nach, bevor Änderungen
+verloren gehen.
+
+Ist beim Anlegen ein Profil gewählt, dient es als Vorlage, auch ein eingebautes. Abgeleitete
+Farben (Amiga EHB, Shadow/Highlight beim Mega Drive) fasst keine Profildatei; die Kopie nutzt
+dann nur die Grundfarben, worauf der Dialog hinweist. „Bearbeiten …“ ändert ein eigenes Profil
+in seiner Datei. Der Dialog hat je ein Feld für Name und Herkunft; unverändert übernommene
+Namen behalten ihre zweite Sprache, getrennte Fassungen für Deutsch und Englisch gehen sonst
+nur von Hand in der Datei. Gelöscht wird im Explorer: „Ordner öffnen“ zeigt den Profilordner.
+
+Von Hand ist ein eigenes Profil eine JSON-Datei in UTF-8, höchstens 256 KB groß:
 
 ```json
 {
@@ -191,4 +207,5 @@ In der Oberfläche stehen eigene Profile mit dem Zusatz „(eigen)“ oben in de
 geschrieben, höchstens 255 Zeichen und ohne Steuerzeichen; heißt eine Datei versehentlich
 `….json.txt`, weist Pixelkorn darauf hin. Eine Datei, deren Kennung schon vergeben ist (auch an
 ein eingebautes Profil wie `cga`), wird ebenso wie eine fehlerhafte beim Start gemeldet und
-übergangen.
+übergangen. Dateien aus dem Dialog bekommen ihren Namen aus dem Profilnamen (etwa
+`mein-rechner.json`) und überschreiben dabei keine vorhandene Datei.

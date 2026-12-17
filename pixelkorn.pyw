@@ -12,6 +12,7 @@ Created with assistance of Claude AI
 from __future__ import annotations
 
 import atexit
+import copy
 import hashlib
 import json
 import locale
@@ -26,7 +27,7 @@ import tempfile
 import threading
 import tkinter as tk
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tkinter import colorchooser, filedialog, ttk
 
@@ -294,6 +295,84 @@ TEXTE: dict[str, tuple[str, str]] = {
     "raster_einpassen": ("Ins Systemprofil einpassen", "Fit to system profile"),
     "bildschirm": ("Pixelform des Systems", "System pixel shape"),
     "profil_eigen": ("{name} (eigen)", "{name} (custom)"),
+    "profil_neu": ("Neues Profil …", "New profile …"),
+    "profil_bearbeiten": ("Bearbeiten …", "Edit …"),
+    "tipp_profil_neu": (
+        "Legt ein eigenes Systemprofil an. Ist ein Profil gewählt, dient es als Vorlage.",
+        "Creates a custom system profile. If a profile is selected, it serves as the template.",
+    ),
+    "tipp_profil_bearbeiten": (
+        "Ändert das gewählte eigene Profil. Eingebaute Profile dienen über „Neues Profil …“ "
+        "als Vorlage.",
+        "Changes the selected custom profile. Built-in profiles serve as a template via "
+        "“New profile …”.",
+    ),
+    "pd_titel_neu": ("Neues Systemprofil", "New system profile"),
+    "pd_titel_bearbeiten": ("Systemprofil bearbeiten", "Edit system profile"),
+    "pd_name": ("Name", "Name"),
+    "pd_herkunft": ("Herkunft (optional)", "Source (optional)"),
+    "pd_modi": ("Modi", "Modes"),
+    "pd_modus_neu": ("Neu", "New"),
+    "pd_modus_kopieren": ("Kopieren", "Copy"),
+    "pd_modus_entfernen": ("Entfernen", "Remove"),
+    "pd_modus_hoch": ("Hoch", "Up"),
+    "pd_modus_runter": ("Runter", "Down"),
+    "pd_modus_ohne_name": ("Modus {nummer}", "Mode {nummer}"),
+    "pd_modus_name": ("Name des Modus (optional)", "Mode name (optional)"),
+    "pd_breite": ("Breite", "Width"),
+    "pd_hoehe": ("Höhe", "Height"),
+    "pd_pixelform": ("Pixelform (Breite : Höhe)", "Pixel shape (width : height)"),
+    "pd_art": ("Farben", "Colours"),
+    "pd_art_palette": ("Feste Farben", "Fixed colours"),
+    "pd_art_farbraum": ("Auswahl aus einer Farbliste", "Chosen from a colour list"),
+    "pd_art_bits": ("Farbtiefe je Kanal", "Colour depth per channel"),
+    "pd_farben": (
+        "Farben als #RRGGBB, getrennt durch Leerzeichen oder Zeilen",
+        "Colours as #RRGGBB, separated by spaces or lines",
+    ),
+    "pd_aus_datei": ("Aus Datei …", "From file …"),
+    "pd_aus_ergebnis": ("Aus Ergebnis", "From result"),
+    "pd_bits": ("Bits Rot, Grün, Blau", "Bits red, green, blue"),
+    "pd_gleichzeitig": ("Farben gleichzeitig", "Colours at once"),
+    "pd_ordner": ("Ordner öffnen", "Open folder"),
+    "pd_speichern": ("Speichern", "Save"),
+    "pd_abgeleitet": (
+        "Die Vorlage bildet aus jeder gewählten Farbe weitere (wie Amiga EHB). Das fasst "
+        "keine Profildatei; die Kopie nutzt nur die Grundfarben.",
+        "The template derives further colours from each chosen one (like Amiga EHB). No "
+        "profile file can hold that; the copy uses the base colours only.",
+    ),
+    "pd_kopie_name": ("{name} – Kopie", "{name} – copy"),
+    "pd_fehler_name": ("Das Profil braucht einen Namen.", "The profile needs a name."),
+    "pd_fehler_zahl": (
+        "Modus {nummer}: „{feld}“ braucht eine ganze Zahl.",
+        "Mode {nummer}: “{feld}” needs a whole number.",
+    ),
+    "pd_fehler_ordner": (
+        "Der Ordner lässt sich nicht öffnen: {grund}",
+        "The folder cannot be opened: {grund}",
+    ),
+    "pd_fehler_speichern": ("Nicht gespeichert: {grund}", "Not saved: {grund}"),
+    "pd_fehler_intern": ("Unerwarteter Fehler: {grund}", "Unexpected error: {grund}"),
+    "pd_fehler_ordner_voll": (
+        "Im Ordner „profile“ liegen mehr als {anzahl} Einträge; gespeichert wird erst, "
+        "wenn es weniger sind.",
+        "The “profile” folder holds more than {anzahl} entries; nothing is saved until "
+        "it holds fewer.",
+    ),
+    "pd_fehler_zu_viele": (
+        "Es gibt schon {anzahl} eigene Profile; mehr lädt Pixelkorn nicht.",
+        "There are already {anzahl} custom profiles; Pixelkorn loads no more.",
+    ),
+    "pd_fehler_nicht_geladen": (
+        "Gespeichert als „{datei}“, aber nicht in die Liste geladen.",
+        "Saved as “{datei}” but not loaded into the list.",
+    ),
+    "pd_frage_verwerfen_titel": ("Änderungen verwerfen?", "Discard changes?"),
+    "pd_frage_verwerfen": (
+        "Die Änderungen am Profil sind nicht gespeichert.",
+        "The changes to the profile are not saved.",
+    ),
     "karte_vorbereiten": ("1  Vorbereiten", "1  Prepare"),
     "helligkeit": ("Helligkeit", "Brightness"),
     "kontrast": ("Kontrast", "Contrast"),
@@ -465,11 +544,9 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_profil_system": (
         "Übernimmt Auflösung, Farben und Pixelform eines alten Computers oder einer Konsole. "
-        "Eigene Profile (JSON-Dateien im Ordner „profile“ neben der Einstellungsdatei) "
-        "stehen oben in der Liste und erscheinen nach einem Neustart.",
+        "Eigene Profile legt „Neues Profil …“ an; sie stehen oben in der Liste.",
         "Takes the resolution, colours and pixel shape of an old computer or console. "
-        "Custom profiles (JSON files in the “profile” folder next to the settings file) "
-        "are listed first and appear after a restart.",
+        "“New profile …” creates custom profiles; they are listed first.",
     ),
     "tipp_profil_modus": (
         "Der Bildschirmmodus des Systems: Auflösung und wie viele Farben gleichzeitig gehen.",
@@ -939,6 +1016,192 @@ def profil_listenname(profil: pk.Profil, sprache: str) -> str:
 
 def profil_zu(kennung: str, profile: Sequence[pk.Profil]) -> pk.Profil | None:
     return next((p for p in profile if p.kennung == kennung), None)
+
+
+FARBEN_JE_ZEILE = 8
+
+
+@dataclass
+class ModusEntwurf:
+    """Ein Modus, wie ihn der Dialog bearbeitet: alle Felder als Text, geprüft wird erst
+    beim Zusammenbau. ``name_paar`` hält deutschen und englischen Namen der Vorlage fest."""
+
+    name: str = ""
+    breite: str = "320"
+    hoehe: str = "200"
+    pixel_b: str = "1"
+    pixel_h: str = "1"
+    art: str = "palette"
+    farben: str = "#000000 #FFFFFF"
+    bits_r: str = "3"
+    bits_g: str = "3"
+    bits_b: str = "2"
+    gleichzeitig: str = "16"
+    name_paar: tuple[str, str] | None = None
+
+
+@dataclass
+class ProfilEntwurf:
+    sprache: str = "de"
+    name: str = ""
+    herkunft: str = ""
+    modi: list[ModusEntwurf] = field(default_factory=lambda: [ModusEntwurf()])
+    name_paar: tuple[str, str] | None = None
+    herkunft_paar: tuple[str, str] | None = None
+    # Die Vorlage hatte abgeleitete Farben, die keine Profildatei fasst.
+    abgeleitet: bool = False
+
+
+def farben_als_text(farben: np.ndarray) -> str:
+    werte = [f"#{r:02X}{g:02X}{b:02X}" for r, g, b in np.asarray(farben)[:, :3].tolist()]
+    return "\n".join(
+        " ".join(werte[i : i + FARBEN_JE_ZEILE]) for i in range(0, len(werte), FARBEN_JE_ZEILE)
+    )
+
+
+def _paar_text(paar: tuple[str, str], sprache: str) -> str:
+    return paar[0] if sprache == "de" else paar[1]
+
+
+def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
+    modi = []
+    for m in profil.modi:
+        farben = m.palette if m.palette is not None else m.farbraum
+        art = "palette" if m.palette is not None else "farbraum" if farben is not None else "bits"
+        r, g, b = m.bits or (3, 3, 2)
+        modi.append(
+            ModusEntwurf(
+                name=m.anzeigename(sprache),
+                breite=str(m.breite),
+                hoehe=str(m.hoehe),
+                pixel_b=str(m.pixelform[0]),
+                pixel_h=str(m.pixelform[1]),
+                art=art,
+                farben="" if farben is None else farben_als_text(farben),
+                bits_r=str(r),
+                bits_g=str(g),
+                bits_b=str(b),
+                gleichzeitig=str(m.gleichzeitig or 16),
+                name_paar=(m.name, m.name_en),
+            )
+        )
+    herkunft_paar = (profil.herkunft, profil.herkunft_en)
+    ohne_herkunft = herkunft_paar == ("–", "–")
+    return ProfilEntwurf(
+        sprache=sprache,
+        name=profil.anzeigename(sprache),
+        herkunft="" if ohne_herkunft else _paar_text(herkunft_paar, sprache),
+        modi=modi,
+        name_paar=(profil.name, profil.name_en),
+        herkunft_paar=None if ohne_herkunft else herkunft_paar,
+        abgeleitet=any(m.ableitungen for m in profil.modi),
+    )
+
+
+def _text_daten(inhalt: str, paar: tuple[str, str] | None, sprache: str) -> object:
+    # Unverändert übernommene Namen behalten ihre zweite Sprache.
+    inhalt = inhalt.strip()
+    if paar is not None and inhalt == _paar_text(paar, sprache).strip():
+        return paar[0] if paar[0] == paar[1] else {"de": paar[0], "en": paar[1]}
+    return inhalt
+
+
+def _zahl_daten(inhalt: str) -> object:
+    inhalt = inhalt.strip()
+    return int(inhalt) if re.fullmatch(r"[0-9]{1,9}", inhalt) else inhalt
+
+
+def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
+    """Der Entwurf im Format einer Profildatei; geprüft wird er mit ``pk.profil_aus_daten``."""
+    modi = []
+    for m in entwurf.modi:
+        daten: dict[str, object] = {}
+        name = _text_daten(m.name, m.name_paar, entwurf.sprache)
+        if name:
+            daten["name"] = name
+        daten["breite"] = _zahl_daten(m.breite)
+        daten["hoehe"] = _zahl_daten(m.hoehe)
+        pixelform = [_zahl_daten(m.pixel_b), _zahl_daten(m.pixel_h)]
+        if pixelform != [1, 1]:
+            daten["pixelform"] = pixelform
+        if m.art == "bits":
+            daten["bits"] = [_zahl_daten(x) for x in (m.bits_r, m.bits_g, m.bits_b)]
+        else:
+            daten[m.art] = [w for w in re.split(r"[\s,;]+", m.farben) if w]
+        if m.art != "palette":
+            daten["gleichzeitig"] = _zahl_daten(m.gleichzeitig)
+        modi.append(daten)
+    ergebnis: dict[str, object] = {
+        "format": pk.PROFIL_FORMAT,
+        "name": _text_daten(entwurf.name, entwurf.name_paar, entwurf.sprache),
+        "modi": modi,
+    }
+    herkunft = _text_daten(entwurf.herkunft, entwurf.herkunft_paar, entwurf.sprache)
+    if herkunft:
+        ergebnis["herkunft"] = herkunft
+    return ergebnis
+
+
+def _zweisprachig(schluessel: str, feld: str | None = None, **werte) -> pk.PixelkornFehler:
+    return pk.PixelkornFehler(
+        *(
+            text(s, schluessel, **werte, **({} if feld is None else {"feld": text(s, feld)}))
+            for s in SPRACHEN
+        )
+    )
+
+
+def entwurf_pruefen(
+    entwurf: ProfilEntwurf, kennung: str = "entwurf"
+) -> tuple[pk.Profil | None, pk.PixelkornFehler | None]:
+    """Das fertige Profil oder der erste Fehler, in Worten der Oberfläche."""
+    if not entwurf.name.strip():
+        return None, _zweisprachig("pd_fehler_name")
+    for nummer, m in enumerate(entwurf.modi, 1):
+        felder = [("pd_breite", m.breite), ("pd_hoehe", m.hoehe)]
+        felder += [("pd_pixelform", m.pixel_b), ("pd_pixelform", m.pixel_h)]
+        if m.art == "bits":
+            felder += [("pd_bits", x) for x in (m.bits_r, m.bits_g, m.bits_b)]
+        if m.art != "palette":
+            felder.append(("pd_gleichzeitig", m.gleichzeitig))
+        for schluessel, wert in felder:
+            if not re.fullmatch(r"[0-9]{1,9}", wert.strip()):
+                return None, _zweisprachig("pd_fehler_zahl", schluessel, nummer=nummer)
+    try:
+        return pk.profil_aus_daten(entwurf_als_daten(entwurf), kennung), None
+    except pk.PixelkornFehler as fehler:
+        return None, fehler
+
+
+def _profildateien(ordner: Path) -> list[Path]:
+    try:
+        eintraege, voll = _eintraege_lesen(ordner)
+    except FileNotFoundError:
+        return []
+    if voll:
+        # Ungelesene Einträge könnten belegte Namen sein; geschrieben wird dann nichts.
+        raise _zweisprachig("pd_fehler_ordner_voll", anzahl=MAX_ORDNER_EINTRAEGE)
+    return [d for d in eintraege if d.suffix.lower() == ".json"]
+
+
+def profil_ablegen(
+    entwurf: ProfilEntwurf, ordner: Path, profile: Sequence[pk.Profil], kennung: str | None
+) -> pk.Profil:
+    """Prüft den Entwurf und schreibt ihn in den Profilordner. Ohne Kennung entsteht ein
+    neues Profil unter einem freien Dateinamen, mit Kennung ersetzt es dessen Datei."""
+    dateien = _profildateien(ordner)
+    if kennung is None:
+        if sum(d.is_file() for d in dateien) >= MAX_EIGENE_PROFILE:
+            raise _zweisprachig("pd_fehler_zu_viele", anzahl=MAX_EIGENE_PROFILE)
+        belegt = {p.kennung for p in profile} | {d.stem for d in dateien}
+        kennung = pk.kennung_aus_name(entwurf.name, belegt)
+    pfad = next((d for d in dateien if d.stem.lower() == kennung), ordner / f"{kennung}.json")
+    profil, fehler = entwurf_pruefen(entwurf, kennung)
+    if fehler is not None:
+        raise fehler
+    ordner.mkdir(parents=True, exist_ok=True)
+    pk.profil_speichern(profil, pfad)
+    return profil
 
 
 def werte_bereinigen(roh: object) -> dict[str, object]:
@@ -1800,6 +2063,421 @@ class Verlauf:
         return self.aktuell
 
 
+class ProfilDialog:
+    """Fenster für eigene Profile. Es entsteht, ohne zu warten – so lässt es sich auch im
+    Test bedienen; ``zeigen`` macht es modal und gibt das gespeicherte Profil zurück."""
+
+    def __init__(self, app: App, entwurf: ProfilEntwurf, kennung: str | None) -> None:
+        self.app = app
+        self.entwurf = entwurf
+        self._anfang = copy.deepcopy(entwurf)
+        self.kennung = kennung
+        self.ergebnis: pk.Profil | None = None
+        self._index = 0
+        self._laden = False
+        f = app.farben
+        self.fenster = tk.Toplevel(app.root, bg=f["CARD"], padx=app._px(16), pady=app._px(12))
+        self.fenster.withdraw()
+        self.fenster.title(app.t("pd_titel_bearbeiten" if kennung else "pd_titel_neu"))
+        self.fenster.transient(app.root)
+        self.fenster.resizable(False, False)
+        namen = ("name", "herkunft", "modus_name", "breite", "hoehe", "pixel_b", "pixel_h")
+        namen += ("art", "bits_r", "bits_g", "bits_b", "gleichzeitig")
+        self.vars = {n: tk.StringVar(self.fenster) for n in namen}
+        self._bauen()
+        self.vars["name"].set(entwurf.name)
+        self.vars["herkunft"].set(entwurf.herkunft)
+        self._modus_laden(0)
+        for var in self.vars.values():
+            var.trace_add("write", self._geaendert)
+        self.fenster.bind("<Escape>", lambda _e: self.abbrechen())
+        self._pruefen()
+
+    # ---------------------------------------------------------- Aufbau
+    def _label(self, eltern, schluessel: str) -> tk.Label:
+        f = self.app.farben
+        return tk.Label(
+            eltern, text=self.app.t(schluessel), font=FONT_SMALL, bg=f["CARD"], fg=f["TEXT"]
+        )
+
+    def _feld(self, eltern, name: str, breite: int) -> ttk.Entry:
+        return ttk.Entry(eltern, textvariable=self.vars[name], width=breite, font=FONT_SMALL)
+
+    def _bauen(self) -> None:
+        app, f, fenster = self.app, self.app.farben, self.fenster
+        kopf = tk.Frame(fenster, bg=f["CARD"])
+        kopf.pack(fill="x")
+        for zeile, (name, schluessel) in enumerate(
+            (("name", "pd_name"), ("herkunft", "pd_herkunft"))
+        ):
+            self._label(kopf, schluessel).grid(row=zeile, column=0, sticky="w", padx=(0, 8), pady=2)
+            feld = self._feld(kopf, name, 56)
+            feld.grid(row=zeile, column=1, sticky="we", pady=2)
+            if name == "name":
+                self.name_feld = feld
+        kopf.columnconfigure(1, weight=1)
+        if self.entwurf.abgeleitet:
+            tk.Label(
+                fenster,
+                text=app.t("pd_abgeleitet"),
+                font=FONT_SMALL,
+                bg=f["CARD"],
+                fg=f["MUTED"],
+                justify="left",
+                anchor="w",
+                wraplength=app._px(560),
+            ).pack(fill="x", pady=(8, 0))
+        mitte = tk.Frame(fenster, bg=f["CARD"])
+        mitte.pack(fill="x", pady=(12, 0))
+        self._liste_bauen(mitte)
+        self._modus_bauen(mitte)
+        fehler = tk.Frame(fenster, bg=f["CARD"])
+        fehler.pack(fill="x", pady=(12, 0))
+        # Das Zeichen trägt die Warnung, nicht die Farbe allein (Farbsehschwäche).
+        self.fehler_zeichen = tk.Label(fehler, font=FONT_SMALL, bg=f["CARD"], fg=f["DANGER"])
+        self.fehler_zeichen.pack(side="left", anchor="n")
+        self.fehler_label = tk.Label(
+            fehler,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["TEXT"],
+            justify="left",
+            anchor="w",
+            wraplength=app._px(540),
+        )
+        self.fehler_label.pack(side="left", fill="x", expand=True)
+        unten = tk.Frame(fenster, bg=f["CARD"])
+        unten.pack(fill="x", pady=(12, 0))
+        app._knopf(unten, "pd_ordner", self.ordner_oeffnen, tipp=False).pack(side="left")
+        app._knopf(unten, "antwort_abbrechen", self.abbrechen, tipp=False).pack(side="right")
+        self.speichern_knopf = app._knopf(
+            unten, "pd_speichern", self.speichern, "primary", tipp=False
+        )
+        self.speichern_knopf.pack(side="right", padx=(0, 8))
+
+    def _liste_bauen(self, eltern) -> None:
+        app, f = self.app, self.app.farben
+        links = tk.Frame(eltern, bg=f["CARD"])
+        links.pack(side="left", fill="y", padx=(0, 16))
+        self._label(links, "pd_modi").pack(anchor="w")
+        self.liste = tk.Listbox(
+            links,
+            height=9,
+            width=26,
+            exportselection=False,
+            font=FONT_SMALL,
+            bg=f["FIELD_BG"],
+            fg=f["TEXT"],
+            selectbackground=f["ACCENT"],
+            selectforeground=f["ON_ACCENT"],
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+            highlightcolor=f["ACCENT"],
+            relief="flat",
+        )
+        self.liste.pack(fill="y", expand=True, pady=(2, 6))
+        self.liste.bind("<<ListboxSelect>>", self._liste_gewaehlt)
+        knoepfe = tk.Frame(links, bg=f["CARD"])
+        knoepfe.pack(fill="x")
+        self.modus_knoepfe = {}
+        for i, (schluessel, befehl) in enumerate(
+            (
+                ("pd_modus_neu", self.modus_neu),
+                ("pd_modus_kopieren", self.modus_kopieren),
+                ("pd_modus_entfernen", self.modus_entfernen),
+                ("pd_modus_hoch", lambda: self.modus_verschieben(-1)),
+                ("pd_modus_runter", lambda: self.modus_verschieben(1)),
+            )
+        ):
+            knopf = app._knopf(knoepfe, schluessel, befehl, tipp=False)
+            knopf.grid(row=i // 2, column=i % 2, sticky="we", padx=(0, 4), pady=(0, 4))
+            self.modus_knoepfe[schluessel] = knopf
+        knoepfe.columnconfigure((0, 1), weight=1)
+
+    def _modus_bauen(self, eltern) -> None:
+        f = self.app.farben
+        rechts = tk.Frame(eltern, bg=f["CARD"])
+        rechts.pack(side="left", fill="both", expand=True)
+        self._label(rechts, "pd_modus_name").grid(row=0, column=0, sticky="w", pady=2)
+        self._feld(rechts, "modus_name", 34).grid(row=0, column=1, sticky="we", pady=2)
+        zahlen = tk.Frame(rechts, bg=f["CARD"])
+        zahlen.grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
+        for name, schluessel in (("breite", "pd_breite"), ("hoehe", "pd_hoehe")):
+            self._label(zahlen, schluessel).pack(side="left", padx=(0, 4))
+            self._feld(zahlen, name, 6).pack(side="left", padx=(0, 12))
+        form = tk.Frame(rechts, bg=f["CARD"])
+        form.grid(row=2, column=0, columnspan=2, sticky="w", pady=2)
+        self._label(form, "pd_pixelform").pack(side="left", padx=(0, 4))
+        self._feld(form, "pixel_b", 4).pack(side="left")
+        tk.Label(form, text=":", font=FONT_SMALL, bg=f["CARD"], fg=f["TEXT"]).pack(
+            side="left", padx=4
+        )
+        self._feld(form, "pixel_h", 4).pack(side="left")
+        arten = tk.Frame(rechts, bg=f["CARD"])
+        arten.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 2))
+        self._label(arten, "pd_art").pack(anchor="w")
+        for art in ("palette", "farbraum", "bits"):
+            ttk.Radiobutton(
+                arten, text=self.app.t(f"pd_art_{art}"), value=art, variable=self.vars["art"]
+            ).pack(anchor="w")
+        self.farben_rahmen = tk.Frame(rechts, bg=f["CARD"])
+        self.farben_rahmen.grid(row=4, column=0, columnspan=2, sticky="we", pady=2)
+        self._label(self.farben_rahmen, "pd_farben").pack(anchor="w")
+        self.farben_text = tk.Text(
+            self.farben_rahmen,
+            height=6,
+            width=64,
+            wrap="word",
+            font=FONT_MONO,
+            bg=f["FIELD_BG"],
+            fg=f["TEXT"],
+            insertbackground=f["TEXT"],
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+            highlightcolor=f["ACCENT"],
+            relief="flat",
+        )
+        self.farben_text.pack(fill="x", pady=(2, 4))
+        self.farben_text.bind("<<Modified>>", self._text_geaendert)
+        # Tab soll weiterspringen, nicht ein Tabzeichen in die Farbliste schreiben.
+        self.farben_text.bind("<Tab>", lambda e: (e.widget.tk_focusNext().focus_set(), "break")[1])
+        quellen = tk.Frame(self.farben_rahmen, bg=f["CARD"])
+        quellen.pack(anchor="w")
+        self.app._knopf(quellen, "pd_aus_datei", self.farben_aus_datei, tipp=False).pack(
+            side="left"
+        )
+        self.ergebnis_knopf = self.app._knopf(
+            quellen, "pd_aus_ergebnis", self.farben_aus_ergebnis, tipp=False
+        )
+        self.ergebnis_knopf.pack(side="left", padx=(8, 0))
+        ergebnis = self.app.ergebnis
+        if ergebnis is None or ergebnis.palette is None or not len(ergebnis.palette):
+            self.ergebnis_knopf.configure(state="disabled")
+        self.bits_rahmen = tk.Frame(rechts, bg=f["CARD"])
+        self.bits_rahmen.grid(row=5, column=0, columnspan=2, sticky="w", pady=2)
+        self._label(self.bits_rahmen, "pd_bits").pack(side="left", padx=(0, 4))
+        for name in ("bits_r", "bits_g", "bits_b"):
+            self._feld(self.bits_rahmen, name, 3).pack(side="left", padx=(0, 4))
+        self.gleich_rahmen = tk.Frame(rechts, bg=f["CARD"])
+        self.gleich_rahmen.grid(row=6, column=0, columnspan=2, sticky="w", pady=2)
+        self._label(self.gleich_rahmen, "pd_gleichzeitig").pack(side="left", padx=(0, 4))
+        self._feld(self.gleich_rahmen, "gleichzeitig", 6).pack(side="left")
+        rechts.columnconfigure(1, weight=1)
+
+    # ---------------------------------------------------------- Zustand
+    def _modus_laden(self, index: int) -> None:
+        self._index = index
+        m = self.entwurf.modi[index]
+        self._laden = True
+        try:
+            for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
+                self.vars[name].set(getattr(m, name))
+            for name in ("bits_r", "bits_g", "bits_b"):
+                self.vars[name].set(getattr(m, name))
+            self.vars["modus_name"].set(m.name)
+            self.farben_text.delete("1.0", "end")
+            self.farben_text.insert("1.0", m.farben)
+            self.farben_text.edit_modified(False)
+        finally:
+            self._laden = False
+        self._anzeigen()
+
+    def _modus_schreiben(self) -> None:
+        m = self.entwurf.modi[self._index]
+        m.name = self.vars["modus_name"].get()
+        for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
+            setattr(m, name, self.vars[name].get())
+        for name in ("bits_r", "bits_g", "bits_b"):
+            setattr(m, name, self.vars[name].get())
+        m.farben = self.farben_text.get("1.0", "end-1c")
+
+    def _geaendert(self, *_a) -> None:
+        if self._laden:
+            return
+        self.entwurf.name = self.vars["name"].get()
+        self.entwurf.herkunft = self.vars["herkunft"].get()
+        self._modus_schreiben()
+        self._anzeigen()
+        self._pruefen()
+
+    def _text_geaendert(self, _e=None) -> None:
+        if self.farben_text.edit_modified():
+            self.farben_text.edit_modified(False)
+            self._geaendert()
+
+    def _anzeigen(self) -> None:
+        modi = self.entwurf.modi
+        namen = [
+            m.name.strip() or self.app.t("pd_modus_ohne_name", nummer=i)
+            for i, m in enumerate(modi, 1)
+        ]
+        if list(self.liste.get(0, "end")) != namen:
+            self.liste.delete(0, "end")
+            self.liste.insert("end", *namen)
+        self.liste.selection_clear(0, "end")
+        self.liste.selection_set(self._index)
+        self.liste.activate(self._index)
+        self.liste.see(self._index)
+        voll = len(modi) >= pk.MAX_PROFIL_MODI
+        zustaende = {
+            "pd_modus_neu": not voll,
+            "pd_modus_kopieren": not voll,
+            "pd_modus_entfernen": len(modi) > 1,
+            "pd_modus_hoch": self._index > 0,
+            "pd_modus_runter": self._index < len(modi) - 1,
+        }
+        for schluessel, an in zustaende.items():
+            self.modus_knoepfe[schluessel].configure(state="normal" if an else "disabled")
+        art = self.vars["art"].get()
+        for rahmen, sichtbar in (
+            (self.farben_rahmen, art != "bits"),
+            (self.bits_rahmen, art == "bits"),
+            (self.gleich_rahmen, art != "palette"),
+        ):
+            if sichtbar:
+                rahmen.grid()
+            else:
+                rahmen.grid_remove()
+
+    def _fehler_zeigen(self, meldung: str | None) -> None:
+        self.fehler_zeichen.configure(text="" if meldung is None else "▲")
+        self.fehler_label.configure(text=meldung or "")
+
+    def _pruefen(self) -> pk.Profil | None:
+        try:
+            profil, fehler = entwurf_pruefen(self.entwurf)
+        except Exception as grund:
+            # Hinter dem Dialog bliebe die Meldung unsichtbar, „Speichern“ womöglich frei.
+            log.exception("Profilentwurf nicht prüfbar")
+            profil, fehler = None, _zweisprachig("pd_fehler_intern", grund=grund)
+        self._fehler_zeigen(None if fehler is None else fehler.text(self.app.sprache))
+        self.speichern_knopf.configure(state="normal" if profil is not None else "disabled")
+        return profil
+
+    # ---------------------------------------------------------- Modi
+    def _liste_gewaehlt(self, _e=None) -> None:
+        auswahl = self.liste.curselection()
+        if auswahl and auswahl[0] != self._index:
+            self._modus_laden(auswahl[0])
+
+    def _modus_einfuegen(self, index: int, modus: ModusEntwurf) -> None:
+        self.entwurf.modi.insert(index, modus)
+        self._modus_laden(index)
+        self._pruefen()
+
+    def modus_neu(self) -> None:
+        self._modus_einfuegen(len(self.entwurf.modi), ModusEntwurf())
+
+    def modus_kopieren(self) -> None:
+        self._modus_einfuegen(self._index + 1, replace(self.entwurf.modi[self._index]))
+
+    def modus_entfernen(self) -> None:
+        if len(self.entwurf.modi) > 1:
+            del self.entwurf.modi[self._index]
+            self._modus_laden(min(self._index, len(self.entwurf.modi) - 1))
+            self._pruefen()
+
+    def modus_verschieben(self, schritt: int) -> None:
+        ziel = self._index + schritt
+        modi = self.entwurf.modi
+        if 0 <= ziel < len(modi):
+            modi[self._index], modi[ziel] = modi[ziel], modi[self._index]
+            self._modus_laden(ziel)
+            self._pruefen()
+
+    # ---------------------------------------------------------- Farben
+    def _farben_setzen(self, farben: np.ndarray) -> None:
+        self.farben_text.delete("1.0", "end")
+        self.farben_text.insert("1.0", farben_als_text(farben))
+        self._text_geaendert()
+
+    def farben_aus_datei(self) -> None:
+        muster = " ".join(f"*{e}" for e in pk.PALETTENFORMATE)
+        pfad = filedialog.askopenfilename(
+            parent=self.fenster,
+            filetypes=[
+                (self.app.t("dateityp_paletten"), muster),
+                (self.app.t("dateityp_alle"), "*.*"),
+            ],
+        )
+        if not pfad:
+            return
+        try:
+            farben = pk.palette_laden(pfad).farben
+        except pk.PixelkornFehler as fehler:
+            self._fehler_zeigen(fehler.text(self.app.sprache))
+            return
+        self._farben_setzen(farben)
+
+    def farben_aus_ergebnis(self) -> None:
+        ergebnis = self.app.ergebnis
+        if ergebnis is not None and ergebnis.palette is not None and len(ergebnis.palette):
+            self._farben_setzen(ergebnis.palette)
+
+    # ---------------------------------------------------------- Abschluss
+    def ordner_oeffnen(self) -> None:
+        ordner = app_ordner() / PROFIL_ORDNER
+        try:
+            ordner.mkdir(parents=True, exist_ok=True)
+            os.startfile(ordner)
+        except OSError as grund:
+            log.error("Profilordner nicht zu öffnen: %s", grund)
+            self._fehler_zeigen(self.app.t("pd_fehler_ordner", grund=grund))
+
+    def speichern(self) -> None:
+        if self._pruefen() is None:
+            return
+        try:
+            self.ergebnis = profil_ablegen(
+                self.entwurf, app_ordner() / PROFIL_ORDNER, self.app.profile, self.kennung
+            )
+        except Exception as fehler:
+            log.error("Profil nicht gespeichert: %s", fehler, exc_info=True)
+            grund = (
+                fehler.text(self.app.sprache) if isinstance(fehler, pk.PixelkornFehler) else fehler
+            )
+            self._fehler_zeigen(self.app.t("pd_fehler_speichern", grund=grund))
+            return
+        self.fenster.destroy()
+
+    def abbrechen(self) -> None:
+        if self.entwurf != self._anfang:
+            antwort = self.app._fragen(
+                self.app.t("pd_frage_verwerfen_titel"),
+                self.app.t("pd_frage_verwerfen"),
+                [("verwerfen", "antwort_verwerfen")],
+            )
+            if not self.fenster.winfo_exists():
+                return
+            # Die Frage hat Fokussperre und Kürzelsperre an sich genommen.
+            self.app._frage_fenster = self.fenster
+            if self.fenster.winfo_viewable():
+                self.fenster.grab_set()
+            if antwort != "verwerfen":
+                return
+        self.fenster.destroy()
+
+    def zeigen(self) -> pk.Profil | None:
+        app, fenster = self.app, self.fenster
+        fenster.protocol("WM_DELETE_WINDOW", self.abbrechen)
+        fenster.update_idletasks()
+        x = app.root.winfo_rootx() + (app.root.winfo_width() - fenster.winfo_reqwidth()) // 2
+        y = app.root.winfo_rooty() + (app.root.winfo_height() - fenster.winfo_reqheight()) // 3
+        fenster.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        # Solange das Fenster offen ist, schweigen die Kürzel des Hauptfensters.
+        app._frage_fenster = fenster
+        try:
+            fenster.deiconify()
+            fenster.grab_set()
+            self.name_feld.focus_set()
+            app.root.wait_window(fenster)
+        finally:
+            app._frage_fenster = None
+            if fenster.winfo_exists():
+                fenster.destroy()
+        return self.ergebnis
+
+
 class App:
     """Hauptfenster. Sprache und Farbschema bauen die Widgets neu auf; die
     Werte stecken in tk-Variablen und überstehen das."""
@@ -2491,6 +3169,13 @@ class App:
             wraplength=self._px(290),
         )
         self.profil_label.pack(fill="x", pady=(4, 0))
+        knoepfe = self._zeile(innen)
+        knoepfe.pack_configure(pady=(8, 0))
+        self._knopf(knoepfe, "profil_neu", self.profil_neu).pack(side="left")
+        self.profil_bearbeiten_knopf = self._knopf(
+            knoepfe, "profil_bearbeiten", self.profil_bearbeiten
+        )
+        self.profil_bearbeiten_knopf.pack(side="left", padx=(8, 0))
         spuren = [
             (self.vars[n], self.vars[n].trace_add("write", self._profil_anwenden))
             for n in ("profil", "profil_modus")
@@ -2525,6 +3210,47 @@ class App:
         self.vars["profil_modus"].set(1)
         self.vars["raster_modus"].set("einpassen")
 
+    def profil_neu(self) -> None:
+        vorlage = self._aktuelles_profil()
+        if vorlage is None:
+            entwurf = ProfilEntwurf(self.sprache)
+        else:
+            entwurf = entwurf_aus_profil(vorlage, self.sprache)
+            entwurf.name = self.t("pd_kopie_name", name=entwurf.name)
+            entwurf.name_paar = None
+        self._profil_dialog(entwurf, None)
+
+    def profil_bearbeiten(self) -> None:
+        profil = self._aktuelles_profil()
+        if profil is not None and profil.kennung not in _EINGEBAUT:
+            self._profil_dialog(entwurf_aus_profil(profil, self.sprache), profil.kennung)
+
+    def _profil_dialog(self, entwurf: ProfilEntwurf, kennung: str | None) -> None:
+        profil = ProfilDialog(self, entwurf, kennung).zeigen()
+        if profil is not None:
+            self.profil_uebernehmen(profil)
+
+    def profil_uebernehmen(self, profil: pk.Profil) -> None:
+        """Liest die Profile neu ein und wählt das eben gespeicherte – ohne Neustart."""
+        self.profile, fehler = profile_sammeln(app_ordner() / PROFIL_ORDNER)
+        reihe = profil_reihe(self.profile, self.sprache)
+        index = next((i for i, p in enumerate(reihe, 1) if p.kennung == profil.kennung), None)
+        if index is None:
+            self.fehler_zeigen(_zweisprachig("pd_fehler_nicht_geladen", datei=profil.kennung))
+            self._profil_anwenden()
+            return
+        if fehler:
+            self.fehler_zeigen(fehler[0])
+        if profil.kennung != self.vars["profil"].get():
+            self._profil_gewaehlt(index)
+            return
+        # Bearbeitet: Modus und Raster bleiben, solange es den Modus noch gibt.
+        nummer = self._ganz(self.vars["profil_modus"])
+        if nummer is None or nummer > len(profil.modi):
+            self.vars["profil_modus"].set(1)
+        self._profil_anwenden()
+        self.neu_rechnen()
+
     def _modus_gewaehlt(self, index: int) -> None:
         if index >= 0:
             self.vars["profil_modus"].set(index + 1)
@@ -2553,6 +3279,8 @@ class App:
             else:
                 self.modus_wahl.set("")
         self.modus_wahl.state(["disabled" if profil is None else "!disabled"])
+        eigen = profil is not None and profil.kennung not in _EINGEBAUT
+        self.profil_bearbeiten_knopf.configure(state="normal" if eigen else "disabled")
         self.profil_label.configure(text=self._profil_text(profil, modus))
         mit = bool(kennung)
         for widget in self._farben_steuer:
