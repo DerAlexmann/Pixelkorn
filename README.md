@@ -31,8 +31,8 @@
 - **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
   eine Kommandozeile für einzelne Bilder und Stapel.
 
-Geplant sind unter anderem Systeme mit Farben je Kachel wie ZX Spectrum, C64 und NES (siehe
-[docs/konzept.md](docs/konzept.md)).
+Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) hält Pixelkorn ein. Geplant sind
+unter anderem Unterpaletten je Kachel wie beim NES (siehe [docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 

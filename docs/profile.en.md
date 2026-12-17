@@ -23,8 +23,8 @@ if it had been made on that system.
 | `lynx` | Atari Lynx | 160 × 102 with 16 of 4096 colours |
 | `hercules` | Hercules | 720 × 348 black/white |
 | `mac` | Apple Macintosh (1 bit) | 512 × 342 black/white |
-| `c64` | Commodore 64 | 320 × 200 and 160 × 200 with 16 colours, each from Colodore and from Pepto's palette of 2001 |
-| `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | 256 × 192 with 15 colours, text 240 × 192 with 2 of 15, multicolour 64 × 48 with 15 |
+| `c64` | Commodore 64 | hi-res 320 × 200 with 2 colours per 8 × 8, multicolour 160 × 200 with 3 per 4 × 8 and one shared, of 16 colours; each from Colodore and from Pepto's palette of 2001 |
+| `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | graphics II 256 × 192 with 2 of 15 colours per 8 pixels of a line, text 240 × 192 with 2 of 15, multicolour 64 × 48 with 15 |
 | `nes` | Nintendo NES | 256 × 240 and 256 × 224 with 25 of 54 colours |
 | `master-system` | Sega Master System | 256 × 192 with 32 of 64 colours |
 | `game-gear` | Sega Game Gear | 160 × 144 with 32 of 4096 colours |
@@ -78,8 +78,9 @@ for dithering.
 
 Simplifications: the flashing colours of the BBC Micro are not modelled; on the Lynx, 16 colours
 apply to the whole image, although the hardware allows 16 per line. On CGA the background is
-always black. Colour limits per cell or tile (C64, TMS9918A, NES, consoles) follow with
-stage 5; until then the mode's colours apply to the whole image. The NES colour emphasis
+always black. Subpalettes per tile (NES and the other consoles) follow with stage 6; until
+then their colours apply to the whole image. Sprites and the transparency of the TMS9918A are
+not modelled. The NES colour emphasis
 and the Neo Geo dark bit are not modelled; the Neo Geo shows up to 3840 colours, Pixelkorn
 at most 256. On the Mega Drive, shadow/highlight depends on layer priority and special
 sprite colours; Pixelkorn allows shadow and highlight freely in every pixel.
@@ -114,6 +115,31 @@ the result were larger than the mode, Pixelkorn reports it.
   by k-means to suit the image and snaps each to the nearest colour it can show.
 - An outline also takes a colour the mode can show and uses one of the places.
 - A profile replaces the colour count and the fixed palette; both together are not possible.
+
+## Colour limits per cell
+
+Some systems do not show every colour everywhere, only a few per cell:
+
+| Mode | Cell | Colours per cell |
+|---|---|---|
+| C64 hi-res 320 × 200 | 8 × 8 | 2 of 16 |
+| C64 multicolour 160 × 200 | 4 × 8 | 3 of 16 and one background colour shared by the whole image |
+| TMS9918A graphics II 256 × 192 | 8 × 1 | 2 of 15 |
+
+Pixelkorn picks for each cell the colours that bring the cell closest to the source: it tries
+every allowed combination and measures the distance of each pixel to the nearest chosen colour
+in OKLab. Shared colours such as the C64 background apply to all cells; Pixelkorn tries every
+possible choice and takes the one with the smallest total error. Cells count from the top left,
+cut cells at the edge as well. Transparent pixels do not count.
+
+Dithering then mixes only the colours of each cell – so no colours appear that the cell cannot
+show. Removing single pixels and the outline run after the colour choice; if they break a cell
+limit, Pixelkorn computes the affected cells once more. The result therefore always keeps the
+limit; in cells that cannot show its colour, an outline may take one of the cell colours.
+
+Pixelkorn does not build in a ZX Spectrum (8 × 8, 2 colours, both normal or both bright): the
+48K's ULA outputs brightness and colour differences whose levels per colour are published
+nowhere. With the fields below it can be set up as a custom profile.
 
 ## Custom profiles
 
@@ -180,6 +206,7 @@ By hand, a custom profile is a JSON file in UTF-8, at most 256 KB:
 | `farbraum` | Colours the mode can show, `#RRGGBB`, up to 4096; plus `gleichzeitig`. |
 | `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |
 | `gleichzeitig` | How many colours at once, 1 to 256; only with `farbraum` or `bits`. |
+| `zellen` | Colour limit per cell, only with `palette` (see below). |
 
 Names are at most 100 characters long, the origin at most 600; neither contains control characters such as
 line breaks.
@@ -190,6 +217,24 @@ the command line states how many colours the result actually uses – if several
 land on the same system colour, there are fewer than `gleichzeitig`.
 
 Every mode needs exactly one of `palette`, `farbraum` or `bits`.
+
+A colour limit per cell is described by `zellen`, for example for a ZX Spectrum with black,
+the seven normal (numbers 1–7) and the seven bright colours (8–14):
+
+```json
+"zellen": {"breite": 8, "hoehe": 8, "farben": 2,
+           "gruppen": [[0, 1, 2, 3, 4, 5, 6, 7], [0, 8, 9, 10, 11, 12, 13, 14]]}
+```
+
+| Field | Meaning |
+|---|---|
+| `breite`, `hoehe` | Size of a cell in result pixels, each 1 to 64. |
+| `farben` | How many colours a cell shows, 1 to 16 and at most as many as the palette has. |
+| `gemeinsam` | How many of them apply to the whole image (optional, default 0); 1 for C64 multicolour. |
+| `gruppen` | Lists of palette numbers from 0 (optional); the other colours of a cell then all come from one group. |
+
+Pixelkorn checks every combination; rules with too many of them (such as 6 of 64 colours) are
+rejected with a message.
 
 On the command line, a custom profile is given by its path, the mode after a colon:
 

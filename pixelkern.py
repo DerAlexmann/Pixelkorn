@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import json
 import math
 import os
@@ -626,24 +627,24 @@ def bayer_matrix(n: int) -> np.ndarray:
 
 
 def dithern(
-    bild: np.ndarray, palette: np.ndarray, verfahren: str = "aus", staerke: float = 1.0
+    bild: np.ndarray,
+    palette: np.ndarray,
+    verfahren: str = "aus",
+    staerke: float = 1.0,
+    erlaubt: np.ndarray | None = None,
 ) -> np.ndarray:
     """Wie ``palette_anwenden``, aber mit Dithering; Deckkraft bleibt.
 
     ``staerke`` 0–1; bei 0 ist das Ergebnis gleich ``palette_anwenden``. Durchsichtige
     Pixel (Deckkraft 0) nehmen keinen Fehler an und geben keinen weiter.
+    ``erlaubt`` (H × W × k, Palettennummern) beschränkt jeden Pixel auf diese Farben –
+    so hält das Dithering die Farbgrenzen je Zelle ein (``zellen_anwenden``).
     """
     _pruefe_bild(bild)
     _pruefe_palette(palette)
-    if verfahren not in DITHERING:
-        raise PixelkornFehler(
-            f"Unbekanntes Dithering: {verfahren}", f"Unknown dithering: {verfahren}"
-        )
-    if not (math.isfinite(staerke) and 0.0 <= staerke <= 1.0):
-        raise PixelkornFehler(
-            "Die Dithering-Stärke liegt zwischen 0 und 1.",
-            "The dithering strength lies between 0 and 1.",
-        )
+    if erlaubt is not None:
+        return _dithern_erlaubt(bild, palette, verfahren, staerke, erlaubt)
+    _verfahren_pruefen(verfahren, staerke)
     if verfahren == "aus":
         return palette_anwenden(bild, palette)
     farben, inverse = _rgb_eindeutig(bild[..., :3])
@@ -657,16 +658,7 @@ def dithern(
         index = _geordnet(lab, inverse, pal_lab, form, int(verfahren[5:]), staerke)
         index = np.where(sichtbar, index, naechste)
     else:
-        fronten = form[1] + 2 * form[0] - 2
-        if fronten > MAX_FRONTEN:
-            raise PixelkornFehler(
-                f"Für {verfahren} ist das Ergebnis zu lang ({form[1]} × {form[0]} Pixel; "
-                f"Breite + 2 × Höhe höchstens {MAX_FRONTEN + 2}) – Bayer wählen oder "
-                "kleiner rechnen.",
-                f"The result is too long for {verfahren} ({form[1]} × {form[0]} pixels; "
-                f"width + 2 × height at most {MAX_FRONTEN + 2}) – choose Bayer or "
-                "make it smaller.",
-            )
+        _fronten_pruefen(form, verfahren)
         index = _fehler_verteilen(
             lab[inverse].reshape(form + (3,)),
             sichtbar,
@@ -676,6 +668,130 @@ def dithern(
             naechste,
         )
     return np.concatenate([palette[index], bild[..., 3:4]], axis=-1)
+
+
+def _verfahren_pruefen(verfahren: str, staerke: float) -> None:
+    if verfahren not in DITHERING:
+        raise PixelkornFehler(
+            f"Unbekanntes Dithering: {verfahren}", f"Unknown dithering: {verfahren}"
+        )
+    if not (math.isfinite(staerke) and 0.0 <= staerke <= 1.0):
+        raise PixelkornFehler(
+            "Die Dithering-Stärke liegt zwischen 0 und 1.",
+            "The dithering strength lies between 0 and 1.",
+        )
+
+
+def _fronten_pruefen(form: tuple[int, int], verfahren: str) -> None:
+    fronten = form[1] + 2 * form[0] - 2
+    if fronten > MAX_FRONTEN:
+        raise PixelkornFehler(
+            f"Für {verfahren} ist das Ergebnis zu lang ({form[1]} × {form[0]} Pixel; "
+            f"Breite + 2 × Höhe höchstens {MAX_FRONTEN + 2}) – Bayer wählen oder "
+            "kleiner rechnen.",
+            f"The result is too long for {verfahren} ({form[1]} × {form[0]} pixels; "
+            f"width + 2 × height at most {MAX_FRONTEN + 2}) – choose Bayer or "
+            "make it smaller.",
+        )
+
+
+def _dithern_erlaubt(
+    bild: np.ndarray, palette: np.ndarray, verfahren: str, staerke: float, erlaubt: np.ndarray
+) -> np.ndarray:
+    _verfahren_pruefen(verfahren, staerke)
+    form = bild.shape[:2]
+    if (
+        not isinstance(erlaubt, np.ndarray)
+        or erlaubt.ndim != 3
+        or erlaubt.shape[:2] != form
+        or erlaubt.shape[2] < 1
+        or not np.issubdtype(erlaubt.dtype, np.integer)
+        or erlaubt.min() < 0
+        or erlaubt.max() >= len(palette)
+    ):
+        raise PixelkornFehler(
+            "Die erlaubten Farben passen nicht zu Bild und Palette.",
+            "The allowed colours do not match image and palette.",
+        )
+    kand = erlaubt.reshape(-1, erlaubt.shape[2]).astype(np.intp)
+    farben, inverse = _rgb_eindeutig(bild[..., :3])
+    lab = srgb_zu_oklab(farben)[inverse]
+    pal_lab = srgb_zu_oklab(palette)
+    zeilen = np.arange(len(kand))
+    naechste = kand[zeilen, _naechste_erlaubt(lab, pal_lab, kand)[0]].reshape(form)
+    sichtbar = bild[..., 3] > 0
+    if verfahren == "aus":
+        index = naechste
+    elif verfahren.startswith("bayer"):
+        index = _geordnet_erlaubt(lab, pal_lab, kand, form, int(verfahren[5:]), staerke)
+        index = np.where(sichtbar, index, naechste)
+    else:
+        _fronten_pruefen(form, verfahren)
+        index = _fehler_verteilen(
+            lab.reshape(form + (3,)),
+            sichtbar,
+            pal_lab,
+            _FEHLERKERNE[verfahren],
+            staerke,
+            naechste,
+            kand,
+        )
+    return np.concatenate([palette[index], bild[..., 3:4]], axis=-1)
+
+
+def _naechste_erlaubt(
+    lab: np.ndarray, pal_lab: np.ndarray, kand: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Spalte der nächsten erlaubten Farbe je Zeile und ihr quadrierter Abstand.
+
+    Spalte für Spalte, damit kein Feld N × k × 3 entsteht."""
+    bester = np.full(len(lab), np.inf)
+    wahl = np.zeros(len(lab), np.intp)
+    for j, spalte in enumerate(kand.T):
+        abstand = ((lab - pal_lab[spalte]) ** 2).sum(1)
+        besser = abstand < bester
+        bester[besser] = abstand[besser]
+        wahl[besser] = j
+    return wahl, bester
+
+
+def _mischung(lab: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Mischanteil t von b an der Strecke a → b und die Kosten dieses Musters."""
+    strecke = pb - pa
+    laenge2 = (strecke**2).sum(1)
+    t = np.clip(((lab - pa) * strecke).sum(1) / np.maximum(laenge2, 1e-12), 0.0, 1.0)
+    rest = lab - (pa + t[:, None] * strecke)
+    return t, (rest**2).sum(1) + _MUSTER_GEWICHT * t * (1 - t) * laenge2
+
+
+def _bayer_schwelle(form: tuple[int, int], n: int, staerke: float) -> np.ndarray:
+    h, w = form
+    matrix = bayer_matrix(n)
+    return 0.5 + (np.tile(matrix, (-(-h // n), -(-w // n)))[:h, :w] - 0.5) * staerke
+
+
+def _geordnet_erlaubt(
+    lab: np.ndarray,
+    pal_lab: np.ndarray,
+    kand: np.ndarray,
+    form: tuple[int, int],
+    n: int,
+    staerke: float,
+) -> np.ndarray:
+    """Wie ``_geordnet``, aber je Pixel nur unter seinen erlaubten Farben."""
+    a, beste_kosten = _naechste_erlaubt(lab, pal_lab, kand)
+    a = kand[np.arange(len(kand)), a]
+    pa = pal_lab[a]
+    bester_b = a.copy()
+    bestes_t = np.zeros(len(lab))
+    for spalte in kand.T:
+        t, kosten = _mischung(lab, pa, pal_lab[spalte])
+        besser = kosten < beste_kosten
+        bester_b[besser] = spalte[besser]
+        bestes_t[besser] = t[besser]
+        beste_kosten[besser] = kosten[besser]
+    schwelle = _bayer_schwelle(form, n, staerke).ravel()
+    return np.where(bestes_t > schwelle, bester_b, a).reshape(form)
 
 
 def _geordnet(
@@ -701,18 +817,12 @@ def _geordnet(
     bestes_t = np.zeros(len(lab))
     beste_kosten = abstand[np.arange(len(lab)), a]
     for spalte in partner.T:
-        strecke = pal_lab[spalte] - pa
-        laenge2 = (strecke**2).sum(1)
-        t = np.clip(((lab - pa) * strecke).sum(1) / np.maximum(laenge2, 1e-12), 0.0, 1.0)
-        rest = lab - (pa + t[:, None] * strecke)
-        kosten = (rest**2).sum(1) + _MUSTER_GEWICHT * t * (1 - t) * laenge2
+        t, kosten = _mischung(lab, pa, pal_lab[spalte])
         besser = kosten < beste_kosten
         bester_b[besser] = spalte[besser]
         bestes_t[besser] = t[besser]
         beste_kosten[besser] = kosten[besser]
-    h, w = form
-    matrix = bayer_matrix(n)
-    schwelle = 0.5 + (np.tile(matrix, (-(-h // n), -(-w // n)))[:h, :w] - 0.5) * staerke
+    schwelle = _bayer_schwelle(form, n, staerke)
     t_pixel = bestes_t[inverse].reshape(form)
     return np.where(t_pixel > schwelle, bester_b[inverse].reshape(form), a[inverse].reshape(form))
 
@@ -724,6 +834,7 @@ def _fehler_verteilen(
     kern: tuple[tuple[int, int, float], ...],
     staerke: float,
     vorbelegt: np.ndarray,
+    kand: np.ndarray | None = None,
 ) -> np.ndarray:
     """Fehlerverteilung in OKLab, Front für Front statt Pixel für Pixel.
 
@@ -731,12 +842,20 @@ def _fehler_verteilen(
     Front x + 2y = t hängen also nicht voneinander ab, und NumPy rechnet sie gemeinsam.
     Das Ergebnis gleicht dem zeilenweisen Durchgang. Die aufgelaufene Farbe wird auf den
     Bereich von Palette und Ausgangsfarbe begrenzt, damit sich kein Fehler aufschaukelt.
-    Unsichtbare Pixel behalten ihren Eintrag aus ``vorbelegt``.
+    Unsichtbare Pixel behalten ihren Eintrag aus ``vorbelegt``. ``kand`` (Pixel × k)
+    beschränkt jeden Pixel auf seine erlaubten Farben; dann gilt auch die Begrenzung je
+    Pixel, damit sich kein Fehler staut, den die Zelle gar nicht darstellen kann.
     """
     h, w = sichtbar.shape
     flach = lab.reshape(-1, 3).copy()
-    unten = np.minimum(flach, pal_lab.min(0))
-    oben = np.maximum(flach, pal_lab.max(0))
+    if kand is None:
+        unten = np.minimum(flach, pal_lab.min(0))
+        oben = np.maximum(flach, pal_lab.max(0))
+    else:
+        unten, oben = flach.copy(), flach.copy()
+        for spalte in kand.T:
+            np.minimum(unten, pal_lab[spalte], out=unten)
+            np.maximum(oben, pal_lab[spalte], out=oben)
     sichtbar_flach = sichtbar.ravel()
     index = vorbelegt.ravel().copy()
     ys, xs = np.divmod(np.arange(h * w), w)
@@ -749,7 +868,11 @@ def _fehler_verteilen(
         if not len(teil):
             continue
         farbe = np.clip(flach[teil], unten[teil], oben[teil])
-        k = _abstand2(farbe, pal_lab).argmin(1)
+        if kand is None:
+            k = _abstand2(farbe, pal_lab).argmin(1)
+        else:
+            erlaubt = kand[teil]
+            k = erlaubt[np.arange(len(teil)), _naechste_erlaubt(farbe, pal_lab, erlaubt)[0]]
         index[teil] = k
         fehler = (farbe - pal_lab[k]) * staerke
         y, x = ys[teil], xs[teil]
@@ -759,6 +882,221 @@ def _fehler_verteilen(
             # Je Versatz trifft jede Quelle ein anderes Ziel; += ist hier also eindeutig.
             flach[ny[ok] * w + nx[ok]] += fehler[ok] * gewicht
     return index.reshape(h, w)
+
+
+# ---------------------------------------------------------------------------
+# Schritt 5b: Farbgrenzen je Zelle
+#
+# Viele Systeme zeigen je Zelle (C64 8 × 8, TMS9918A 8 × 1) nur wenige Farben.
+# Der Löser wählt je Zelle die Farben, deren Summe der quadrierten OKLab-Abstände
+# am kleinsten ist – erschöpfend über alle erlaubten Kombinationen. Farben, die für
+# das ganze Bild gelten (C64 Multicolor: Hintergrund), probiert er alle durch.
+# ---------------------------------------------------------------------------
+
+MAX_ZELLE = 64
+MAX_ZELLFARBEN = 16
+MAX_ZELLGRUPPEN = 64
+# Kombinationen × (freie Farben + Proben der gemeinsamen Farben): so viel rechnet der
+# Löser je Pixel. C64 Multicolor braucht 560 × (3 + 16) = 10 640.
+MAX_ZELL_AUFWAND = 16384
+# Dasselbe mal Pixel des Modus; darüber würde ein Durchgang zu lang.
+MAX_ZELL_RECHNUNG = 1 << 30
+# So viele Werte rechnet der Löser auf einmal (Speicher).
+_ZELL_BLOCK = 1 << 22
+
+
+@dataclass(frozen=True)
+class Zellen:
+    """Farbgrenze je Zelle: In jedem Feld ``breite`` × ``hoehe`` Ergebnispixel (von
+    links oben gezählt) stehen höchstens ``farben`` Palettenfarben. ``gemeinsam`` davon
+    gelten für das ganze Bild (C64 Multicolor: die Hintergrundfarbe). ``gruppen``:
+    Palettennummern; die übrigen Farben einer Zelle stammen dann alle aus einer Gruppe
+    (ZX Spectrum: beide normal oder beide hell)."""
+
+    breite: int
+    hoehe: int
+    farben: int
+    gemeinsam: int = 0
+    gruppen: tuple[tuple[int, ...], ...] = ()
+
+    @property
+    def frei(self) -> int:
+        return self.farben - self.gemeinsam
+
+    def beschreibung(self, sprache: str = "de") -> str:
+        if sprache == "de":
+            text = f"{self.farben} {'Farbe' if self.farben == 1 else 'Farben'} je Zelle"
+            text = f"Zellen {self.breite} × {self.hoehe}, {text}"
+            if self.gemeinsam:
+                text += f", davon {self.gemeinsam} für alle gemeinsam"
+            if self.gruppen:
+                text += f", aus einer von {len(self.gruppen)} Gruppen"
+            return text
+        text = f"{self.farben} {'colour' if self.farben == 1 else 'colours'} per cell"
+        text = f"cells {self.breite} × {self.hoehe}, {text}"
+        if self.gemeinsam:
+            text += f", {self.gemeinsam} of them shared by all"
+        if self.gruppen:
+            text += f", from one of {len(self.gruppen)} groups"
+        return text
+
+
+def _zell_gruppen(zellen: Zellen, n: int) -> tuple[tuple[int, ...], ...]:
+    return zellen.gruppen or (tuple(range(n)),)
+
+
+def _zell_aufwand(zellen: Zellen, n: int) -> int:
+    kombis = sum(math.comb(len(g), min(zellen.frei, len(g))) for g in _zell_gruppen(zellen, n))
+    proben = math.comb(n, zellen.gemeinsam) if zellen.gemeinsam else 0
+    return kombis * (zellen.frei + proben)
+
+
+def zellen_pruefen(zellen: Zellen, n: int, pixel: int = 0) -> None:
+    """Prüft eine Zellregel für eine Palette mit ``n`` Farben und einen Modus mit
+    ``pixel`` Bildpunkten; meldet Fehler als ``PixelkornFehler``."""
+
+    def zahl(x: object) -> bool:
+        return type(x) is int
+
+    if not isinstance(zellen, Zellen):
+        raise PixelkornFehler("Die Zellregel fehlt.", "The cell rule is missing.")
+    if not all(zahl(x) and 1 <= x <= MAX_ZELLE for x in (zellen.breite, zellen.hoehe)):
+        raise PixelkornFehler(
+            f"Eine Zelle ist 1 bis {MAX_ZELLE} Pixel breit und hoch.",
+            f"A cell is 1 to {MAX_ZELLE} pixels wide and high.",
+        )
+    if not (zahl(zellen.farben) and 1 <= zellen.farben <= min(n, MAX_ZELLFARBEN)):
+        raise PixelkornFehler(
+            f"Farben je Zelle: 1 bis {min(n, MAX_ZELLFARBEN)} (die Palette hat {n}).",
+            f"Colours per cell: 1 to {min(n, MAX_ZELLFARBEN)} (the palette has {n}).",
+        )
+    if not (zahl(zellen.gemeinsam) and 0 <= zellen.gemeinsam < zellen.farben):
+        raise PixelkornFehler(
+            "Gemeinsame Farben: 0 bis eine weniger als die Farben je Zelle.",
+            "Shared colours: 0 to one less than the colours per cell.",
+        )
+    if not isinstance(zellen.gruppen, tuple) or len(zellen.gruppen) > MAX_ZELLGRUPPEN:
+        raise PixelkornFehler(
+            f"Höchstens {MAX_ZELLGRUPPEN} Gruppen.", f"At most {MAX_ZELLGRUPPEN} groups."
+        )
+    for gruppe in zellen.gruppen:
+        if (
+            not isinstance(gruppe, tuple)
+            or not gruppe
+            or not all(zahl(i) and 0 <= i < n for i in gruppe)
+            or len(set(gruppe)) != len(gruppe)
+        ):
+            raise PixelkornFehler(
+                f"Eine Gruppe braucht verschiedene Palettennummern von 0 bis {n - 1}.",
+                f"A group needs distinct palette numbers from 0 to {n - 1}.",
+            )
+    aufwand = _zell_aufwand(zellen, n)
+    if aufwand > MAX_ZELL_AUFWAND:
+        raise PixelkornFehler(
+            f"Die Zellregel ließe zu viele Farbkombinationen zu ({aufwand}, höchstens "
+            f"{MAX_ZELL_AUFWAND}) – weniger Farben je Zelle oder kleinere Gruppen.",
+            f"The cell rule allows too many colour combinations ({aufwand}, at most "
+            f"{MAX_ZELL_AUFWAND}) – fewer colours per cell or smaller groups.",
+        )
+    if pixel * aufwand > MAX_ZELL_RECHNUNG:
+        raise PixelkornFehler(
+            "Die Zellregel ist für diese Auflösung zu aufwendig – kleinere Auflösung, "
+            "weniger Farben je Zelle oder kleinere Gruppen.",
+            "The cell rule is too costly for this resolution – smaller resolution, "
+            "fewer colours per cell or smaller groups.",
+        )
+
+
+def _zell_kombinationen(zellen: Zellen, n: int) -> np.ndarray:
+    """Alle Mengen freier Farben (Zeilen gleich lang); kleinere Gruppen füllen mit ihrer
+    letzten Farbe auf. Sortiert, damit gleich gute Lösungen immer gleich ausfallen."""
+    mengen = set()
+    for gruppe in _zell_gruppen(zellen, n):
+        anzahl = min(zellen.frei, len(gruppe))
+        for kombi in itertools.combinations(sorted(gruppe), anzahl):
+            mengen.add(kombi + (kombi[-1],) * (zellen.frei - anzahl))
+    return np.array(sorted(mengen), np.intp).reshape(-1, zellen.frei)
+
+
+def zellen_farben(bild: np.ndarray, palette: np.ndarray, zellen: Zellen) -> np.ndarray:
+    """Je Pixel die Palettennummern, die seine Zelle zeigt (H × W × ``farben``).
+
+    Je Zelle gewinnt die Farbwahl mit der kleinsten Summe der quadrierten OKLab-Abstände
+    jedes Pixels zur nächsten gewählten Farbe; durchsichtige Pixel zählen nicht.
+    """
+    _pruefe_bild(bild)
+    _pruefe_palette(palette)
+    n = len(palette)
+    h, w = bild.shape[:2]
+    zellen_pruefen(zellen, n, h * w)
+    zb, zh = zellen.breite, zellen.hoehe
+    ny, nx = -(-h // zh), -(-w // zb)
+    farben, inverse = _rgb_eindeutig(bild[..., :3])
+    lab = srgb_zu_oklab(farben)
+    inverse = inverse.reshape(h, w)
+    sichtbar = bild[..., 3] > 0
+    pal_lab = srgb_zu_oklab(palette)
+    kombis = _zell_kombinationen(zellen, n)
+    g = zellen.gemeinsam
+    proben = (
+        np.array(list(itertools.combinations(range(n), g)), np.intp)
+        if g
+        else np.zeros((1, 0), np.intp)
+    )
+    # Streifen aus Zellzeilen und Blöcke aus Zellen halten den Speicher begrenzt.
+    band = max(1, _ZELL_BLOCK // (zh * nx * zb * n))
+    schritt = max(1, _ZELL_BLOCK // (zh * zb * len(kombis) * zellen.frei))
+
+    def bloecke():
+        for y0 in range(0, ny, band):
+            y1 = min(ny, y0 + band)
+            zeilen = slice(y0 * zh, min(h, y1 * zh))
+            nummern = inverse[zeilen]
+            abstand = _abstand2(lab[nummern.ravel()], pal_lab).astype(np.float32)
+            abstand[~sichtbar[zeilen].ravel()] = 0.0
+            # Randzellen sind mit Abstand 0 aufgefüllt.
+            feld = np.zeros(((y1 - y0) * zh, nx * zb, n), np.float32)
+            feld[: len(nummern), :w] = abstand.reshape(nummern.shape + (n,))
+            zellfeld = (
+                feld.reshape(y1 - y0, zh, nx, zb, n)
+                .transpose(0, 2, 1, 3, 4)
+                .reshape(-1, zh * zb, n)
+            )
+            for start in range(0, len(zellfeld), schritt):
+                teil = zellfeld[start : start + schritt]
+                yield teil, teil[:, :, kombis].min(-1)
+
+    def kosten(teil, frei_min, probe):
+        if len(probe):
+            frei_min = np.minimum(frei_min, teil[:, :, probe].min(-1)[:, :, None])
+        return frei_min.sum(1)
+
+    # Gemeinsame Farben: erst die Summe je Probe über alle Zellen, dann die Wahl je Zelle.
+    probe = proben[0]
+    if g:
+        gesamt = np.zeros(len(proben))
+        for teil, frei_min in bloecke():
+            for j, p in enumerate(proben):
+                gesamt[j] += kosten(teil, frei_min, p).min(1).astype(np.float64).sum()
+        probe = proben[int(gesamt.argmin())]
+    beste = np.concatenate([kosten(t, f, probe).argmin(1) for t, f in bloecke()])
+    zellzahl = len(beste)
+    je_zelle = np.concatenate([np.repeat(probe[None], zellzahl, 0), kombis[beste]], 1)
+    je_pixel = np.broadcast_to(je_zelle.reshape(ny, nx, 1, 1, -1), (ny, nx, zh, zb, zellen.farben))
+    return je_pixel.transpose(0, 2, 1, 3, 4).reshape(ny * zh, nx * zb, -1)[:h, :w].copy()
+
+
+def zellen_anwenden(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    zellen: Zellen,
+    verfahren: str = "aus",
+    staerke: float = 1.0,
+) -> np.ndarray:
+    """Palette anwenden und die Farbgrenze je Zelle einhalten; Dithering nur innerhalb der
+    Farben jeder Zelle. Ein Bild, das die Regel schon einhält, bleibt ohne Dithering gleich."""
+    _verfahren_pruefen(verfahren, staerke)
+    return dithern(bild, palette, verfahren, staerke, zellen_farben(bild, palette, zellen))
 
 
 # ---------------------------------------------------------------------------
@@ -1515,6 +1853,7 @@ class Modus:
     ``ableitungen``: Tabellen je Kanal (256 Einträge), mit denen die Hardware aus jeder
     gewählten Farbe weitere bildet – etwa die halbe Helligkeit bei Amiga EHB. Nur für
     eingebaute Profile; die gewählten Farben bleiben ``gleichzeitig``.
+    ``zellen``: Farbgrenze je Zelle (nur mit ``palette``).
     """
 
     name: str
@@ -1527,6 +1866,7 @@ class Modus:
     bits: tuple[int, int, int] | None = None
     gleichzeitig: int = 0
     ableitungen: tuple[np.ndarray, ...] = ()
+    zellen: Zellen | None = None
 
     def __post_init__(self) -> None:
         def fehler(de: str, en: str) -> PixelkornFehler:
@@ -1557,7 +1897,17 @@ class Modus:
                     f"the palette has {len(self.palette)} colours, at most "
                     f"{MAX_PALETTENFARBEN} are allowed.",
                 )
+            if self.zellen is not None:
+                try:
+                    zellen_pruefen(self.zellen, len(self.palette), self.breite * self.hoehe)
+                except PixelkornFehler as grund:
+                    raise fehler(str(grund), grund.englisch) from grund
             return
+        if self.zellen is not None:
+            raise fehler(
+                "Zellregeln gelten nur mit einer festen Palette (palette).",
+                "cell rules only apply with a fixed palette (palette).",
+            )
         if self.farbraum is not None:
             _pruefe_palette(self.farbraum)
             if len(self.farbraum) > MAX_FARBRAUM:
@@ -1833,9 +2183,17 @@ def pixelform_4_3(breite: int, hoehe: int) -> tuple[int, int]:
     return min(paare, key=lambda p: (round(abs(p[0] / p[1] / ziel - 1), 3), p[0] + p[1]))
 
 
-def _fest(name: str, name_en: str, breite: int, hoehe: int, farben, form=None) -> Modus:
+def _fest(
+    name: str, name_en: str, breite: int, hoehe: int, farben, form=None, zellen=None
+) -> Modus:
     return Modus(
-        name, name_en, breite, hoehe, form or pixelform_4_3(breite, hoehe), np.asarray(farben)
+        name,
+        name_en,
+        breite,
+        hoehe,
+        form or pixelform_4_3(breite, hoehe),
+        np.asarray(farben),
+        zellen=zellen,
     )
 
 
@@ -2151,15 +2509,27 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "Commodore 64",
             "16 feste Farben nach Peptos Colodore-Modell (Vorgaben Helligkeit 50, Kontrast "
             "100, Sättigung 50; Gamma PAL 2,8 → sRGB 2,2); zum Vergleich Peptos ältere "
-            "Palette von 2001." + kachel_de,
+            "Palette von 2001. Hi-Res: 2 Farben je 8 × 8 Pixel; Multicolor: 3 je 4 × 8 und "
+            "eine gemeinsame Hintergrundfarbe (Programmer's Reference Guide, S. 121–128).",
             "16 fixed colours from Pepto's Colodore model (defaults brightness 50, contrast "
             "100, saturation 50; gamma PAL 2.8 → sRGB 2.2); for comparison Pepto's older "
-            "palette from 2001." + kachel_en,
+            "palette from 2001. Hi-res: 2 colours per 8 × 8 pixels; multicolour: 3 per 4 × 8 "
+            "and one shared background colour (Programmer's Reference Guide, pp. 121–128).",
             tuple(
-                _fest(f"{b} × 200, {name}", f"{b} × 200, {name}", b, 200, farben)
+                _fest(
+                    f"{art} {b} × 200, {name}",
+                    f"{art_en} {b} × 200, {name}",
+                    b,
+                    200,
+                    farben,
+                    zellen=zellen,
+                )
                 for name, farben in (("Colodore", colodore), ("Pepto 2001", pepto))
-                for b in (320, 160)
-            ),
+                for art, art_en, b, zellen in (
+                    ("Hi-Res", "hi-res", 320, Zellen(8, 8, 2)),
+                    ("Multicolor", "multicolour", 160, Zellen(4, 8, 4, gemeinsam=1)),
+                )
+            ),  # fmt: skip
         ),
         Profil(
             "tms9918a",
@@ -2167,12 +2537,21 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "TMS9918A (MSX1, TI-99/4A, ColecoVision)",
             "15 feste Farben aus Tabelle 2-3 des TI-Datenblatts (Nov. 1982): R und B aus den "
             "Farbdifferenzen um 0,47, G aus Y; Hellrot über Weiß begrenzt. Der Textmodus hat "
-            "denselben Pixeltakt, nur breitere Ränder." + kachel_de,
+            "denselben Pixeltakt, nur breitere Ränder. Graphics II: 2 Farben je 8 Pixel einer "
+            "Zeile (Abschnitt 2.4.2).",
             "15 fixed colours from table 2-3 of the TI data manual (Nov. 1982): R and B from "
             "the colour differences around 0.47, G from Y; light red clipped at white. Text "
-            "mode has the same pixel clock, only wider borders." + kachel_en,
+            "mode has the same pixel clock, only wider borders. Graphics II: 2 colours per 8 "
+            "pixels of a line (section 2.4.2).",
             (
-                _fest("256 × 192, 15 Farben", "256 × 192, 15 colours", 256, 192, tms),
+                _fest(
+                    "Graphics II 256 × 192, 15 Farben",
+                    "graphics II 256 × 192, 15 colours",
+                    256,
+                    192,
+                    tms,
+                    zellen=Zellen(8, 1, 2),
+                ),
                 _auswahl(
                     "Text 240 × 192, 2 aus 15 Farben",
                     "text 240 × 192, 2 of 15 colours",
@@ -2361,8 +2740,10 @@ def _name(
 
 
 _MODUS_SCHLUESSEL = {
-    "name", "breite", "hoehe", "pixelform", "palette", "farbraum", "bits", "gleichzeitig"
+    "name", "breite", "hoehe", "pixelform", "palette", "farbraum", "bits", "gleichzeitig",
+    "zellen",
 }  # fmt: skip
+_ZELLEN_SCHLUESSEL = {"breite", "hoehe", "farben", "gemeinsam", "gruppen"}
 _PROFIL_SCHLUESSEL = {"format", "name", "herkunft", "modi"}
 
 
@@ -2404,8 +2785,44 @@ def _modus_aus_json(daten: object, nummer: int) -> Modus:
             f"gleichzeitig gilt nur mit farbraum oder bits (Modus {nummer})",
             f"gleichzeitig only applies with farbraum or bits (mode {nummer})",
         )
+    zellen = _zellen_aus_json(daten["zellen"], nummer) if "zellen" in daten else None
     return Modus(
-        name, name_en, breite, hoehe, pixelform, palette, farbraum, bits, gleichzeitig or 0
+        name,
+        name_en,
+        breite,
+        hoehe,
+        pixelform,
+        palette,
+        farbraum,
+        bits,
+        gleichzeitig or 0,
+        zellen=zellen,
+    )
+
+
+def _zellen_aus_json(daten: object, nummer: int) -> Zellen:
+    if not isinstance(daten, dict):
+        raise _Datenfehler(
+            f"zellen ist kein Objekt (Modus {nummer})", f"zellen is not an object (mode {nummer})"
+        )
+    _schluessel_pruefen(
+        daten, _ZELLEN_SCHLUESSEL, f"zellen von Modus {nummer}", f"zellen of mode {nummer}"
+    )
+    gruppen = daten.get("gruppen", [])
+    # Anzahl und Umfang der Gruppen prüft zellen_pruefen beim Bau des Modus.
+    if not isinstance(gruppen, list) or not all(
+        isinstance(g, list) and all(type(i) is int for i in g) for g in gruppen
+    ):
+        raise _Datenfehler(
+            f"gruppen braucht Listen ganzer Zahlen (Modus {nummer})",
+            f"gruppen needs lists of whole numbers (mode {nummer})",
+        )
+    return Zellen(
+        _zahl(daten.get("breite"), "zellen.breite"),
+        _zahl(daten.get("hoehe"), "zellen.hoehe"),
+        _zahl(daten.get("farben"), "zellen.farben"),
+        _zahl(daten.get("gemeinsam", 0), "zellen.gemeinsam"),
+        tuple(tuple(g) for g in gruppen),
     )
 
 
@@ -2528,6 +2945,8 @@ def profil_als_daten(profil: Profil) -> dict:
             else:
                 eintrag["bits"] = list(modus.bits)
             eintrag["gleichzeitig"] = modus.gleichzeitig
+        if modus.zellen is not None:
+            eintrag["zellen"] = zellen_als_daten(modus.zellen)
         modi.append(eintrag)
     daten: dict = {"format": PROFIL_FORMAT, "name": _name_als_daten(profil.name, profil.name_en)}
     if (profil.herkunft, profil.herkunft_en) != ("–", "–"):
@@ -2536,12 +2955,22 @@ def profil_als_daten(profil: Profil) -> dict:
     return daten
 
 
+def zellen_als_daten(zellen: Zellen) -> dict:
+    """Die Zellregel im Format einer Profildatei; Vorgaben fallen weg."""
+    daten: dict = {"breite": zellen.breite, "hoehe": zellen.hoehe, "farben": zellen.farben}
+    if zellen.gemeinsam:
+        daten["gemeinsam"] = zellen.gemeinsam
+    if zellen.gruppen:
+        daten["gruppen"] = [list(g) for g in zellen.gruppen]
+    return daten
+
+
 def ohne_ableitungen(profil: Profil) -> Profil:
     """Dasselbe Profil ohne abgeleitete Farben, etwa als Vorlage für ein eigenes."""
     modi = tuple(
         Modus(
             m.name, m.name_en, m.breite, m.hoehe, m.pixelform, m.palette, m.farbraum, m.bits,
-            m.gleichzeitig,
+            m.gleichzeitig, zellen=m.zellen,
         )
         for m in profil.modi
     )  # fmt: skip
@@ -2801,7 +3230,11 @@ def verarbeiten(
         palette = e.palette
     else:
         palette = kmeans_palette(klein, e.farben, e.seed)
-    klein = dithern(klein, palette, e.dithering, e.dither_staerke)
+    zellen = e.modus.zellen if e.modus is not None else None
+    if zellen is not None:
+        klein = zellen_anwenden(klein, palette, zellen, e.dithering, e.dither_staerke)
+    else:
+        klein = dithern(klein, palette, e.dithering, e.dither_staerke)
     if e.einzelpixel:
         klein = einzelpixel_entfernen(klein)
     if umrissfarbe is not None:
@@ -2809,6 +3242,10 @@ def verarbeiten(
         farbe = np.asarray(umrissfarbe, np.uint8)
         if not (palette == farbe).all(axis=1).any():
             palette = np.vstack([palette, farbe])
+    if zellen is not None and (e.einzelpixel or umrissfarbe is not None):
+        # Filter und Umriss setzen Farben ohne Blick auf die Zellen; ein zweiter Durchgang
+        # stellt die Grenze wieder her und lässt Zellen, die sie einhalten, unverändert.
+        klein = zellen_anwenden(klein, palette, zellen)
     return klein, palette
 
 
@@ -2883,7 +3320,8 @@ class _ProfileZeigen(argparse.Action):
         for profil in EINGEBAUTE_PROFILE:
             print(f"{profil.kennung}  {profil.name}")
             for nummer, modus in enumerate(profil.modi, 1):
-                print(f"    {profil.kennung}:{nummer}  {modus.name}")
+                regel = f"  ({modus.zellen.beschreibung()})" if modus.zellen else ""
+                print(f"    {profil.kennung}:{nummer}  {modus.name}{regel}")
         parser.exit()
 
 

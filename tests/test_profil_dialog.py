@@ -264,3 +264,20 @@ def test_nicht_geladenes_profil_wird_gemeldet(ui, tmp_path):
     assert app.gewaehlt == []
     [meldung] = app.meldungen
     assert meldung.text("de") == "Gespeichert als „mein-rechner“, aber nicht in die Liste geladen."
+
+
+def test_zellregel_nur_mit_fester_palette_im_entwurf(ui):
+    entwurf = ui.entwurf_aus_profil(pk.profil_finden("c64")[0], "de")
+    assert ui.entwurf_als_daten(entwurf)["modi"][1]["zellen"]["gemeinsam"] == 1
+    entwurf.modi[1].art = "bits"
+    daten = ui.entwurf_als_daten(entwurf)
+    assert "zellen" not in daten["modi"][1]
+    assert ui.entwurf_pruefen(entwurf, "c64")[1] is None
+
+
+def test_zellregel_passt_nicht_mehr_zur_farbliste(ui):
+    entwurf = ui.entwurf_aus_profil(pk.profil_finden("c64")[0], "en")
+    entwurf.modi[0].farben = "#000000"
+    profil, fehler = ui.entwurf_pruefen(entwurf, "c64")
+    assert profil is None
+    assert "1 to 1" in str(fehler.englisch) or "1 bis 1" in str(fehler)

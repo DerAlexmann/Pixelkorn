@@ -186,8 +186,7 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   170M, ohne Farbbetonung und Phasenverzerrung); Mega Drive mit TmEEs Stufen als Farbraum
   (61 gleichzeitig); Master System, Game Gear, SNES, GBC, GBA und Neo Geo über Bit je
   Kanal; Handhelds mit quadratischen Pixeln, TMS-Textmodus ebenso (gleicher Pixeltakt).
-  Amiga AGA mit SuperHires 1280 breit und der Lisa-Spezifikation als Quelle. Kachelregeln
-  folgen in Etappe 5. Ohne Primärquelle und deshalb offen: Game Boy, Virtual Boy, Mac 4 Bit,
+  Amiga AGA mit SuperHires 1280 breit und der Lisa-Spezifikation als Quelle. Ohne Primärquelle und deshalb offen: Game Boy, Virtual Boy, Mac 4 Bit,
   Atari 8 Bit; X68000 ungeprüft. Abgeleitete Farben: Amiga EHB (OCS-Lowres, Kanäle
   halbiert und abgerundet) und Mega Drive Shadow/Highlight (TmEEs Stufen); gewählt werden nur
   die Grundfarben, Schatten und Licht frei je Pixel statt nach Priorität.
@@ -198,6 +197,15 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Rechteck wird zur Vorlage, angeschnittene Pixel zählen mit, ein weiteres Rechteck schneidet
   weiter zu. Eigener Schritt im Verlauf, gilt nur für das aktuelle Bild und leert das erkannte
   Raster. Kommandozeile `--zuschnitt X,Y,B,H` vor allen anderen Schritten.
+- **Farbgrenzen je Zelle** (Etappe 5): allgemeine Regel `Zellen` (Zellgröße, Farben je Zelle,
+  davon gemeinsame für das ganze Bild, wahlweise Gruppen) für Modi mit fester Palette, auch in
+  eigenen Profilen (`zellen`). Der Löser probiert je Zelle alle Kombinationen und misst in
+  OKLab; gemeinsame Farben wählt er über alle Zellen. Dithering mischt nur die Farben der
+  Zelle, nach Einzelpixel-Filter und Umriss wird die Regel erneut angewandt. Eingebaut: C64
+  Hi-Res (8 × 8, 2) und Multicolor (4 × 8, 3 + 1 gemeinsame) nach dem Programmer's Reference
+  Guide, TMS9918A Graphics II (8 × 1, 2) nach Abschnitt 2.4.2 des Datenblatts. ZX Spectrum
+  offen: Die ULA des 48K liefert Y, B−Y und R−Y an den LM1889, die Pegel je Farbe sind nicht
+  veröffentlicht; als eigenes Profil mit Gruppen (normal/hell) nachbildbar.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

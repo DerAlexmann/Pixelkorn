@@ -1038,6 +1038,8 @@ class ModusEntwurf:
     bits_b: str = "2"
     gleichzeitig: str = "16"
     name_paar: tuple[str, str] | None = None
+    # Zellregel der Vorlage im Dateiformat; gilt nur mit fester Palette.
+    zellen: dict | None = None
 
 
 @dataclass
@@ -1083,6 +1085,7 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
                 bits_b=str(b),
                 gleichzeitig=str(m.gleichzeitig or 16),
                 name_paar=(m.name, m.name_en),
+                zellen=None if m.zellen is None else pk.zellen_als_daten(m.zellen),
             )
         )
     herkunft_paar = (profil.herkunft, profil.herkunft_en)
@@ -1130,6 +1133,8 @@ def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
             daten[m.art] = [w for w in re.split(r"[\s,;]+", m.farben) if w]
         if m.art != "palette":
             daten["gleichzeitig"] = _zahl_daten(m.gleichzeitig)
+        elif m.zellen is not None:
+            daten["zellen"] = dict(m.zellen)
         modi.append(daten)
     ergebnis: dict[str, object] = {
         "format": pk.PROFIL_FORMAT,

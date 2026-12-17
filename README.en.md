@@ -29,8 +29,8 @@
 - **Window and command line**: a window with a preview of source and result, plus a command
   line for single images and batches.
 
-Planned are, among other things, systems with colours per tile such as ZX Spectrum, C64 and
-NES (see [docs/konzept.md](docs/konzept.md), in German).
+Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A). Planned are,
+among other things, subpalettes per tile as on the NES (see [docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 

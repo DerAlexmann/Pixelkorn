@@ -23,8 +23,8 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `lynx` | Atari Lynx | 160 × 102 mit 16 aus 4096 Farben |
 | `hercules` | Hercules | 720 × 348 Schwarz/Weiß |
 | `mac` | Apple Macintosh (1 Bit) | 512 × 342 Schwarz/Weiß |
-| `c64` | Commodore 64 | 320 × 200 und 160 × 200 mit 16 Farben, je nach Colodore und nach Peptos Palette von 2001 |
-| `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | 256 × 192 mit 15 Farben, Text 240 × 192 mit 2 aus 15, Multicolor 64 × 48 mit 15 |
+| `c64` | Commodore 64 | Hi-Res 320 × 200 mit 2 Farben je 8 × 8, Multicolor 160 × 200 mit 3 je 4 × 8 und einer gemeinsamen, aus 16 Farben; je nach Colodore und nach Peptos Palette von 2001 |
+| `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | Graphics II 256 × 192 mit 2 aus 15 Farben je 8 Pixel einer Zeile, Text 240 × 192 mit 2 aus 15, Multicolor 64 × 48 mit 15 |
 | `nes` | Nintendo NES | 256 × 240 und 256 × 224 mit 25 aus 54 Farben |
 | `master-system` | Sega Master System | 256 × 192 mit 32 aus 64 Farben |
 | `game-gear` | Sega Game Gear | 160 × 144 mit 32 aus 4096 Farben |
@@ -78,8 +78,9 @@ Dithering zur Verfügung.
 
 Vereinfachungen: Blinkfarben des BBC Micro sind nicht nachgebildet; beim Lynx gelten 16 Farben für
 das ganze Bild, obwohl die Hardware 16 je Zeile erlaubt. Bei CGA ist der Hintergrund immer
-Schwarz. Farbgrenzen je Zelle oder Kachel (C64, TMS9918A, NES, Konsolen) folgen mit Etappe 5;
-bis dahin gelten die Farben des Modus für das ganze Bild. Die Farbbetonung des NES und das
+Schwarz. Unterpaletten je Kachel (NES und die übrigen Konsolen) folgen mit Etappe 6; bis
+dahin gelten ihre Farben für das ganze Bild. Sprites und die Transparenz des TMS9918A sind
+nicht nachgebildet. Die Farbbetonung des NES und das
 Dunkel-Bit des Neo Geo sind nicht nachgebildet; der Neo Geo zeigt bis zu 3840 Farben,
 Pixelkorn höchstens 256. Shadow/Highlight hängt auf dem Mega Drive an Ebenen-Priorität und
 besonderen Sprite-Farben; Pixelkorn erlaubt Schatten und Licht frei in jedem Pixel.
@@ -116,6 +117,33 @@ Pixelform. Wäre das Ergebnis größer als der Modus, meldet Pixelkorn das.
   ein.
 - Ein Umriss nimmt ebenfalls eine darstellbare Farbe und belegt einen der gleichzeitigen Plätze.
 - Ein Profil ersetzt Farbzahl und feste Palette; beides zusammen geht nicht.
+
+## Farbgrenzen je Zelle
+
+Manche Systeme zeigen nicht jede Farbe an jeder Stelle, sondern nur wenige je Zelle:
+
+| Modus | Zelle | Farben je Zelle |
+|---|---|---|
+| C64 Hi-Res 320 × 200 | 8 × 8 | 2 aus 16 |
+| C64 Multicolor 160 × 200 | 4 × 8 | 3 aus 16 und eine Hintergrundfarbe, die für das ganze Bild gilt |
+| TMS9918A Graphics II 256 × 192 | 8 × 1 | 2 aus 15 |
+
+Pixelkorn wählt je Zelle die Farben, mit denen die Zelle der Vorlage am nächsten kommt: Es
+probiert alle erlaubten Kombinationen durch und misst den Abstand jedes Pixels zur nächsten
+gewählten Farbe in OKLab. Gemeinsame Farben wie der Hintergrund beim C64 gelten für alle Zellen;
+Pixelkorn probiert jede mögliche Wahl und nimmt die mit dem kleinsten Gesamtfehler. Zellen
+zählen von links oben, angeschnittene Zellen am Rand ebenso. Durchsichtige Pixel zählen nicht
+mit.
+
+Dithering mischt danach nur die Farben der jeweiligen Zelle – so entstehen keine Farben, die
+die Zelle nicht zeigen kann. Entfernen einzelner Pixel und Umriss laufen nach der Farbwahl;
+verletzen sie eine Zellgrenze, rechnet Pixelkorn die betroffenen Zellen noch einmal. Das
+Ergebnis hält die Grenze also immer ein; ein Umriss kann dabei in Zellen, die seine Farbe nicht
+zeigen, eine der Zellfarben annehmen.
+
+Einen ZX Spectrum (8 × 8, 2 Farben, beide normal oder beide hell) baut Pixelkorn nicht ein: Die
+ULA des 48K liefert Helligkeit und Farbdifferenzen, deren Pegel je Farbe nirgends veröffentlicht
+sind. Mit den Feldern unten lässt er sich als eigenes Profil anlegen.
 
 ## Eigene Profile
 
@@ -183,6 +211,7 @@ Von Hand ist ein eigenes Profil eine JSON-Datei in UTF-8, höchstens 256 KB gro�
 | `farbraum` | Darstellbare Farben `#RRGGBB`, bis 4096; dazu `gleichzeitig`. |
 | `bits` | Farbtiefe je Kanal `[r, g, b]`, je 1 bis 8; dazu `gleichzeitig`. |
 | `gleichzeitig` | Wie viele Farben auf einmal, 1 bis 256; nur mit `farbraum` oder `bits`. |
+| `zellen` | Farbgrenze je Zelle, nur mit `palette` (siehe unten). |
 
 Namen sind höchstens 100 Zeichen lang, die Herkunft höchstens 600; beide ohne Steuerzeichen wie
 Zeilenumbrüche.
@@ -194,6 +223,24 @@ tatsächlich nutzt – liegen mehrere gewählte Farben auf derselben Systemfarbe
 weniger als `gleichzeitig`.
 
 Jeder Modus braucht genau eine der Angaben `palette`, `farbraum` oder `bits`.
+
+Eine Farbgrenze je Zelle beschreibt `zellen`, etwa für einen ZX Spectrum mit Schwarz,
+den sieben normalen (Nummern 1–7) und den sieben hellen Farben (8–14):
+
+```json
+"zellen": {"breite": 8, "hoehe": 8, "farben": 2,
+           "gruppen": [[0, 1, 2, 3, 4, 5, 6, 7], [0, 8, 9, 10, 11, 12, 13, 14]]}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `breite`, `hoehe` | Größe einer Zelle in Ergebnispixeln, je 1 bis 64. |
+| `farben` | Wie viele Farben eine Zelle zeigt, 1 bis 16 und höchstens so viele, wie die Palette hat. |
+| `gemeinsam` | Wie viele davon für das ganze Bild gelten (freiwillig, Vorgabe 0); beim C64 Multicolor 1. |
+| `gruppen` | Listen von Palettennummern ab 0 (freiwillig); die übrigen Farben einer Zelle stammen dann alle aus einer Gruppe. |
+
+Pixelkorn prüft alle Kombinationen; Regeln mit zu vielen davon (etwa 6 aus 64 Farben) lehnt es
+mit einer Meldung ab.
 
 Auf der Kommandozeile wird ein eigenes Profil mit seinem Pfad angegeben, der Modus nach einem
 Doppelpunkt:
