@@ -89,10 +89,12 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 2. Rastererkennung, Vergleich an echten KI-Bildern aus Stability Matrix
 3. Oberfläche im Hausstil: 3a Grundgerüst, 3b Überblend-Schieber, Pipette,
    Farbliste mit Häufigkeit, Rasterlinien
-4. Profile Stufe 1 und Dithering → erste Veröffentlichung 0.1
+4. Profile Stufe 1 und Dithering, Dialog für eigene Profile
 5. Zellen-Löser (Stufe 2)
 6. Unterpaletten-Löser (Stufe 3)
 7. Sonderfälle, CRT-Vorschau, Voreinstellungen, Stapel, Sprite-Optionen
+8. Erste Veröffentlichung, erst wenn alle geplanten Etappen fertig sind – keine
+   Zwischenstände
 
 ## Stand der Umsetzung
 

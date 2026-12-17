@@ -1194,3 +1194,233 @@ def test_cli_ehb_meldet_die_farbzahl_mit_ableitungen(vorlage, tmp_path, capsys):
     ziel = tmp_path / "aus.png"
     assert pk.main([str(vorlage), "--profil", "amiga-ocs:5", "-o", str(ziel)]) == 0
     assert "von 64 Farben" in capsys.readouterr().out
+
+
+# --- Eigene Profile schreiben ----------------------------------------------
+
+
+def _ohne(profil):
+    return pk.ohne_ableitungen(profil) if any(m.ableitungen for m in profil.modi) else profil
+
+
+@pytest.mark.parametrize("profil", pk.EINGEBAUTE_PROFILE, ids=lambda p: p.kennung)
+def test_jedes_eingebaute_profil_uebersteht_speichern_und_laden(tmp_path, profil):
+    profil = _ohne(profil)
+    pfad = tmp_path / f"{profil.kennung}.json"
+    pk.profil_speichern(profil, pfad)
+    zurueck = pk.profil_laden(pfad)
+    assert (zurueck.name, zurueck.name_en, zurueck.herkunft, zurueck.herkunft_en) == (
+        profil.name, profil.name_en, profil.herkunft, profil.herkunft_en
+    )  # fmt: skip
+    assert len(zurueck.modi) == len(profil.modi)
+    for neu, alt in zip(zurueck.modi, profil.modi, strict=True):
+        assert (neu.name, neu.name_en, neu.breite, neu.hoehe, neu.pixelform) == (
+            alt.name, alt.name_en, alt.breite, alt.hoehe, alt.pixelform
+        )  # fmt: skip
+        assert (neu.bits, neu.gleichzeitig) == (alt.bits, alt.gleichzeitig)
+        for feld in ("palette", "farbraum"):
+            a, b = getattr(neu, feld), getattr(alt, feld)
+            assert (a is None and b is None) or a.tolist() == b.tolist()
+
+
+def test_eigenes_profil_uebersteht_speichern_und_laden(tmp_path):
+    profil = pk.profil_laden(_profil_schreiben(tmp_path / "mein.json"))
+    pk.profil_speichern(profil, tmp_path / "kopie.json")
+    assert pk.profil_als_daten(pk.profil_laden(tmp_path / "kopie.json")) == pk.profil_als_daten(
+        profil
+    )
+    daten = json.loads((tmp_path / "kopie.json").read_text(encoding="utf-8"))
+    # Gleiche Namen in beiden Sprachen bleiben einfacher Text, verschiedene ein Paar.
+    assert daten["modi"][0]["name"] == "klein"
+    assert daten["modi"][1]["name"] == {"de": "bunt", "en": "colourful"}
+    assert daten["herkunft"] == {"de": "Ausgedacht.", "en": "Made up."}
+    assert "pixelform" not in daten["modi"][0] and daten["modi"][1]["pixelform"] == [2, 1]
+
+
+def test_ohne_herkunft_wird_keine_geschrieben(tmp_path):
+    profil = pk.profil_aus_daten({"format": 1, "name": "X", "modi": [{"breite": 8, "hoehe": 8,
+                                  "palette": ["#000000"]}]}, "x")  # fmt: skip
+    assert "herkunft" not in pk.profil_als_daten(profil)
+
+
+def test_abgeleitete_farben_werden_nicht_still_weggelassen():
+    amiga = next(p for p in pk.EINGEBAUTE_PROFILE if p.kennung == "amiga-ocs")
+    with pytest.raises(pk.PixelkornFehler, match="abgeleitete Farben") as info:
+        pk.profil_als_daten(amiga)
+    assert "derived colours" in info.value.englisch
+    ohne = pk.ohne_ableitungen(amiga)
+    assert not any(m.ableitungen for m in ohne.modi)
+    assert [m.name for m in ohne.modi] == [m.name for m in amiga.modi]
+    assert any(m.ableitungen for m in amiga.modi)  # Die Vorlage bleibt unverändert.
+
+
+def test_zu_grosses_profil_wird_nicht_geschrieben(tmp_path):
+    raum = [f"#{i:06X}" for i in range(0, 4096 * 4096, 4096)]
+    modi = [{"breite": 8, "hoehe": 8, "farbraum": raum, "gleichzeitig": 16}] * 8
+    profil = pk.profil_aus_daten({"format": 1, "name": "Groß", "modi": modi}, "gross")
+    ziel = tmp_path / "gross.json"
+    with pytest.raises(pk.PixelkornFehler, match="höchstens 262144") as info:
+        pk.profil_speichern(profil, ziel)
+    assert "at most 262144" in info.value.englisch
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_speichern_ohne_ordner_laesst_nichts_zurueck(tmp_path):
+    profil = pk.profil_laden(_profil_schreiben(tmp_path / "mein.json"))
+    with pytest.raises(OSError):
+        pk.profil_speichern(profil, tmp_path / "fehlt" / "x.json")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mein.json"]
+
+
+def test_profil_aus_daten_meldet_ohne_dateinamen():
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_aus_daten({"format": 1, "name": "X", "modi": []}, "x")
+    assert str(info.value) == "modi fehlt oder ist leer."
+    with pytest.raises(pk.PixelkornFehler, match="leer, zu lang"):
+        pk.profil_aus_daten({"format": 1, "name": "X", "modi": [{"breite": 8, "hoehe": 8,
+                             "palette": ["#000000"]}]}, "")  # fmt: skip
+
+
+def test_herkunft_darf_laenger_sein_als_ein_name():
+    def mit(herkunft):
+        return {"format": 1, "name": "X", "herkunft": herkunft,
+                "modi": [{"breite": 8, "hoehe": 8, "palette": ["#000000"]}]}  # fmt: skip
+
+    assert len(pk.profil_aus_daten(mit("q" * pk.MAX_HERKUNFT), "x").herkunft) == pk.MAX_HERKUNFT
+    with pytest.raises(pk.PixelkornFehler, match="herkunft ist länger als 600"):
+        pk.profil_aus_daten(mit("q" * (pk.MAX_HERKUNFT + 1)), "x")
+    with pytest.raises(pk.PixelkornFehler, match="name ist länger als 100"):
+        pk.profil_aus_daten({**mit("q"), "name": "n" * 101}, "x")
+
+
+@pytest.mark.parametrize(
+    ("name", "kennung"),
+    [
+        ("Mein Rechner", "mein-rechner"),
+        ("Ärger mit Öl & Süß", "aerger-mit-oel-suess"),
+        ("Café 64", "cafe-64"),
+        ("  --CGA--  ", "cga-2"),
+        ("!!!", "profil"),
+        ("日本", "profil"),
+        ("CON", "con-profil"),
+        ("lpt9", "lpt9-profil"),
+        ("com10", "com10"),
+        ("a" * 80, "a" * 60),
+        ("a" * 59 + " b", "a" * 59),
+    ],
+)
+def test_kennung_aus_name(name, kennung):
+    assert pk.kennung_aus_name(name, {"cga"}) == kennung
+
+
+def test_kennung_aus_name_zaehlt_weiter_bis_frei():
+    assert pk.kennung_aus_name("Mein", {"mein", "mein-2", "mein-3"}) == "mein-4"
+    assert pk.kennung_aus_name("Mein") == "mein"
+
+
+def test_kennung_aus_name_beachtet_gross_klein_der_belegten():
+    assert pk.kennung_aus_name("CGA", {"CGA"}) == "cga-2"
+    assert pk.kennung_aus_name("Mein", {"Mein", "MEIN-2"}) == "mein-3"
+
+
+def _klein(name="Klein", herkunft="–"):
+    return pk.profil_aus_daten(
+        {"format": 1, "name": name, "herkunft": herkunft,
+         "modi": [{"breite": 8, "hoehe": 8, "palette": ["#000000"]}]},
+        "klein",
+    )  # fmt: skip
+
+
+def test_speichern_ersetzt_eine_vorhandene_datei(tmp_path):
+    ziel = tmp_path / "klein.json"
+    pk.profil_speichern(_klein("Erst"), ziel)
+    pk.profil_speichern(_klein("Dann"), ziel)
+    assert pk.profil_laden(ziel).name == "Dann"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["klein.json"]
+
+
+def test_groessengrenze_zaehlt_bytes_nicht_zeichen(tmp_path, monkeypatch):
+    profil = _klein(herkunft="€" * 100)
+    groesse = len((json.dumps(pk.profil_als_daten(profil), ensure_ascii=False, indent=2)
+                   + "\n").encode())  # fmt: skip
+    monkeypatch.setattr(pk, "MAX_PROFILDATEI", groesse)
+    pk.profil_speichern(profil, tmp_path / "klein.json")
+    assert pk.profil_laden(tmp_path / "klein.json").herkunft == "€" * 100
+    monkeypatch.setattr(pk, "MAX_PROFILDATEI", groesse - 1)
+    with pytest.raises(pk.PixelkornFehler, match=f"{groesse} Bytes groß"):
+        pk.profil_speichern(profil, tmp_path / "zwei.json")
+    assert not (tmp_path / "zwei.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("wurzel", "meldung"),
+    [(None, "kein JSON-Objekt"), ([], "kein JSON-Objekt"), ("x", "kein JSON-Objekt"),
+     (3, "kein JSON-Objekt"), ({"format": True}, "format fehlt")],
+    ids=repr,
+)  # fmt: skip
+def test_profil_aus_daten_lehnt_falsche_wurzel_ab(wurzel, meldung):
+    with pytest.raises(pk.PixelkornFehler, match=meldung):
+        pk.profil_aus_daten(wurzel, "x")
+
+
+def test_zu_neues_format_ohne_und_mit_dateinamen(tmp_path):
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_aus_daten({"format": 99}, "x")
+    assert str(info.value).startswith("Formatversion 99 ist neuer")
+    assert info.value.englisch.startswith("format version 99 is newer")
+    pfad = tmp_path / "neu.json"
+    pfad.write_text('{"format": 99}', encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_laden(pfad)
+    assert str(info.value).startswith("Profil neu.json: Formatversion 99")
+
+
+@pytest.mark.parametrize(
+    "aenderung",
+    [
+        {"name": "zwei\nZeilen"},
+        {"name": "n" * 101},
+        {"name": "  "},
+        {"herkunft": "h" * 601},
+        {"name": "\ud800"},
+    ],
+    ids=["steuerzeichen", "name_zu_lang", "name_leer", "herkunft_zu_lang", "surrogat"],
+)
+def test_ungueltiges_profil_wird_nicht_gespeichert(tmp_path, aenderung):
+    gut = _klein()
+    werte = {"name": gut.name, "herkunft": gut.herkunft} | aenderung
+    kaputt = pk.Profil("klein", werte["name"], werte["name"], werte["herkunft"],
+                       werte["herkunft"], gut.modi)  # fmt: skip
+    with pytest.raises(pk.PixelkornFehler):
+        pk.profil_speichern(kaputt, tmp_path / "klein.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_zu_viele_modi_werden_nicht_gespeichert(tmp_path):
+    gut = _klein()
+    kaputt = pk.Profil("klein", "K", "K", "–", "–", gut.modi * (pk.MAX_PROFIL_MODI + 1))
+    with pytest.raises(pk.PixelkornFehler, match="mehr als 64 Modi"):
+        pk.profil_speichern(kaputt, tmp_path / "klein.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("daten", "englisch"),
+    [
+        ({"format": 1, "name": "X", "modi": []}, "modi is missing or empty."),
+        ({"format": 1, "name": "X", "modi": [{"breite": 8}], "farbe": 1},
+         "unknown key 'farbe' in the file."),
+        ({"format": 1, "name": "X", "modi": [{"breite": "8", "hoehe": 8}]},
+         "breite needs a whole number."),
+        ({"format": 1, "name": "X", "modi": [{"name": "a\tb", "breite": 8, "hoehe": 8}]},
+         "name of mode 1 contains control characters."),
+        ({"format": 1, "name": "X", "modi": [{"breite": 8, "hoehe": 8, "palette": ["rot"]}]},
+         "not a colour in the format #RRGGBB: 'rot'."),
+    ],
+    ids=["modi", "schluessel", "zahl", "modusname", "farbe"],
+)  # fmt: skip
+def test_aufbaufehler_haben_eine_englische_fassung(daten, englisch):
+    with pytest.raises(pk.PixelkornFehler) as info:
+        pk.profil_aus_daten(daten, "x")
+    assert info.value.englisch == englisch
+    assert str(info.value) != englisch

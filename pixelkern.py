@@ -1496,6 +1496,8 @@ MAX_KENNUNG = 255
 MAX_FARBRAUM = 4096
 MAX_PIXELFORM = 16
 MAX_NAME = 100
+# Die Herkunft nennt Quellen; die eingebauten Profile brauchen über 400 Zeichen.
+MAX_HERKUNFT = 600
 
 
 def _modusfehler(name: str, name_en: str, de: str, en: str) -> PixelkornFehler:
@@ -2296,15 +2298,26 @@ def _profilfehler(pfad: Path, de: str, en: str) -> PixelkornFehler:
     return PixelkornFehler(f"Profil {name}: {de}", f"Profile {name}: {en}")
 
 
+class _Datenfehler(ValueError):
+    """Aufbaufehler einer Profildatei; Feldnamen wie „breite“ bleiben in beiden Sprachen."""
+
+    def __init__(self, de: str, en: str) -> None:
+        super().__init__(de)
+        self.englisch = en
+
+
 def _farbliste(werte: object) -> np.ndarray:
     if not isinstance(werte, list) or not werte:
-        raise ValueError("Farbliste fehlt oder ist leer")
+        raise _Datenfehler("Farbliste fehlt oder ist leer", "colour list missing or empty")
     if len(werte) > MAX_FARBRAUM:
-        raise ValueError(f"mehr als {MAX_FARBRAUM} Farben")
+        raise _Datenfehler(f"mehr als {MAX_FARBRAUM} Farben", f"more than {MAX_FARBRAUM} colours")
     farben = []
     for wert in werte:
         if not isinstance(wert, str) or not re.fullmatch(r"#?[0-9a-fA-F]{6}", wert.strip()):
-            raise ValueError(f"keine Farbe im Format #RRGGBB: {wert!r}")
+            raise _Datenfehler(
+                f"keine Farbe im Format #RRGGBB: {wert!r}",
+                f"not a colour in the format #RRGGBB: {wert!r}",
+            )
         inhalt = wert.strip().removeprefix("#")
         farben.append([int(inhalt[i : i + 2], 16) for i in (0, 2, 4)])
     return np.array(farben, np.uint8)
@@ -2312,28 +2325,38 @@ def _farbliste(werte: object) -> np.ndarray:
 
 def _ganze_zahlen(wert: object, anzahl: int, feld: str) -> tuple[int, ...]:
     if not isinstance(wert, list) or len(wert) != anzahl or not all(type(x) is int for x in wert):
-        raise ValueError(f"{feld} braucht {anzahl} ganze Zahlen")
+        raise _Datenfehler(
+            f"{feld} braucht {anzahl} ganze Zahlen", f"{feld} needs {anzahl} whole numbers"
+        )
     return tuple(wert)
 
 
 def _zahl(wert: object, feld: str) -> int:
     if type(wert) is not int:
-        raise ValueError(f"{feld} braucht eine ganze Zahl")
+        raise _Datenfehler(f"{feld} braucht eine ganze Zahl", f"{feld} needs a whole number")
     return wert
 
 
-def _name(wert: object, feld: str) -> tuple[str, str]:
+def _name(
+    wert: object, feld: str, grenze: int = MAX_NAME, feld_en: str | None = None
+) -> tuple[str, str]:
+    feld_en = feld_en or feld
     if isinstance(wert, dict):
         de, en = wert.get("de"), wert.get("en", wert.get("de"))
     else:
         de = en = wert
     if not all(isinstance(x, str) and x.strip() for x in (de, en)):
-        raise ValueError(f"{feld} fehlt oder ist kein Text")
+        raise _Datenfehler(f"{feld} fehlt oder ist kein Text", f"{feld_en} is missing or not text")
     # Steuerzeichen (Zeilenumbruch, Richtungswechsel) verfälschten Log und Anzeige.
     if hat_steuerzeichen(de + en):
-        raise ValueError(f"{feld} enthält Steuerzeichen")
-    if max(len(de), len(en)) > MAX_NAME:
-        raise ValueError(f"{feld} ist länger als {MAX_NAME} Zeichen")
+        raise _Datenfehler(
+            f"{feld} enthält Steuerzeichen", f"{feld_en} contains control characters"
+        )
+    if max(len(de), len(en)) > grenze:
+        raise _Datenfehler(
+            f"{feld} ist länger als {grenze} Zeichen",
+            f"{feld_en} is longer than {grenze} characters",
+        )
     return de.strip(), en.strip()
 
 
@@ -2343,19 +2366,24 @@ _MODUS_SCHLUESSEL = {
 _PROFIL_SCHLUESSEL = {"format", "name", "herkunft", "modi"}
 
 
-def _schluessel_pruefen(daten: dict, erlaubt: set[str], wo: str) -> None:
+def _schluessel_pruefen(daten: dict, erlaubt: set[str], wo: str, wo_en: str) -> None:
     # Ein Tippfehler wie "pixelfrom" soll nicht still zur Vorgabe werden.
     fremd = sorted(set(daten) - erlaubt)
     if fremd:
-        raise ValueError(f"unbekannter Schlüssel {', '.join(map(repr, fremd))} in {wo}")
+        liste = ", ".join(map(repr, fremd))
+        raise _Datenfehler(
+            f"unbekannter Schlüssel {liste} in {wo}", f"unknown key {liste} in {wo_en}"
+        )
 
 
 def _modus_aus_json(daten: object, nummer: int) -> Modus:
     if not isinstance(daten, dict):
-        raise ValueError(f"Modus {nummer} ist kein Objekt")
-    _schluessel_pruefen(daten, _MODUS_SCHLUESSEL, f"Modus {nummer}")
+        raise _Datenfehler(f"Modus {nummer} ist kein Objekt", f"mode {nummer} is not an object")
+    _schluessel_pruefen(daten, _MODUS_SCHLUESSEL, f"Modus {nummer}", f"mode {nummer}")
     vorgabe = {"de": f"Modus {nummer}", "en": f"Mode {nummer}"}
-    name, name_en = _name(daten.get("name", vorgabe), f"Name von Modus {nummer}")
+    name, name_en = _name(
+        daten.get("name", vorgabe), f"Name von Modus {nummer}", feld_en=f"name of mode {nummer}"
+    )
     breite = _zahl(daten.get("breite"), "breite")
     hoehe = _zahl(daten.get("hoehe"), "hoehe")
     pixelform = (
@@ -2372,7 +2400,10 @@ def _modus_aus_json(daten: object, nummer: int) -> Modus:
     if palette is None:
         gleichzeitig = _zahl(gleichzeitig, "gleichzeitig")
     elif "gleichzeitig" in daten:
-        raise ValueError(f"gleichzeitig gilt nur mit farbraum oder bits (Modus {nummer})")
+        raise _Datenfehler(
+            f"gleichzeitig gilt nur mit farbraum oder bits (Modus {nummer})",
+            f"gleichzeitig only applies with farbraum or bits (mode {nummer})",
+        )
     return Modus(
         name, name_en, breite, hoehe, pixelform, palette, farbraum, bits, gleichzeitig or 0
     )
@@ -2408,45 +2439,161 @@ def profil_laden(pfad: str | Path) -> Profil:
         raise _profilfehler(
             pfad, f"kein gültiges JSON ({grund}).", f"no valid JSON ({grund})."
         ) from fehler
+    try:
+        return profil_aus_daten(daten, pfad.stem.lower())
+    except PixelkornFehler as fehler:
+        name_datei = lesbar(pfad.name)
+        raise PixelkornFehler(
+            f"Profil {name_datei}: {fehler}", f"Profile {name_datei}: {fehler.englisch}"
+        ) from fehler
+
+
+def profil_aus_daten(daten: object, kennung: str) -> Profil:
+    """Profil aus gelesenen JSON-Daten; dieselbe Prüfung für Dateien und den Dialog.
+
+    Fehler kommen ohne Dateinamen, ``profil_laden`` stellt ihn voran.
+    """
     version = daten.get("format") if isinstance(daten, dict) else None
     if type(version) is int and version > PROFIL_FORMAT:
-        raise _profilfehler(
-            pfad,
+        raise PixelkornFehler(
             f"Formatversion {version} ist neuer als diese Fassung von {APP_NAME} "
             f"({PROFIL_FORMAT}).",
             f"format version {version} is newer than this version of {APP_NAME} ({PROFIL_FORMAT}).",
         )
     try:
         if not isinstance(daten, dict):
-            raise ValueError("die Datei enthält kein JSON-Objekt")
+            raise _Datenfehler(
+                "die Datei enthält kein JSON-Objekt", "the file does not contain a JSON object"
+            )
         if type(version) is not int or version < 1:
-            raise ValueError("format fehlt oder ist ungültig")
-        _schluessel_pruefen(daten, _PROFIL_SCHLUESSEL, "der Datei")
+            raise _Datenfehler("format fehlt oder ist ungültig", "format is missing or invalid")
+        _schluessel_pruefen(daten, _PROFIL_SCHLUESSEL, "der Datei", "the file")
         name, name_en = _name(daten.get("name"), "name")
-        herkunft, herkunft_en = _name(daten.get("herkunft", "–"), "herkunft")
+        herkunft, herkunft_en = _name(daten.get("herkunft", "–"), "herkunft", MAX_HERKUNFT)
         modi = daten.get("modi")
         if not isinstance(modi, list) or not modi:
-            raise ValueError("modi fehlt oder ist leer")
+            raise _Datenfehler("modi fehlt oder ist leer", "modi is missing or empty")
         if len(modi) > MAX_PROFIL_MODI:
-            raise ValueError(f"mehr als {MAX_PROFIL_MODI} Modi")
+            raise _Datenfehler(
+                f"mehr als {MAX_PROFIL_MODI} Modi", f"more than {MAX_PROFIL_MODI} modes"
+            )
         modi = tuple(_modus_aus_json(m, i) for i, m in enumerate(modi, 1))
-    except ValueError as fehler:
-        raise _profilfehler(pfad, f"{fehler}.", f"{fehler}.") from fehler
-    except PixelkornFehler as fehler:
-        name_datei = lesbar(pfad.name)
-        raise PixelkornFehler(
-            f"Profil {name_datei}: {fehler}", f"Profile {name_datei}: {fehler.englisch}"
-        ) from fehler
-    kennung = pfad.stem.lower()
+    except _Datenfehler as fehler:
+        raise PixelkornFehler(f"{fehler}.", f"{fehler.englisch}.") from fehler
     # Die Oberfläche merkt sich die Kennung; was sie nicht speichern dürfte, wird hier gemeldet.
-    if len(kennung) > MAX_KENNUNG or hat_steuerzeichen(kennung):
-        raise _profilfehler(
-            pfad,
-            f"Der Dateiname ist zu lang (über {MAX_KENNUNG} Zeichen) oder enthält Steuerzeichen.",
-            f"the file name is too long (over {MAX_KENNUNG} characters) or contains control "
-            "characters.",
+    if not kennung or len(kennung) > MAX_KENNUNG or hat_steuerzeichen(kennung):
+        raise PixelkornFehler(
+            f"Der Dateiname ist leer, zu lang (über {MAX_KENNUNG} Zeichen) oder enthält "
+            "Steuerzeichen.",
+            f"the file name is empty, too long (over {MAX_KENNUNG} characters) or contains "
+            "control characters.",
         )
     return Profil(kennung, name, name_en, herkunft, herkunft_en, modi)
+
+
+def _name_als_daten(de: str, en: str) -> str | dict[str, str]:
+    return de if de == en else {"de": de, "en": en}
+
+
+def _farben_als_daten(farben: np.ndarray) -> list[str]:
+    return [f"#{r:02X}{g:02X}{b:02X}" for r, g, b in farben.tolist()]
+
+
+def profil_als_daten(profil: Profil) -> dict:
+    """JSON-Daten eines Profils im Format von ``profil_laden``.
+
+    Abgeleitete Farben (Amiga EHB, Shadow/Highlight) kennt das Dateiformat nicht; ein
+    Profil mit ihnen wird abgelehnt, statt still ohne sie gespeichert zu werden –
+    ``ohne_ableitungen`` liefert die Fassung ohne.
+    """
+    if any(m.ableitungen for m in profil.modi):
+        raise PixelkornFehler(
+            f"{profil.name} nutzt abgeleitete Farben, die eine Profildatei nicht fassen kann.",
+            f"{profil.name_en} uses derived colours that a profile file cannot hold.",
+        )
+    modi = []
+    for modus in profil.modi:
+        eintrag: dict = {
+            "name": _name_als_daten(modus.name, modus.name_en),
+            "breite": modus.breite,
+            "hoehe": modus.hoehe,
+        }
+        if modus.pixelform != (1, 1):
+            eintrag["pixelform"] = list(modus.pixelform)
+        if modus.palette is not None:
+            eintrag["palette"] = _farben_als_daten(modus.palette)
+        else:
+            if modus.farbraum is not None:
+                eintrag["farbraum"] = _farben_als_daten(modus.farbraum)
+            else:
+                eintrag["bits"] = list(modus.bits)
+            eintrag["gleichzeitig"] = modus.gleichzeitig
+        modi.append(eintrag)
+    daten: dict = {"format": PROFIL_FORMAT, "name": _name_als_daten(profil.name, profil.name_en)}
+    if (profil.herkunft, profil.herkunft_en) != ("–", "–"):
+        daten["herkunft"] = _name_als_daten(profil.herkunft, profil.herkunft_en)
+    daten["modi"] = modi
+    return daten
+
+
+def ohne_ableitungen(profil: Profil) -> Profil:
+    """Dasselbe Profil ohne abgeleitete Farben, etwa als Vorlage für ein eigenes."""
+    modi = tuple(
+        Modus(
+            m.name, m.name_en, m.breite, m.hoehe, m.pixelform, m.palette, m.farbraum, m.bits,
+            m.gleichzeitig,
+        )
+        for m in profil.modi
+    )  # fmt: skip
+    return Profil(
+        profil.kennung, profil.name, profil.name_en, profil.herkunft, profil.herkunft_en, modi
+    )
+
+
+def profil_speichern(profil: Profil, pfad: str | Path) -> None:
+    """Schreibt ein Profil so, dass ``profil_laden`` es unverändert wieder liest."""
+    pfad = Path(pfad)
+    inhalt = profil_als_daten(profil)
+    # Dieselbe Prüfung wie beim Laden: Sonst verschwände ein eben gespeichertes Profil
+    # beim nächsten Start wieder aus der Liste.
+    profil_aus_daten(inhalt, pfad.stem.lower())
+    # Steuerzeichen und einzelne Surrogate hat die Prüfung schon abgelehnt.
+    daten = (json.dumps(inhalt, ensure_ascii=False, indent=2) + "\n").encode()
+    # Sonst entstünde eine Datei, die profil_laden später als zu groß ablehnt.
+    if len(daten) > MAX_PROFILDATEI:
+        raise PixelkornFehler(
+            f"Das Profil wäre {len(daten)} Bytes groß, höchstens {MAX_PROFILDATEI} gehen – "
+            "weniger Modi oder kleinere Farblisten.",
+            f"The profile would be {len(daten)} bytes, at most {MAX_PROFILDATEI} are allowed – "
+            "fewer modes or shorter colour lists.",
+        )
+    sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))
+
+
+_UMLAUTE = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+# Windows verweigert diese Namen mit jeder Endung.
+_GERAETENAMEN = {"con", "prn", "aux", "nul"} | {
+    f"{g}{n}" for g in ("com", "lpt") for n in range(1, 10)
+}
+MAX_KENNUNG_AUS_NAME = 60
+
+
+def kennung_aus_name(name: str, belegt: set[str] | frozenset[str] = frozenset()) -> str:
+    """Dateiname ohne Endung für ein neues Profil: klein, nur a–z, 0–9 und Bindestrich,
+    nicht unter Windows reserviert und nicht in ``belegt`` (sonst mit -2, -3 …)."""
+    flach = unicodedata.normalize("NFKD", name.lower().translate(_UMLAUTE))
+    ascii_text = flach.encode("ascii", "ignore").decode()
+    grund = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")[:MAX_KENNUNG_AUS_NAME].strip("-")
+    if not grund:
+        grund = "profil"
+    if grund in _GERAETENAMEN:
+        grund += "-profil"
+    # Windows unterscheidet Groß und Klein nicht: „CGA.json“ belegt auch „cga“.
+    belegt = {b.lower() for b in belegt}
+    kennung, nummer = grund, 2
+    while kennung in belegt:
+        kennung, nummer = f"{grund}-{nummer}", nummer + 1
+    return kennung
 
 
 def profil_finden(angabe: str) -> tuple[Profil, Modus]:

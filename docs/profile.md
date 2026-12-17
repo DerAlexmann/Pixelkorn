@@ -168,7 +168,8 @@ Ein eigenes Profil ist eine JSON-Datei in UTF-8, höchstens 256 KB groß:
 | `bits` | Farbtiefe je Kanal `[r, g, b]`, je 1 bis 8; dazu `gleichzeitig`. |
 | `gleichzeitig` | Wie viele Farben auf einmal, 1 bis 256; nur mit `farbraum` oder `bits`. |
 
-Namen und Herkunft sind höchstens 100 Zeichen lang und ohne Steuerzeichen wie Zeilenumbrüche.
+Namen sind höchstens 100 Zeichen lang, die Herkunft höchstens 600; beide ohne Steuerzeichen wie
+Zeilenumbrüche.
 
 Andere Schlüssel lehnt Pixelkorn mit einer Meldung ab, damit ein Tippfehler wie
 `pixelfrom` nicht still zu quadratischen Pixeln führt. Doppelte Farben im `farbraum`

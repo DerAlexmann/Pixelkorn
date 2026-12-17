@@ -36,13 +36,32 @@ def ui(ui_modul, tmp_path, monkeypatch):
     return ui_modul
 
 
+def _unsichtbar(fenster) -> None:
+    # Echte Fenster, aber durchsichtig: Windows kennt keinen Betrieb ohne Bildschirm,
+    # und sichtbare Testfenster blockierten während des Laufs den Desktop.
+    fenster.attributes("-alpha", 0.01)
+
+
 @pytest.fixture
-def tk_wurzel():
-    """Ein Tk-Hauptfenster. Ohne Bildschirm übersprungen – außer PIXELKORN_UI_PFLICHT=1."""
+def tk_wurzel(monkeypatch):
+    """Ein Tk-Hauptfenster. Ohne Bildschirm übersprungen – außer PIXELKORN_UI_PFLICHT=1.
+
+    Mit PIXELKORN_FENSTER_ZEIGEN=1 bleiben die Fenster sichtbar, etwa zur Fehlersuche.
+    """
     import tkinter as tk
 
+    if os.environ.get("PIXELKORN_FENSTER_ZEIGEN") != "1":
+        echt = tk.Toplevel.__init__
+
+        def toplevel(self, *args, **kwargs):
+            echt(self, *args, **kwargs)
+            _unsichtbar(self)
+
+        monkeypatch.setattr(tk.Toplevel, "__init__", toplevel)
     try:
         wurzel = tk.Tk()
+        if os.environ.get("PIXELKORN_FENSTER_ZEIGEN") != "1":
+            _unsichtbar(wurzel)
     except tk.TclError as fehler:
         if os.environ.get("PIXELKORN_UI_PFLICHT") == "1":
             pytest.fail(f"Kein Fenster möglich, aber PIXELKORN_UI_PFLICHT=1: {fehler}")

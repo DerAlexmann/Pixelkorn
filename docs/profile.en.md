@@ -166,7 +166,7 @@ A custom profile is a JSON file in UTF-8, at most 256 KB:
 | `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |
 | `gleichzeitig` | How many colours at once, 1 to 256; only with `farbraum` or `bits`. |
 
-Names and origin are at most 100 characters long and contain no control characters such as
+Names are at most 100 characters long, the origin at most 600; neither contains control characters such as
 line breaks.
 
 Pixelkorn rejects any other key with a message, so that a typo such as `pixelfrom` does

@@ -1453,8 +1453,11 @@ def test_klick_verbirgt_den_tipp_und_der_fokus_danach_ruft_ihn_nicht(app):
 def test_tab_taste_zeigt_den_tipp_esc_verbirgt_ihn(app):
     feld = next(w for w in _alle(app.root) if w.winfo_class() == "TSpinbox")
     tipp = _tipp_von(app, feld)
-    # Tasten gehen an das Element mit dem Fokus – wie nach der Tab-Taste.
+    # Tasten gehen an das Element mit dem Fokus – wie nach der Tab-Taste. Den Fokus
+    # meldet der Test selbst: Den echten kann ein anderes Programm gerade halten.
     feld.focus_force()
+    feld.event_generate("<KeyPress>", keysym="Shift_L")
+    feld.event_generate("<FocusIn>")
     warten(app.root, lambda: tipp.fenster is not None, 3)
     feld.event_generate("<Escape>")
     app.root.update()
