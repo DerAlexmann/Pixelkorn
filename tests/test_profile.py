@@ -265,6 +265,117 @@ def test_einpassen_nie_mehr_zellen_als_vorlagenpixel():
     assert _bildschirm_verhaeltnis(raster, modus) == pytest.approx(1, rel=0.02)
 
 
+@pytest.mark.parametrize(("breite", "hoehe"), [(1600, 900), (900, 1600)])
+def test_erweiterter_umriss_bleibt_in_der_aufloesung_des_modus(breite, hoehe):
+    modus = pk.profil_finden("cga:4")[1]
+    bild = _verlauf(hoehe=hoehe, breite=breite)
+    bild[:4, :4, 3] = 0
+    e = pk.Einstellungen(modus=modus, umriss_farbe=(255, 255, 255), umriss_erweitern=True)
+    ergebnis, _ = pk.verarbeiten(bild, e)
+    h, w = ergebnis.shape[:2]
+    assert w <= 320 and h <= 200
+    assert w == 320 or h == 200
+
+
+def test_einpassen_haelt_den_rand_frei():
+    modus = pk.profil_finden("cga:4")[1]
+    raster = pk.raster_einpassen(1600, 900, modus, rand=2)
+    assert (raster.spalten, raster.zeilen) == (318, 149)
+    raster = pk.raster_einpassen(900, 1600, modus, rand=2)
+    assert (raster.spalten, raster.zeilen) == (134, 198)
+
+
+def test_einpassen_meldet_zu_wenig_platz_fuer_den_rand():
+    modus = _modus(breite=2, hoehe=200, bits=(1, 1, 1), gleichzeitig=8)
+    with pytest.raises(pk.PixelkornFehler, match="kein Platz") as info:
+        pk.raster_einpassen(100, 100, modus, rand=2)
+    assert "no room" in info.value.englisch
+    assert pk.raster_einpassen(100, 100, modus, rand=1).spalten == 1
+
+
+def test_umriss_ohne_erweitern_nutzt_die_volle_aufloesung():
+    modus = pk.profil_finden("cga:4")[1]
+    e = pk.Einstellungen(modus=modus, umriss_farbe=(255, 255, 255))
+    raster = pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e)
+    assert raster.spalten == 320
+
+
+def test_feste_breite_mit_erweitertem_umriss_zaehlt_den_rand_mit():
+    modus = pk.profil_finden("cga:4")[1]
+    bild = np.zeros((900, 1600, 4), np.uint8)
+    e = pk.Einstellungen(
+        ziel_breite=318, modus=modus, umriss_farbe=(0, 0, 0), umriss_erweitern=True
+    )
+    assert pk.raster_waehlen(bild, e).spalten == 318
+    e = pk.Einstellungen(
+        ziel_breite=319, modus=modus, umriss_farbe=(0, 0, 0), umriss_erweitern=True
+    )
+    with pytest.raises(pk.PixelkornFehler, match="mit erweitertem Umriss 321 ×") as info:
+        pk.raster_waehlen(bild, e)
+    assert "321 × " in info.value.englisch and "grown outline" in info.value.englisch
+
+
+def _mit_umriss(**angaben):
+    modus = pk.profil_finden("cga:4")[1]
+    return pk.Einstellungen(modus=modus, umriss_farbe=(0, 0, 0), umriss_erweitern=True, **angaben)
+
+
+def test_feste_hoehe_mit_erweitertem_umriss_zaehlt_den_rand_mit():
+    bild = np.zeros((1600, 900, 4), np.uint8)
+    assert pk.raster_waehlen(bild, _mit_umriss(ziel_hoehe=198)).zeilen == 198
+    with pytest.raises(pk.PixelkornFehler, match="× 201 Pixel"):
+        pk.raster_waehlen(bild, _mit_umriss(ziel_hoehe=199))
+
+
+@pytest.mark.parametrize(("breite", "passt"), [(1590, True), (1600, False)])
+def test_block_mit_erweitertem_umriss_zaehlt_den_rand_mit(breite, passt):
+    # Block 5 ist bei Pixelform 5:6 fünf Pixel breit: 1590 → 318, 1600 → 320 Spalten.
+    bild = np.zeros((600, breite, 4), np.uint8)
+    if passt:
+        assert pk.raster_waehlen(bild, _mit_umriss(block=5)).spalten == 318
+    else:
+        with pytest.raises(pk.PixelkornFehler, match="mit erweitertem Umriss 322 ×"):
+            pk.raster_waehlen(bild, _mit_umriss(block=5))
+
+
+@pytest.mark.parametrize(("spalten", "passt"), [(318, True), (320, False)])
+def test_erkanntes_raster_mit_erweitertem_umriss_zaehlt_den_rand_mit(spalten, passt):
+    bild = np.zeros((100, spalten, 4), np.uint8)
+    erkannt = pk.Raster(np.arange(spalten + 1), np.arange(101))
+    e = _mit_umriss(automatisch=True)
+    if passt:
+        assert pk.raster_waehlen(bild, e, erkannt).spalten == spalten
+    else:
+        with pytest.raises(pk.PixelkornFehler, match="mit erweitertem Umriss"):
+            pk.raster_waehlen(bild, e, erkannt)
+
+
+@pytest.mark.parametrize(("hoehe", "passt"), [(2, False), (3, True)])
+def test_modushoehe_fuer_erweiterten_umriss(hoehe, passt):
+    modus = _modus(breite=200, hoehe=hoehe, bits=(1, 1, 1), gleichzeitig=8)
+    e = pk.Einstellungen(modus=modus, umriss_farbe=(0, 0, 0), umriss_erweitern=True)
+    bild = np.zeros((10, 10, 4), np.uint8)
+    if passt:
+        assert pk.raster_waehlen(bild, e).zeilen == 1
+    else:
+        with pytest.raises(pk.PixelkornFehler, match="zu klein"):
+            pk.raster_waehlen(bild, e)
+
+
+def test_erweitern_ohne_umrissfarbe_aendert_nichts():
+    modus = pk.profil_finden("cga:4")[1]
+    e = pk.Einstellungen(ziel_breite=320, modus=modus, umriss_erweitern=True)
+    assert pk.raster_waehlen(np.zeros((900, 1600, 4), np.uint8), e).spalten == 320
+
+
+def test_zu_kleiner_modus_fuer_erweiterten_umriss_wird_gemeldet():
+    modus = _modus(breite=2, hoehe=200, bits=(1, 1, 1), gleichzeitig=8)
+    e = pk.Einstellungen(modus=modus, umriss_farbe=(0, 0, 0), umriss_erweitern=True)
+    with pytest.raises(pk.PixelkornFehler, match="zu klein") as info:
+        pk.raster_waehlen(np.zeros((10, 10, 4), np.uint8), e)
+    assert "too small" in info.value.englisch
+
+
 def test_zielbreite_folgt_der_pixelform():
     modus = pk.profil_finden("cga:4")[1]
     e = pk.Einstellungen(ziel_breite=160, modus=modus)

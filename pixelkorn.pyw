@@ -551,8 +551,9 @@ TEXTE: dict[str, tuple[str, str]] = {
     "tipp_umriss_farbe": ("Farbe des Umrisses wählen.", "Choose the outline colour."),
     "tipp_umriss_erweitern": (
         "Macht das Bild an jeder Seite 1 Pixel größer, damit der Umriss auch am Bildrand "
-        "Platz hat.",
-        "Makes the image 1 pixel larger on each side so the outline also fits at the edge.",
+        "Platz hat. Mit Systemprofil wird das Bild dafür 2 Pixel kleiner eingepasst.",
+        "Makes the image 1 pixel larger on each side so the outline also fits at the edge. "
+        "With a system profile the image is fitted 2 pixels smaller for this.",
     ),
     "tipp_profil_system": (
         "Übernimmt Auflösung, Farben und Pixelform eines alten Computers oder einer Konsole. "

@@ -3148,6 +3148,16 @@ def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = 
             "exclude each other.",
         )
     form = e.modus.pixelform if e.modus is not None else (1, 1)
+    # Ein erweiterter Umriss setzt danach 1 px je Seite an; das fertige Bild muss
+    # trotzdem in die Auflösung des Modus passen.
+    rand = 2 if e.umriss_farbe is not None and e.umriss_erweitern else 0
+    if e.modus is not None and rand and (e.modus.breite <= rand or e.modus.hoehe <= rand):
+        raise PixelkornFehler(
+            f"Der Modus zeigt nur {e.modus.breite} × {e.modus.hoehe} Pixel – zu klein, um das "
+            "Bild für den Umriss zu erweitern.",
+            f"The mode shows only {e.modus.breite} × {e.modus.hoehe} pixels – too small to grow "
+            "the image for the outline.",
+        )
     if e.automatisch:
         raster = erkannt if erkannt is not None else raster_erkennen(bild, e.seed)
     elif e.block is not None:
@@ -3155,35 +3165,49 @@ def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = 
     elif e.ziel_breite is not None or e.ziel_hoehe is not None:
         raster = raster_aus_zielgroesse(w, h, e.ziel_breite, e.ziel_hoehe, form)
     elif e.modus is not None:
-        return raster_einpassen(w, h, e.modus)
+        return raster_einpassen(w, h, e.modus, rand)
     else:
         raise PixelkornFehler(
             "Zielbreite, Zielhöhe, Blockgröße, Erkennung oder ein Systemprofil angeben.",
             "Give a target width, target height, block size, detection or a system profile.",
         )
-    if e.modus is not None and (raster.spalten > e.modus.breite or raster.zeilen > e.modus.hoehe):
+    if e.modus is not None and (
+        raster.spalten + rand > e.modus.breite or raster.zeilen + rand > e.modus.hoehe
+    ):
+        mit_umriss = " mit erweitertem Umriss" if rand else ""
+        with_outline = " with the grown outline" if rand else ""
         raise PixelkornFehler(
-            f"Das Ergebnis wäre {raster.spalten} × {raster.zeilen} Pixel, der Modus zeigt "
-            f"höchstens {e.modus.breite} × {e.modus.hoehe} – kleiner rechnen oder ins "
-            "Profil einpassen.",
-            f"The result would be {raster.spalten} × {raster.zeilen} pixels, the mode shows "
-            f"at most {e.modus.breite} × {e.modus.hoehe} – compute smaller or fit into the "
-            "profile.",
+            f"Das Ergebnis wäre{mit_umriss} {raster.spalten + rand} × {raster.zeilen + rand} "
+            f"Pixel, der Modus zeigt höchstens {e.modus.breite} × {e.modus.hoehe} – kleiner "
+            "rechnen oder ins Profil einpassen.",
+            f"The result would be {raster.spalten + rand} × {raster.zeilen + rand} pixels"
+            f"{with_outline}, the mode shows at most {e.modus.breite} × {e.modus.hoehe} – "
+            "compute smaller or fit into the profile.",
         )
     return raster
 
 
-def raster_einpassen(breite: int, hoehe: int, modus: Modus) -> Raster:
+def raster_einpassen(breite: int, hoehe: int, modus: Modus, rand: int = 0) -> Raster:
     """Größtes Raster, das in die Auflösung des Modus passt und auf seinem Bildschirm
-    das Seitenverhältnis der Vorlage behält; nie mehr Zellen als Vorlagenpixel."""
+    das Seitenverhältnis der Vorlage behält; nie mehr Zellen als Vorlagenpixel.
+
+    ``rand`` hält je Achse so viele Pixel frei, etwa für einen erweiterten Umriss."""
     a, b = modus.pixelform
+    platz_b, platz_h = modus.breite - rand, modus.hoehe - rand
+    if platz_b < 1 or platz_h < 1:
+        raise PixelkornFehler(
+            f"Der Modus zeigt nur {modus.breite} × {modus.hoehe} Pixel – kein Platz für einen "
+            f"Rand von {rand} Pixeln.",
+            f"The mode shows only {modus.breite} × {modus.hoehe} pixels – no room for a "
+            f"margin of {rand} pixels.",
+        )
     # Zeilen, wenn die volle Breite genutzt wird; passt das nicht, bestimmt die Höhe.
-    zeilen = modus.breite * a * hoehe / (breite * b)
-    if zeilen <= modus.hoehe:
-        spalten = float(modus.breite)
+    zeilen = platz_b * a * hoehe / (breite * b)
+    if zeilen <= platz_h:
+        spalten = float(platz_b)
     else:
-        zeilen = float(modus.hoehe)
-        spalten = modus.hoehe * b * breite / (hoehe * a)
+        zeilen = float(platz_h)
+        spalten = platz_h * b * breite / (hoehe * a)
     teiler = max(1.0, spalten / breite, zeilen / hoehe)
     spalten = min(breite, max(1, round(spalten / teiler)))
     zeilen = min(hoehe, max(1, round(zeilen / teiler)))

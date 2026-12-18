@@ -116,6 +116,8 @@ Pixelform. Wäre das Ergebnis größer als der Modus, meldet Pixelkorn das.
   Pixelkorn sie per k-means passend zum Bild und rastet jede auf die nächste darstellbare Farbe
   ein.
 - Ein Umriss nimmt ebenfalls eine darstellbare Farbe und belegt einen der gleichzeitigen Plätze.
+- Soll das Bild für den Umriss wachsen, passt Pixelkorn es 2 Pixel kleiner ein, damit es samt
+  Umriss in der Auflösung des Modus bleibt.
 - Ein Profil ersetzt Farbzahl und feste Palette; beides zusammen geht nicht.
 
 ## Farbgrenzen je Zelle

@@ -370,7 +370,7 @@ def test_verarbeiten_haelt_die_regel_auch_mit_filter_und_umriss(erweitern):
     bild = _zufall(hoehe=240, breite=320, seed=7)
     bild[:10, :10, 3] = 0
     e = pk.Einstellungen(
-        ziel_breite=160,
+        ziel_breite=160 - 2 * erweitern,
         modus=modus,
         dithering="floyd-steinberg",
         einzelpixel=True,
@@ -378,7 +378,7 @@ def test_verarbeiten_haelt_die_regel_auch_mit_filter_und_umriss(erweitern):
         umriss_erweitern=erweitern,
     )
     ergebnis, palette = pk.verarbeiten(bild, e)
-    assert ergebnis.shape[1] == 160 + 2 * erweitern
+    assert ergebnis.shape[1] == 160
     assert (palette == modus.palette).all()
     assert _regel_eingehalten(ergebnis, modus.palette, modus.zellen)
 

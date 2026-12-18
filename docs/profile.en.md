@@ -114,6 +114,8 @@ the result were larger than the mode, Pixelkorn reports it.
 - If the mode can only show part of its colours at once (such as 16 of 512), Pixelkorn picks them
   by k-means to suit the image and snaps each to the nearest colour it can show.
 - An outline also takes a colour the mode can show and uses one of the places.
+- If the image is to grow for the outline, Pixelkorn fits it 2 pixels smaller so that it stays
+  within the mode's resolution, outline included.
 - A profile replaces the colour count and the fixed palette; both together are not possible.
 
 ## Colour limits per cell
