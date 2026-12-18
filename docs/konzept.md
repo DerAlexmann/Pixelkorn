@@ -209,6 +209,18 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Profilkarte nennt die Regel, die Rasterlinien zeigen die Zellgrenzen schwarz-weiß (ab 4
   Bildschirmpixeln je Zelle), der Profil-Dialog hat Felder für Zellgröße, Farben je Zelle und
   gemeinsame Farben; Gruppen nur in der Datei.
+- **Unterpaletten je Kachel** (Etappe 6): allgemeine Regel `Kacheln` (Kachelgröße, Zahl der
+  Unterpaletten, Farben je Unterpalette, davon gemeinsame) für Modi mit `farbraum` oder `bits`,
+  auch in eigenen Profilen (`kacheln`); `gleichzeitig` folgt aus der Regel. Der Löser gruppiert
+  die Kacheln per k-means über ihre mittlere Farbe, wählt je Gruppe die Farben per k-means mit
+  festgehaltenen gemeinsamen Farben, rastet sie ein und ordnet die Kacheln neu zu, höchstens
+  8 Runden. Dithering, Einzelpixel-Filter und Umriss wie bei den Zellen. Eingebaut: NES
+  (16 × 16, 4 × 3 + 1; NESdev), Master System und Game Gear (8 × 8, 2 × 16; SMS Power), Mega
+  Drive auch mit Shadow/Highlight (8 × 8, 4 × 15 + 1), SNES Modus 1 (8 × 8, 8 × 15 + 1;
+  fullsnes), GBC (8 × 8, 8 × 4; Pan Docs), GBA mit 4-Bit-Kacheln (8 × 8, 16 × 15 + 1; GBATEK)
+  und neu die PC Engine (8 × 8, 16 × 15 + 1, 9-Bit-Farben, Stufen linear und unbelegt;
+  ChibiAkumas, HuC6270). Neo Geo bleibt ohne Unterpaletten (3841 Farben über 256). Sprites
+  sind nicht nachgebildet.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

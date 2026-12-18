@@ -340,6 +340,10 @@ TEXTE: dict[str, tuple[str, str]] = {
     "pd_zelle": ("Zelle", "Cell"),
     "pd_zell_farben": ("Farben je Zelle", "Colours per cell"),
     "pd_zell_gemeinsam": ("davon für alle gemeinsam", "of which shared by all"),
+    "pd_kacheln": ("Unterpaletten je Kachel", "Subpalettes per tile"),
+    "pd_kachel": ("Kachel", "Tile"),
+    "pd_kachel_unter": ("Unterpaletten", "Subpalettes"),
+    "pd_kachel_farben": ("Farben je Unterpalette", "Colours per subpalette"),
     "pd_zell_gruppen": (
         "Die {anzahl} Farbgruppen aus der Profildatei bleiben erhalten; ändern lassen sie "
         "sich nur in der Datei. Ohne Farbgrenze je Zelle entfallen sie beim Speichern.",
@@ -1061,6 +1065,14 @@ class ModusEntwurf:
     zell_gemeinsam: str = "0"
     # Farbgruppen der Vorlage: Der Dialog zeigt sie nicht, behält sie aber bei.
     zell_gruppen: list[list[int]] | None = None
+    # Unterpaletten je Kachel; gilt nur mit Farbliste oder Farbtiefe und bestimmt dann
+    # die Zahl gleichzeitiger Farben.
+    kacheln_an: bool = False
+    kachel_b: str = "8"
+    kachel_h: str = "8"
+    kachel_unter: str = "4"
+    kachel_farben: str = "16"
+    kachel_gemeinsam: str = "1"
 
 
 @dataclass
@@ -1093,6 +1105,7 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
         art = "palette" if m.palette is not None else "farbraum" if farben is not None else "bits"
         r, g, b = m.bits or (3, 3, 2)
         z = m.zellen or pk.Zellen(8, 8, 2)
+        k = m.kacheln or pk.Kacheln(8, 8, 4, 16, 1)
         modi.append(
             ModusEntwurf(
                 name=m.anzeigename(sprache),
@@ -1113,6 +1126,12 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
                 zell_farben=str(z.farben),
                 zell_gemeinsam=str(z.gemeinsam),
                 zell_gruppen=[list(g) for g in z.gruppen] or None,
+                kacheln_an=m.kacheln is not None,
+                kachel_b=str(k.breite),
+                kachel_h=str(k.hoehe),
+                kachel_unter=str(k.unterpaletten),
+                kachel_farben=str(k.farben),
+                kachel_gemeinsam=str(k.gemeinsam),
             )
         )
     herkunft_paar = (profil.herkunft, profil.herkunft_en)
@@ -1155,6 +1174,29 @@ def _zellen_daten(m: ModusEntwurf) -> dict:
     return zellen
 
 
+def _kacheln_daten(m: ModusEntwurf) -> dict:
+    kacheln: dict[str, object] = {
+        "breite": _zahl_daten(m.kachel_b),
+        "hoehe": _zahl_daten(m.kachel_h),
+        "unterpaletten": _zahl_daten(m.kachel_unter),
+        "farben": _zahl_daten(m.kachel_farben),
+    }
+    gemeinsam = _zahl_daten(m.kachel_gemeinsam)
+    if gemeinsam != 0:
+        kacheln["gemeinsam"] = gemeinsam
+    return kacheln
+
+
+def kachel_gesamt(m: ModusEntwurf) -> int | None:
+    """Farben gleichzeitig, die die Kachelregel des Entwurfs ergibt; None bei
+    unvollständigen Feldern."""
+    werte = [_zahl_daten(x) for x in (m.kachel_unter, m.kachel_farben, m.kachel_gemeinsam)]
+    if not all(type(x) is int for x in werte):
+        return None
+    unter, farben, gemeinsam = werte
+    return unter * (farben - gemeinsam) + gemeinsam
+
+
 def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
     """Der Entwurf im Format einer Profildatei; geprüft wird er mit ``pk.profil_aus_daten``."""
     modi = []
@@ -1172,7 +1214,10 @@ def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
             daten["bits"] = [_zahl_daten(x) for x in (m.bits_r, m.bits_g, m.bits_b)]
         else:
             daten[m.art] = [w for w in re.split(r"[\s,;]+", m.farben) if w]
-        if m.art != "palette":
+        if m.art != "palette" and m.kacheln_an:
+            # Die Kachelregel bestimmt die Zahl gleichzeitiger Farben.
+            daten["kacheln"] = _kacheln_daten(m)
+        elif m.art != "palette":
             daten["gleichzeitig"] = _zahl_daten(m.gleichzeitig)
         elif m.zellen_an:
             daten["zellen"] = _zellen_daten(m)
@@ -1208,7 +1253,12 @@ def entwurf_pruefen(
         felder += [("pd_pixelform", m.pixel_b), ("pd_pixelform", m.pixel_h)]
         if m.art == "bits":
             felder += [("pd_bits", x) for x in (m.bits_r, m.bits_g, m.bits_b)]
-        if m.art != "palette":
+        if m.art != "palette" and m.kacheln_an:
+            felder += [("pd_kachel", m.kachel_b), ("pd_kachel", m.kachel_h)]
+            felder += [("pd_kachel_unter", m.kachel_unter)]
+            felder += [("pd_kachel_farben", m.kachel_farben)]
+            felder += [("pd_zell_gemeinsam", m.kachel_gemeinsam)]
+        elif m.art != "palette":
             felder.append(("pd_gleichzeitig", m.gleichzeitig))
         elif m.zellen_an:
             felder += [("pd_zelle", m.zell_b), ("pd_zelle", m.zell_h)]

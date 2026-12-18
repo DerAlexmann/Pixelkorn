@@ -25,13 +25,14 @@ if it had been made on that system.
 | `mac` | Apple Macintosh (1 bit) | 512 × 342 black/white |
 | `c64` | Commodore 64 | hi-res 320 × 200 with 2 colours per 8 × 8, multicolour 160 × 200 with 3 per 4 × 8 and one shared, of 16 colours; each from Colodore and from Pepto's palette of 2001 |
 | `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | graphics II 256 × 192 with 2 of 15 colours per 8 pixels of a line, text 240 × 192 with 2 of 15, multicolour 64 × 48 with 15 |
-| `nes` | Nintendo NES | 256 × 240 and 256 × 224 with 25 of 54 colours |
-| `master-system` | Sega Master System | 256 × 192 with 32 of 64 colours |
-| `game-gear` | Sega Game Gear | 160 × 144 with 32 of 4096 colours |
-| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) and 256 × 224 with 61 of 512 colours, each also with shadow/highlight |
-| `snes` | Super Nintendo | 256 × 224 (NTSC) and 256 × 239 (PAL) with 256 of 32,768 colours |
-| `game-boy-color` | Game Boy Color | 160 × 144 with 56 of 32,768 colours |
-| `game-boy-advance` | Game Boy Advance | 240 × 160 with 256 of 32,768 colours |
+| `nes` | Nintendo NES | 256 × 240 and 256 × 224 with 13 of 54 colours, 4 subpalettes per 16 × 16 |
+| `master-system` | Sega Master System | 256 × 192 with 32 of 64 colours, 2 palettes per 8 × 8 |
+| `game-gear` | Sega Game Gear | 160 × 144 with 32 of 4096 colours, 2 palettes per 8 × 8 |
+| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) and 256 × 224 with 61 of 512 colours, 4 palettes per 8 × 8, each also with shadow/highlight |
+| `pc-engine` | NEC PC Engine / TurboGrafx-16 | 256 × 224 and 512 × 240 with 241 of 512 colours, 16 palettes per 8 × 8 |
+| `snes` | Super Nintendo | 256 × 224 (NTSC) and 256 × 239 (PAL) with 256 of 32,768 colours; mode 1 with 121 colours, 8 palettes per 8 × 8 |
+| `game-boy-color` | Game Boy Color | 160 × 144 with 32 of 32,768 colours, 8 palettes per 8 × 8 |
+| `game-boy-advance` | Game Boy Advance | 240 × 160 with 256 of 32,768 colours; 4-bit tiles: 241 colours, 16 palettes per 8 × 8 |
 | `neo-geo` | SNK Neo Geo | 320 × 224 with 256 of 32,768 colours |
 
 `py -3 pixelkern.py --profile` lists all modes with their number.
@@ -78,12 +79,12 @@ for dithering.
 
 Simplifications: the flashing colours of the BBC Micro are not modelled; on the Lynx, 16 colours
 apply to the whole image, although the hardware allows 16 per line. On CGA the background is
-always black. Subpalettes per tile (NES and the other consoles) follow with stage 6; until
-then their colours apply to the whole image. Sprites and the transparency of the TMS9918A are
-not modelled. The NES colour emphasis
-and the Neo Geo dark bit are not modelled; the Neo Geo shows up to 3840 colours, Pixelkorn
-at most 256. On the Mega Drive, shadow/highlight depends on layer priority and special
-sprite colours; Pixelkorn allows shadow and highlight freely in every pixel.
+always black. The consoles model only the background; sprites with their own palettes and the
+transparency of the TMS9918A are not modelled. The NES colour emphasis and the Neo Geo dark
+bit are not modelled; the Neo Geo shows up to 3840 colours, Pixelkorn at most 256, without
+subpalettes. The PC Engine steps are not measured but evenly spread. On the Mega Drive,
+shadow/highlight depends on layer priority and special sprite colours; Pixelkorn allows shadow
+and highlight in every pixel, but only for the colours of the palette the tile has chosen.
 
 ## Pixel shape
 
@@ -143,6 +144,31 @@ Pixelkorn does not build in a ZX Spectrum (8 × 8, 2 colours, both normal or bot
 48K's ULA outputs brightness and colour differences whose levels per colour are published
 nowhere. It can be set up as a custom profile (see `zellen` below); the profile card names the
 cell rule of the selected mode, and the grid lines show the cell borders.
+
+## Subpalettes per tile
+
+The consoles show many colours at once, but each tile only those of one subpalette:
+
+| Mode | Tile | Subpalettes | Colours |
+|---|---|---|---|
+| NES | 16 × 16 | 4 of 3 colours each plus a shared backdrop colour | 13 |
+| Master System, Game Gear | 8 × 8 | 2 of 16 colours each | 32 |
+| Mega Drive | 8 × 8 | 4 of 15 colours each plus a shared one | 61 |
+| PC Engine | 8 × 8 | 16 of 15 colours each plus a shared one | 241 |
+| SNES mode 1 | 8 × 8 | 8 of 15 colours each plus a shared one | 121 |
+| Game Boy Color | 8 × 8 | 8 of 4 colours each | 32 |
+| Game Boy Advance, 4-bit tiles | 8 × 8 | 16 of 15 colours each plus a shared one | 241 |
+
+Pixelkorn picks the subpalettes to suit the image: it groups the tiles by their colours, finds
+each group's colours by k-means, snaps them to colours the mode can show and assigns each tile
+the subpalette that brings it closest to the source. It repeats this a few times until nothing
+changes. Shared colours are chosen across all tiles. Tiles count from the top left; transparent
+pixels do not count.
+
+Dithering, removing stray pixels and the outline keep to the tile's subpalette, as with the
+colour limits per cell. The outline colour becomes the shared colour; if there is none, it
+takes one slot in every subpalette. Equal colours in several subpalettes count separately, so
+the result can have fewer distinct colours than the mode states.
 
 ## Custom profiles
 
@@ -212,6 +238,7 @@ By hand, a custom profile is a JSON file in UTF-8, at most 256 KB:
 | `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |
 | `gleichzeitig` | How many colours at once, 1 to 256; only with `farbraum` or `bits`. |
 | `zellen` | Colour limit per cell, only with `palette` (see below). |
+| `kacheln` | Subpalettes per tile, only with `farbraum` or `bits` (see below). |
 
 Names are at most 100 characters long, the origin at most 600; neither contains control characters such as
 line breaks.
@@ -240,6 +267,24 @@ the seven normal (numbers 1–7) and the seven bright colours (8–14):
 
 Pixelkorn checks every combination; rules with too many of them (such as 6 of 64 colours) are
 rejected with a message.
+
+Subpalettes per tile are described by `kacheln`, for example as on the Mega Drive:
+
+```json
+"bits": [3, 3, 3],
+"kacheln": {"breite": 8, "hoehe": 8, "unterpaletten": 4, "farben": 16, "gemeinsam": 1}
+```
+
+| Field | Meaning |
+|---|---|
+| `breite`, `hoehe` | Size of a tile in result pixels, each 1 to 64. |
+| `unterpaletten` | How many subpalettes there are, 1 to 64. |
+| `farben` | Colours per subpalette, shared ones included, 1 to 256. |
+| `gemeinsam` | How many of them are the same in all subpalettes (optional, default 0); on the Mega Drive the backdrop colour. |
+
+`gleichzeitig` may then be left out: it follows as subpalettes × (colours − shared) + shared,
+on the Mega Drive 4 × 15 + 1 = 61. If it is given, it must match. Rules that mean too much
+work for the image are rejected with a message.
 
 On the command line, a custom profile is given by its path, the mode after a colon:
 

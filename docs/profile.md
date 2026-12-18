@@ -25,13 +25,14 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `mac` | Apple Macintosh (1 Bit) | 512 × 342 Schwarz/Weiß |
 | `c64` | Commodore 64 | Hi-Res 320 × 200 mit 2 Farben je 8 × 8, Multicolor 160 × 200 mit 3 je 4 × 8 und einer gemeinsamen, aus 16 Farben; je nach Colodore und nach Peptos Palette von 2001 |
 | `tms9918a` | TMS9918A (MSX1, TI-99/4A, ColecoVision) | Graphics II 256 × 192 mit 2 aus 15 Farben je 8 Pixel einer Zeile, Text 240 × 192 mit 2 aus 15, Multicolor 64 × 48 mit 15 |
-| `nes` | Nintendo NES | 256 × 240 und 256 × 224 mit 25 aus 54 Farben |
-| `master-system` | Sega Master System | 256 × 192 mit 32 aus 64 Farben |
-| `game-gear` | Sega Game Gear | 160 × 144 mit 32 aus 4096 Farben |
-| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) und 256 × 224 mit 61 aus 512 Farben, jeweils auch mit Shadow/Highlight |
-| `snes` | Super Nintendo | 256 × 224 (NTSC) und 256 × 239 (PAL) mit 256 aus 32 768 Farben |
-| `game-boy-color` | Game Boy Color | 160 × 144 mit 56 aus 32 768 Farben |
-| `game-boy-advance` | Game Boy Advance | 240 × 160 mit 256 aus 32 768 Farben |
+| `nes` | Nintendo NES | 256 × 240 und 256 × 224 mit 13 aus 54 Farben, 4 Unterpaletten je 16 × 16 |
+| `master-system` | Sega Master System | 256 × 192 mit 32 aus 64 Farben, 2 Paletten je 8 × 8 |
+| `game-gear` | Sega Game Gear | 160 × 144 mit 32 aus 4096 Farben, 2 Paletten je 8 × 8 |
+| `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) und 256 × 224 mit 61 aus 512 Farben, 4 Paletten je 8 × 8, jeweils auch mit Shadow/Highlight |
+| `pc-engine` | NEC PC Engine / TurboGrafx-16 | 256 × 224 und 512 × 240 mit 241 aus 512 Farben, 16 Paletten je 8 × 8 |
+| `snes` | Super Nintendo | 256 × 224 (NTSC) und 256 × 239 (PAL) mit 256 aus 32 768 Farben; Modus 1 mit 121 Farben, 8 Paletten je 8 × 8 |
+| `game-boy-color` | Game Boy Color | 160 × 144 mit 32 aus 32 768 Farben, 8 Paletten je 8 × 8 |
+| `game-boy-advance` | Game Boy Advance | 240 × 160 mit 256 aus 32 768 Farben; Kacheln mit 4 Bit: 241 Farben, 16 Paletten je 8 × 8 |
 | `neo-geo` | SNK Neo Geo | 320 × 224 mit 256 aus 32 768 Farben |
 
 `py -3 pixelkern.py --profile` listet alle Modi mit ihrer Nummer.
@@ -78,12 +79,13 @@ Dithering zur Verfügung.
 
 Vereinfachungen: Blinkfarben des BBC Micro sind nicht nachgebildet; beim Lynx gelten 16 Farben für
 das ganze Bild, obwohl die Hardware 16 je Zeile erlaubt. Bei CGA ist der Hintergrund immer
-Schwarz. Unterpaletten je Kachel (NES und die übrigen Konsolen) folgen mit Etappe 6; bis
-dahin gelten ihre Farben für das ganze Bild. Sprites und die Transparenz des TMS9918A sind
-nicht nachgebildet. Die Farbbetonung des NES und das
+Schwarz. Die Konsolen bilden nur den Hintergrund nach; Sprites mit ihren eigenen Paletten
+und die Transparenz des TMS9918A sind nicht nachgebildet. Die Farbbetonung des NES und das
 Dunkel-Bit des Neo Geo sind nicht nachgebildet; der Neo Geo zeigt bis zu 3840 Farben,
-Pixelkorn höchstens 256. Shadow/Highlight hängt auf dem Mega Drive an Ebenen-Priorität und
-besonderen Sprite-Farben; Pixelkorn erlaubt Schatten und Licht frei in jedem Pixel.
+Pixelkorn höchstens 256, ohne Unterpaletten. Die Stufen der PC Engine sind nicht gemessen,
+sondern gleichmäßig verteilt. Shadow/Highlight hängt auf dem Mega Drive an Ebenen-Priorität und
+besonderen Sprite-Farben; Pixelkorn erlaubt Schatten und Licht in jedem Pixel, aber nur zu den
+Farben der Palette, die die Kachel gewählt hat.
 
 ## Pixelform
 
@@ -147,6 +149,31 @@ Einen ZX Spectrum (8 × 8, 2 Farben, beide normal oder beide hell) baut Pixelkor
 ULA des 48K liefert Helligkeit und Farbdifferenzen, deren Pegel je Farbe nirgends veröffentlicht
 sind. Als eigenes Profil lässt er sich anlegen (siehe `zellen` unten); die Profilkarte nennt
 die Zellregel des gewählten Modus, und die Rasterlinien zeigen die Zellgrenzen.
+
+## Unterpaletten je Kachel
+
+Die Konsolen zeigen viele Farben auf einmal, aber jede Kachel nur die einer Unterpalette:
+
+| Modus | Kachel | Unterpaletten | Farben |
+|---|---|---|---|
+| NES | 16 × 16 | 4 mit je 3 Farben und einer gemeinsamen Hintergrundfarbe | 13 |
+| Master System, Game Gear | 8 × 8 | 2 mit je 16 Farben | 32 |
+| Mega Drive | 8 × 8 | 4 mit je 15 Farben und einer gemeinsamen | 61 |
+| PC Engine | 8 × 8 | 16 mit je 15 Farben und einer gemeinsamen | 241 |
+| SNES Modus 1 | 8 × 8 | 8 mit je 15 Farben und einer gemeinsamen | 121 |
+| Game Boy Color | 8 × 8 | 8 mit je 4 Farben | 32 |
+| Game Boy Advance, Kacheln mit 4 Bit | 8 × 8 | 16 mit je 15 Farben und einer gemeinsamen | 241 |
+
+Pixelkorn wählt die Unterpaletten passend zum Bild: Es teilt die Kacheln nach ihren Farben in
+Gruppen, sucht für jede Gruppe per k-means ihre Farben, rastet sie auf darstellbare Farben ein
+und ordnet jede Kachel der Unterpalette zu, mit der sie der Vorlage am nächsten kommt. Das
+wiederholt es einige Male, bis sich nichts mehr ändert. Gemeinsame Farben wählt es über alle
+Kacheln. Kacheln zählen von links oben; durchsichtige Pixel zählen nicht mit.
+
+Dithering, Entfernen einzelner Pixel und Umriss halten die Unterpalette der Kachel ein, wie bei
+den Farbgrenzen je Zelle. Die Umrissfarbe wird zur gemeinsamen Farbe; gibt es keine, belegt sie
+in jeder Unterpalette einen Platz. Gleiche Farben in mehreren Unterpaletten zählen einzeln:
+Das Ergebnis kann daher weniger verschiedene Farben haben, als der Modus nennt.
 
 ## Eigene Profile
 
@@ -217,6 +244,7 @@ Von Hand ist ein eigenes Profil eine JSON-Datei in UTF-8, höchstens 256 KB gro�
 | `bits` | Farbtiefe je Kanal `[r, g, b]`, je 1 bis 8; dazu `gleichzeitig`. |
 | `gleichzeitig` | Wie viele Farben auf einmal, 1 bis 256; nur mit `farbraum` oder `bits`. |
 | `zellen` | Farbgrenze je Zelle, nur mit `palette` (siehe unten). |
+| `kacheln` | Unterpaletten je Kachel, nur mit `farbraum` oder `bits` (siehe unten). |
 
 Namen sind höchstens 100 Zeichen lang, die Herkunft höchstens 600; beide ohne Steuerzeichen wie
 Zeilenumbrüche.
@@ -246,6 +274,24 @@ den sieben normalen (Nummern 1–7) und den sieben hellen Farben (8–14):
 
 Pixelkorn prüft alle Kombinationen; Regeln mit zu vielen davon (etwa 6 aus 64 Farben) lehnt es
 mit einer Meldung ab.
+
+Unterpaletten je Kachel beschreibt `kacheln`, etwa wie beim Mega Drive:
+
+```json
+"bits": [3, 3, 3],
+"kacheln": {"breite": 8, "hoehe": 8, "unterpaletten": 4, "farben": 16, "gemeinsam": 1}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `breite`, `hoehe` | Größe einer Kachel in Ergebnispixeln, je 1 bis 64. |
+| `unterpaletten` | Wie viele Unterpaletten es gibt, 1 bis 64. |
+| `farben` | Farben je Unterpalette, gemeinsame mitgezählt, 1 bis 256. |
+| `gemeinsam` | Wie viele davon in allen Unterpaletten gleich sind (freiwillig, Vorgabe 0); beim Mega Drive die Hintergrundfarbe. |
+
+`gleichzeitig` darf dann fehlen: Es ergibt sich als Unterpaletten × (Farben − gemeinsam) +
+gemeinsam, beim Mega Drive 4 × 15 + 1 = 61. Steht es da, muss es dazu passen. Regeln, die für
+das Bild zu viel Rechenarbeit bedeuten, lehnt Pixelkorn mit einer Meldung ab.
 
 Auf der Kommandozeile wird ein eigenes Profil mit seinem Pfad angegeben, der Modus nach einem
 Doppelpunkt:

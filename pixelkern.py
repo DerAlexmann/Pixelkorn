@@ -535,23 +535,39 @@ def kmeans_palette(
 
     punkte = srgb_zu_oklab(farben)
     zentren = _kmeans_plusplus(punkte, gewicht, anzahl, np.random.default_rng(seed))
+    zentren = _kmeans_schleife(punkte, gewicht, zentren, iterationen)
+    return _nach_helligkeit(np.unique(oklab_zu_srgb(zentren), axis=0))
+
+
+def _kmeans_schleife(
+    punkte: np.ndarray, gewicht: np.ndarray, zentren: np.ndarray, iterationen: int, fest: int = 0
+) -> np.ndarray:
+    """Gewichtetes k-means ab ``zentren``; die ersten ``fest`` Zentren bleiben stehen."""
+    anzahl = len(zentren)
+    quadrate = (punkte**2).sum(1)[:, None]
+    gewichtet = punkte * gewicht[:, None]
     for _ in range(iterationen):
-        zuordnung = _abstand2(punkte, zentren).argmin(1)
-        summe = np.zeros_like(zentren)
-        np.add.at(summe, zuordnung, punkte * gewicht[:, None])
+        abstand = quadrate - 2 * punkte @ zentren.T + (zentren**2).sum(1)
+        zuordnung = abstand.argmin(1)
+        summe = np.stack(
+            [np.bincount(zuordnung, weights=gewichtet[:, c], minlength=anzahl) for c in range(3)],
+            1,
+        )
         masse = np.bincount(zuordnung, weights=gewicht, minlength=anzahl)
         neu = zentren.copy()
         belegt = masse > 0
+        belegt[:fest] = False
         neu[belegt] = summe[belegt] / masse[belegt, None]
         # Leere Cluster springen zum Punkt, der am schlechtesten vertreten ist.
-        for k in np.flatnonzero(~belegt):
+        leer = np.flatnonzero(masse == 0)
+        for k in leer[leer >= fest]:
             naechster = _abstand2(punkte, neu).min(1)
             neu[k] = punkte[np.argmax(naechster * gewicht)]
         bewegung = np.abs(neu - zentren).max()
         zentren = neu
         if bewegung < 1e-7:
             break
-    return _nach_helligkeit(np.unique(oklab_zu_srgb(zentren), axis=0))
+    return zentren
 
 
 def _kmeans_plusplus(
@@ -1097,6 +1113,112 @@ def zellen_anwenden(
     Farben jeder Zelle. Ein Bild, das die Regel schon einhält, bleibt ohne Dithering gleich."""
     _verfahren_pruefen(verfahren, staerke)
     return dithern(bild, palette, verfahren, staerke, zellen_farben(bild, palette, zellen))
+
+
+# ---------------------------------------------------------------------------
+# Schritt 5c: Unterpaletten je Kachel
+#
+# Konsolen wie NES, Mega Drive oder SNES wählen die Farben frei aus ihrem Farbraum,
+# aber jede Kachel (meist 8 × 8) nutzt nur eine von wenigen Unterpaletten. Der Löser
+# gruppiert ähnliche Kacheln, wählt je Gruppe die Farben per k-means und ordnet die
+# Kacheln danach der Unterpalette mit dem kleinsten Fehler zu – mehrmals im Wechsel.
+# ---------------------------------------------------------------------------
+
+MAX_KACHEL = MAX_ZELLE
+MAX_UNTERPALETTEN = 64
+# Pixel × Farben je Kachel (samt abgeleiteten) × max(Unterpaletten, 8): so viel rechnet
+# der Löser je Runde, und so groß wird höchstens das Feld der erlaubten Farben.
+# PC Engine 512 × 240 braucht 122 880 × 16 × 16 ≈ 31 Mio.
+MAX_KACHEL_RECHNUNG = 1 << 28
+_KACHEL_RUNDEN = 8
+_KACHEL_KMEANS = 10
+_KACHEL_KANDIDATEN = 32
+
+
+@dataclass(frozen=True)
+class Kacheln:
+    """Unterpaletten je Kachel: Jedes Feld ``breite`` × ``hoehe`` Ergebnispixel (von links
+    oben gezählt) nutzt eine von ``unterpaletten`` Unterpaletten mit je ``farben`` Farben.
+    ``gemeinsam`` davon stehen in allen Unterpaletten (NES, Mega Drive: die
+    Hintergrundfarbe). Pixelkorn wählt die Farben selbst; der Modus zeigt ``gesamt``."""
+
+    breite: int
+    hoehe: int
+    unterpaletten: int
+    farben: int
+    gemeinsam: int = 0
+
+    @property
+    def gesamt(self) -> int:
+        return self.unterpaletten * (self.farben - self.gemeinsam) + self.gemeinsam
+
+    def beschreibung(self, sprache: str = "de") -> str:
+        if sprache == "de":
+            text = (
+                f"Kacheln {self.breite} × {self.hoehe}, {self.unterpaletten} "
+                f"{'Unterpalette' if self.unterpaletten == 1 else 'Unterpaletten'} mit je "
+                f"{self.farben} {'Farbe' if self.farben == 1 else 'Farben'}"
+            )
+            if self.gemeinsam:
+                text += f", davon {self.gemeinsam} für alle gemeinsam"
+            return text
+        text = (
+            f"tiles {self.breite} × {self.hoehe}, {self.unterpaletten} "
+            f"{'subpalette' if self.unterpaletten == 1 else 'subpalettes'} of "
+            f"{self.farben} {'colour' if self.farben == 1 else 'colours'} each"
+        )
+        if self.gemeinsam:
+            text += f", {self.gemeinsam} of them shared by all"
+        return text
+
+
+def kacheln_pruefen(
+    kacheln: Kacheln, gleichzeitig: int, ableitungen: int = 0, pixel: int = 0
+) -> None:
+    """Prüft eine Kachelregel für einen Modus mit ``gleichzeitig`` gewählten Farben,
+    ``ableitungen`` abgeleiteten Farben je Farbe und ``pixel`` Bildpunkten."""
+
+    def zahl(x: object) -> bool:
+        return type(x) is int
+
+    if not isinstance(kacheln, Kacheln):
+        raise PixelkornFehler("Die Kachelregel fehlt.", "The tile rule is missing.")
+    if not all(zahl(x) and 1 <= x <= MAX_KACHEL for x in (kacheln.breite, kacheln.hoehe)):
+        raise PixelkornFehler(
+            f"Eine Kachel ist 1 bis {MAX_KACHEL} Pixel breit und hoch.",
+            f"A tile is 1 to {MAX_KACHEL} pixels wide and high.",
+        )
+    if not (zahl(kacheln.unterpaletten) and 1 <= kacheln.unterpaletten <= MAX_UNTERPALETTEN):
+        raise PixelkornFehler(
+            f"Unterpaletten: 1 bis {MAX_UNTERPALETTEN}.",
+            f"Subpalettes: 1 to {MAX_UNTERPALETTEN}.",
+        )
+    if not (zahl(kacheln.farben) and 1 <= kacheln.farben <= MAX_PALETTENFARBEN):
+        raise PixelkornFehler(
+            f"Farben je Unterpalette: 1 bis {MAX_PALETTENFARBEN}.",
+            f"Colours per subpalette: 1 to {MAX_PALETTENFARBEN}.",
+        )
+    if not (zahl(kacheln.gemeinsam) and 0 <= kacheln.gemeinsam < kacheln.farben):
+        raise PixelkornFehler(
+            "Gemeinsame Farben: 0 bis eine weniger als die Farben je Unterpalette.",
+            "Shared colours: 0 to one less than the colours per subpalette.",
+        )
+    if kacheln.gesamt != gleichzeitig:
+        raise PixelkornFehler(
+            f"Mit dieser Kachelregel zeigt der Modus {kacheln.gesamt} Farben "
+            f"(Unterpaletten × (Farben − gemeinsame) + gemeinsame), gleichzeitig ist aber "
+            f"{gleichzeitig}.",
+            f"With this tile rule the mode shows {kacheln.gesamt} colours "
+            f"(subpalettes × (colours − shared) + shared), but gleichzeitig is {gleichzeitig}.",
+        )
+    je_kachel = kacheln.farben * (1 + ableitungen)
+    if pixel * je_kachel * max(kacheln.unterpaletten, 8) > MAX_KACHEL_RECHNUNG:
+        raise PixelkornFehler(
+            "Die Kachelregel ist für diese Auflösung zu aufwendig – kleinere Auflösung, "
+            "weniger Unterpaletten oder weniger Farben je Unterpalette.",
+            "The tile rule is too costly for this resolution – smaller resolution, "
+            "fewer subpalettes or fewer colours per subpalette.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1854,6 +1976,7 @@ class Modus:
     gewählten Farbe weitere bildet – etwa die halbe Helligkeit bei Amiga EHB. Nur für
     eingebaute Profile; die gewählten Farben bleiben ``gleichzeitig``.
     ``zellen``: Farbgrenze je Zelle (nur mit ``palette``).
+    ``kacheln``: Unterpaletten je Kachel (nur mit ``farbraum`` oder ``bits``).
     """
 
     name: str
@@ -1867,6 +1990,7 @@ class Modus:
     gleichzeitig: int = 0
     ableitungen: tuple[np.ndarray, ...] = ()
     zellen: Zellen | None = None
+    kacheln: Kacheln | None = None
 
     def __post_init__(self) -> None:
         def fehler(de: str, en: str) -> PixelkornFehler:
@@ -1902,6 +2026,11 @@ class Modus:
                     zellen_pruefen(self.zellen, len(self.palette), self.breite * self.hoehe)
                 except PixelkornFehler as grund:
                     raise fehler(str(grund), grund.englisch) from grund
+            if self.kacheln is not None:
+                raise fehler(
+                    "Kachelregeln gelten nur mit farbraum oder bits.",
+                    "tile rules only apply with farbraum or bits.",
+                )
             return
         if self.zellen is not None:
             raise fehler(
@@ -1944,6 +2073,13 @@ class Modus:
                 f"with derivations there would be {self.farbzahl} colours, at most "
                 f"{MAX_PALETTENFARBEN} are allowed.",
             )
+        if self.kacheln is not None:
+            try:
+                kacheln_pruefen(
+                    self.kacheln, self.gleichzeitig, len(self.ableitungen), self.breite * self.hoehe
+                )
+            except PixelkornFehler as grund:
+                raise fehler(str(grund), grund.englisch) from grund
 
     def anzeigename(self, sprache: str = "de") -> str:
         return self.name if sprache == "de" else self.name_en
@@ -2198,7 +2334,17 @@ def _fest(
 
 
 def _auswahl(
-    name: str, name_en: str, breite: int, hoehe: int, n: int, *, raum=None, bits=None, form=None
+    name: str,
+    name_en: str,
+    breite: int,
+    hoehe: int,
+    n: int,
+    *,
+    raum=None,
+    bits=None,
+    form=None,
+    kacheln=None,
+    ableitungen=(),
 ) -> Modus:
     return Modus(
         name,
@@ -2209,6 +2355,8 @@ def _auswahl(
         farbraum=None if raum is None else np.asarray(raum, np.uint8),
         bits=bits,
         gleichzeitig=n,
+        ableitungen=ableitungen,
+        kacheln=kacheln,
     )
 
 
@@ -2246,22 +2394,26 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         "deviate from it.",
     )
 
-    def bits_profil(kennung, name, bits, liste, de, en, form=None, extra=()):
-        modi = tuple(
+    def bits_modi(bits, liste, form=None, kacheln=None, vor=("", "")):
+        return tuple(
             _auswahl(
-                f"{b} × {h}, {n} aus {1 << sum(bits)} Farben",
-                f"{b} × {h}, {n} of {1 << sum(bits)} colours",
+                f"{vor[0]}{b} × {h}, {n} aus {1 << sum(bits)} Farben",
+                f"{vor[1]}{b} × {h}, {n} of {1 << sum(bits)} colours",
                 b,
                 h,
                 n,
                 bits=bits,
                 form=form,
+                kacheln=kacheln,
             )
             for b, h, n in liste
         )
+
+    def bits_profil(kennung, name, bits, liste, de, en, form=None, extra=(), kacheln=None):
+        modi = bits_modi(bits, liste, form, kacheln)
         return Profil(kennung, name, name, de, en, modi + tuple(extra))
 
-    def raum_profil(kennung, name, raum, liste, de, en, extra=()):
+    def raum_profil(kennung, name, raum, liste, de, en, extra=(), kacheln=None):
         verschieden = len(np.unique(raum, axis=0))
         modi = tuple(
             _auswahl(
@@ -2271,6 +2423,7 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
                 h,
                 n,
                 raum=raum,
+                kacheln=kacheln,
             )
             for b, h, n in liste
         )
@@ -2294,16 +2447,17 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         _stufentabelle(MEGA_DRIVE_STUFEN, MEGA_DRIVE_SCHATTEN),
         _stufentabelle(MEGA_DRIVE_STUFEN, MEGA_DRIVE_LICHT),
     )
+    md_kacheln = Kacheln(8, 8, 4, 16, 1)
     md_sh = tuple(
-        Modus(
+        _auswahl(
             f"{b} × {h}, 61 aus 512 Farben, Shadow/Highlight",
             f"{b} × {h}, 61 of 512 colours, shadow/highlight",
             b,
             h,
-            pixelform_4_3(b, h),
-            farbraum=md_raum,
-            gleichzeitig=61,
+            61,
+            raum=md_raum,
             ableitungen=schatten_licht,
+            kacheln=md_kacheln,
         )
         for b, h in ((320, 224), (320, 240), (256, 224))
     )
@@ -2570,37 +2724,46 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "nes",
             "Nintendo NES",
             nes_farben(),
-            ((256, 240, 25), (256, 224, 25)),
+            ((256, 240, 13), (256, 224, 13)),
             "Palette des 2C02 (NTSC) aus den Spannungen von lidnariq (NESdev „NTSC video“), "
             "Farbtöne als Rechteckwelle, normiert zwischen Austastpegel und $20, YUV nach "
-            "SMPTE 170M; ohne Farbbetonung und Phasenverzerrung. 25 Farben gleichzeitig "
-            "(Hintergrund 13, Sprites 12); 224 Zeilen ohne den Rand, den NTSC-Fernseher oft "
-            "abschneiden." + kachel_de,
+            "SMPTE 170M; ohne Farbbetonung und Phasenverzerrung. Hintergrund: Jeder Bereich "
+            "von 16 × 16 Pixeln wählt eine von 4 Unterpaletten mit je 3 Farben, dazu die "
+            "gemeinsame Hintergrundfarbe – 13 Farben (NESdev „PPU attribute tables“, „PPU "
+            "palettes“). Die 12 Farben der Sprites sind nicht nachgebildet; 224 Zeilen ohne "
+            "den Rand, den NTSC-Fernseher oft abschneiden.",
             "2C02 palette (NTSC) from lidnariq's voltages (NESdev “NTSC video”), hues as "
             "square waves, normalised between blanking level and $20, YUV per SMPTE 170M; "
-            "without emphasis and phase distortion. 25 colours at once (background 13, "
-            "sprites 12); 224 lines without the border NTSC TVs often cut off." + kachel_en,
+            "without emphasis and phase distortion. Background: each area of 16 × 16 pixels "
+            "picks one of 4 subpalettes of 3 colours each, plus the shared backdrop colour – "
+            "13 colours (NESdev “PPU attribute tables”, “PPU palettes”). The 12 sprite "
+            "colours are not modelled; 224 lines without the border NTSC TVs often cut off.",
+            kacheln=Kacheln(16, 16, 4, 4, 1),
         ),
         bits_profil(
             "master-system",
             "Sega Master System",
             (2, 2, 2),
             ((256, 192, 32),),
-            stufen_de.format(2)
-            + " Zwei Paletten mit je 16 Farben (SMS Power, %00BBGGRR)."
-            + kachel_de,
-            stufen_en.format(2)
-            + " Two palettes of 16 colours each (SMS Power, %00BBGGRR)."
-            + kachel_en,
+            stufen_de.format(2) + " Jede Kachel von 8 × 8 Pixeln wählt eine von zwei Paletten "
+            "mit je 16 Farben (SMS Power „Tilemap“, %00BBGGRR); dass Farbe 0 im Hintergrund "
+            "sichtbar bleibt, ist abgeleitet.",
+            stufen_en.format(2) + " Each tile of 8 × 8 pixels picks one of two palettes of 16 "
+            "colours each (SMS Power “Tilemap”, %00BBGGRR); that colour 0 stays visible in "
+            "the background is inferred.",
+            kacheln=Kacheln(8, 8, 2, 16),
         ),
         bits_profil(
             "game-gear",
             "Sega Game Gear",
             (4, 4, 4),
             ((160, 144, 32),),
-            stufen_de.format(4) + " Zwei Paletten mit je 16 Farben." + lcd_de + kachel_de,
-            stufen_en.format(4) + " Two palettes of 16 colours each." + lcd_en + kachel_en,
+            stufen_de.format(4) + " Jede Kachel von 8 × 8 Pixeln wählt eine von zwei Paletten "
+            "mit je 16 Farben, wie beim Master System." + lcd_de,
+            stufen_en.format(4) + " Each tile of 8 × 8 pixels picks one of two palettes of 16 "
+            "colours each, as on the Master System." + lcd_en,
             form=(1, 1),
+            kacheln=Kacheln(8, 8, 2, 16),
         ),
         raum_profil(
             "mega-drive",
@@ -2608,50 +2771,91 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             md_raum,
             ((320, 224, 61), (320, 240, 61), (256, 224, 61)),
             "Stufen je Kanal gemessen von TmEE (Spritesmind „MD VDP color levels“, 2015): "
-            "0 52 87 116 144 172 206 255. 61 Farben gleichzeitig (4 Paletten × 15 und "
-            "Hintergrund); 240 Zeilen PAL, 256 breit im H32-Modus (Sega Retro). "
-            "Shadow/Highlight: jede Farbe zusätzlich abgedunkelt (0 29 52 70 87 101 116 130) "
-            "und aufgehellt (130 144 158 172 187 206 228 255), ebenfalls nach TmEE." + kachel_de,
+            "0 52 87 116 144 172 206 255. Jede Kachel von 8 × 8 Pixeln wählt eine von 4 "
+            "Paletten mit 15 Farben, dazu die gemeinsame Hintergrundfarbe – 61 Farben "
+            "(rasterscroll „Mega Drive VDP“); 240 Zeilen PAL, 256 breit im H32-Modus (Sega "
+            "Retro). Shadow/Highlight: jede Farbe zusätzlich abgedunkelt (0 29 52 70 87 101 "
+            "116 130) und aufgehellt (130 144 158 172 187 206 228 255), ebenfalls nach TmEE; "
+            "eine Kachel zeigt nur die Stufen ihrer eigenen Palette.",
             "Steps per channel measured by TmEE (Spritesmind “MD VDP color levels”, 2015): "
-            "0 52 87 116 144 172 206 255. 61 colours at once (4 palettes × 15 plus "
-            "background); 240 lines PAL, 256 wide in H32 mode (Sega Retro). "
-            "Shadow/highlight: every colour also darkened (0 29 52 70 87 101 116 130) "
-            "and brightened (130 144 158 172 187 206 228 255), also after TmEE." + kachel_en,
+            "0 52 87 116 144 172 206 255. Each tile of 8 × 8 pixels picks one of 4 palettes "
+            "of 15 colours, plus the shared backdrop colour – 61 colours (rasterscroll “Mega "
+            "Drive VDP”); 240 lines PAL, 256 wide in H32 mode (Sega Retro). "
+            "Shadow/highlight: every colour also darkened (0 29 52 70 87 101 116 130) and "
+            "brightened (130 144 158 172 187 206 228 255), also after TmEE; a tile shows only "
+            "the steps of its own palette.",
             extra=md_sh,
+            kacheln=md_kacheln,
         ),
-        bits_profil(
+        Profil(
             "snes",
             "Super Nintendo",
-            (5, 5, 5),
-            ((256, 224, 256), (256, 239, 256)),
-            stufen_de.format(5)
-            + " 256 Einträge im CGRAM; 224 Zeilen NTSC, 239 Zeilen PAL."
-            + kachel_de,
-            stufen_en.format(5) + " 256 CGRAM entries; 224 lines NTSC, 239 lines PAL." + kachel_en,
+            "Super Nintendo",
+            stufen_de.format(5) + " 256 Farben: Modus 3, jede Kachel frei aus dem CGRAM. "
+            "Modus 1 (Ebene 1): jede Kachel von 8 × 8 Pixeln wählt eine von 8 Paletten mit 15 "
+            "Farben, dazu die gemeinsame Hintergrundfarbe – 121 Farben (fullsnes). 224 Zeilen "
+            "NTSC, 239 Zeilen PAL.",
+            stufen_en.format(5) + " 256 colours: mode 3, every tile free from CGRAM. Mode 1 "
+            "(layer 1): each tile of 8 × 8 pixels picks one of 8 palettes of 15 colours, plus "
+            "the shared backdrop colour – 121 colours (fullsnes). 224 lines NTSC, 239 lines "
+            "PAL.",
+            bits_modi((5, 5, 5), ((256, 224, 256), (256, 239, 256)))
+            + bits_modi(
+                (5, 5, 5),
+                ((256, 224, 121), (256, 239, 121)),
+                kacheln=Kacheln(8, 8, 8, 16, 1),
+                vor=("Modus 1, ", "mode 1, "),
+            ),
         ),
         bits_profil(
             "game-boy-color",
             "Game Boy Color",
             (5, 5, 5),
-            ((160, 144, 56),),
-            stufen_de.format(5) + " 56 Farben gleichzeitig (8 Hintergrund- und 8 "
-            "Sprite-Paletten mit 4 bzw. 3 Farben); ohne Farbkorrektur des Bildschirms."
-            + lcd_de
-            + kachel_de,
-            stufen_en.format(5) + " 56 colours at once (8 background and 8 sprite palettes "
-            "with 4 and 3 colours); without the screen's colour correction." + lcd_en + kachel_en,
+            ((160, 144, 32),),
+            stufen_de.format(5) + " Hintergrund: Jede Kachel von 8 × 8 Pixeln wählt eine von 8 "
+            "Paletten mit je 4 Farben – 32 Farben (Pan Docs „Palettes“, „VRAM Tile Maps“); "
+            "dass Farbe 0 sichtbar bleibt, ist abgeleitet. Die Sprite-Paletten sind nicht "
+            "nachgebildet; ohne Farbkorrektur des Bildschirms." + lcd_de,
+            stufen_en.format(5) + " Background: each tile of 8 × 8 pixels picks one of 8 "
+            "palettes of 4 colours each – 32 colours (Pan Docs “Palettes”, “VRAM Tile Maps”); "
+            "that colour 0 stays visible is inferred. The sprite palettes are not modelled; "
+            "without the screen's colour correction." + lcd_en,
             form=(1, 1),
+            kacheln=Kacheln(8, 8, 8, 4),
         ),
-        bits_profil(
+        Profil(
             "game-boy-advance",
             "Game Boy Advance",
-            (5, 5, 5),
-            ((240, 160, 256),),
-            stufen_de.format(5) + " Modus 4 mit 256 Farben; ohne Farbkorrektur des "
-            "Bildschirms." + lcd_de,
-            stufen_en.format(5) + " mode 4 with 256 colours; without the screen's colour "
-            "correction." + lcd_en,
-            form=(1, 1),
+            "Game Boy Advance",
+            stufen_de.format(5) + " Modus 4 mit 256 Farben. Kachelmodus mit 4 Bit: jede Kachel "
+            "von 8 × 8 Pixeln wählt eine von 16 Paletten mit 15 Farben, dazu die gemeinsame "
+            "Hintergrundfarbe – 241 Farben (GBATEK). Ohne Farbkorrektur des Bildschirms." + lcd_de,
+            stufen_en.format(5) + " Mode 4 with 256 colours. 4-bit tile mode: each tile of "
+            "8 × 8 pixels picks one of 16 palettes of 15 colours, plus the shared backdrop "
+            "colour – 241 colours (GBATEK). Without the screen's colour correction." + lcd_en,
+            bits_modi((5, 5, 5), ((240, 160, 256),), form=(1, 1))
+            + bits_modi(
+                (5, 5, 5),
+                ((240, 160, 241),),
+                form=(1, 1),
+                kacheln=Kacheln(8, 8, 16, 16, 1),
+                vor=("Kacheln 4 Bit, ", "4-bit tiles, "),
+            ),
+        ),
+        bits_profil(
+            "pc-engine",
+            "NEC PC Engine / TurboGrafx-16",
+            (3, 3, 3),
+            ((256, 224, 241), (512, 240, 241)),
+            stufen_de.format(3) + " 9-Bit-Farben (GGRRRBBB); die Ausgangspegel sind nicht "
+            "gemessen. Jede Kachel von 8 × 8 Pixeln wählt eine von 16 Hintergrundpaletten mit "
+            "16 Farben (ChibiAkumas „PC Engine“); Farbe 0 als gemeinsamer Hintergrund ist "
+            "abgeleitet. 256 × 224 bis 512 × 240 Pixel (HuC6270).",
+            stufen_en.format(3) + " 9-bit colours (GGRRRBBB); the output levels are not "
+            "measured. Each tile of 8 × 8 pixels picks one of 16 background palettes of 16 "
+            "colours (ChibiAkumas “PC Engine”); colour 0 as shared backdrop is inferred. "
+            "256 × 224 to 512 × 240 pixels (HuC6270).",
+            kacheln=Kacheln(8, 8, 16, 16, 1),
         ),
         bits_profil(
             "neo-geo",
@@ -2741,9 +2945,10 @@ def _name(
 
 _MODUS_SCHLUESSEL = {
     "name", "breite", "hoehe", "pixelform", "palette", "farbraum", "bits", "gleichzeitig",
-    "zellen",
+    "zellen", "kacheln",
 }  # fmt: skip
 _ZELLEN_SCHLUESSEL = {"breite", "hoehe", "farben", "gemeinsam", "gruppen"}
+_KACHELN_SCHLUESSEL = {"breite", "hoehe", "unterpaletten", "farben", "gemeinsam"}
 _PROFIL_SCHLUESSEL = {"format", "name", "herkunft", "modi"}
 
 
@@ -2777,7 +2982,11 @@ def _modus_aus_json(daten: object, nummer: int) -> Modus:
         farbraum = _farbliste(daten["farbraum"])
     if "bits" in daten:
         bits = _ganze_zahlen(daten["bits"], 3, "bits")
+    kacheln = _kacheln_aus_json(daten["kacheln"], nummer) if "kacheln" in daten else None
     gleichzeitig = daten.get("gleichzeitig")
+    if palette is None and gleichzeitig is None and kacheln is not None:
+        # Die Kachelregel bestimmt die Zahl; Modus prüft sie bei Angabe nach.
+        gleichzeitig = kacheln.gesamt
     if palette is None:
         gleichzeitig = _zahl(gleichzeitig, "gleichzeitig")
     elif "gleichzeitig" in daten:
@@ -2797,6 +3006,26 @@ def _modus_aus_json(daten: object, nummer: int) -> Modus:
         bits,
         gleichzeitig or 0,
         zellen=zellen,
+        kacheln=kacheln,
+    )
+
+
+def _kacheln_aus_json(daten: object, nummer: int) -> Kacheln:
+    if not isinstance(daten, dict):
+        raise _Datenfehler(
+            f"kacheln ist kein Objekt (Modus {nummer})",
+            f"kacheln is not an object (mode {nummer})",
+        )
+    _schluessel_pruefen(
+        daten, _KACHELN_SCHLUESSEL, f"kacheln von Modus {nummer}", f"kacheln of mode {nummer}"
+    )
+    # Die Grenzen prüft kacheln_pruefen beim Bau des Modus.
+    return Kacheln(
+        _zahl(daten.get("breite"), "kacheln.breite"),
+        _zahl(daten.get("hoehe"), "kacheln.hoehe"),
+        _zahl(daten.get("unterpaletten"), "kacheln.unterpaletten"),
+        _zahl(daten.get("farben"), "kacheln.farben"),
+        _zahl(daten.get("gemeinsam", 0), "kacheln.gemeinsam"),
     )
 
 
@@ -2947,6 +3176,8 @@ def profil_als_daten(profil: Profil) -> dict:
             eintrag["gleichzeitig"] = modus.gleichzeitig
         if modus.zellen is not None:
             eintrag["zellen"] = zellen_als_daten(modus.zellen)
+        if modus.kacheln is not None:
+            eintrag["kacheln"] = kacheln_als_daten(modus.kacheln)
         modi.append(eintrag)
     daten: dict = {"format": PROFIL_FORMAT, "name": _name_als_daten(profil.name, profil.name_en)}
     if (profil.herkunft, profil.herkunft_en) != ("–", "–"):
@@ -2965,12 +3196,25 @@ def zellen_als_daten(zellen: Zellen) -> dict:
     return daten
 
 
+def kacheln_als_daten(kacheln: Kacheln) -> dict:
+    """Die Kachelregel im Format einer Profildatei; Vorgaben fallen weg."""
+    daten: dict = {
+        "breite": kacheln.breite,
+        "hoehe": kacheln.hoehe,
+        "unterpaletten": kacheln.unterpaletten,
+        "farben": kacheln.farben,
+    }
+    if kacheln.gemeinsam:
+        daten["gemeinsam"] = kacheln.gemeinsam
+    return daten
+
+
 def ohne_ableitungen(profil: Profil) -> Profil:
     """Dasselbe Profil ohne abgeleitete Farben, etwa als Vorlage für ein eigenes."""
     modi = tuple(
         Modus(
             m.name, m.name_en, m.breite, m.hoehe, m.pixelform, m.palette, m.farbraum, m.bits,
-            m.gleichzeitig, zellen=m.zellen,
+            m.gleichzeitig, zellen=m.zellen, kacheln=m.kacheln,
         )
         for m in profil.modi
     )  # fmt: skip
@@ -3088,6 +3332,265 @@ def modus_palette(bild: np.ndarray, modus: Modus, seed: int = 0, frei: int = 0) 
 def _mit_ableitungen(grund: np.ndarray, modus: Modus) -> np.ndarray:
     """Grundfarben samt allen Farben, die die Hardware daraus ableitet."""
     return np.unique(np.vstack([grund, *(t[grund] for t in modus.ableitungen)]), axis=0)
+
+
+def _kachel_nummern(h: int, w: int, kacheln: Kacheln) -> tuple[np.ndarray, int]:
+    """Nummer der Kachel je Pixel (H × W) und Zahl der Kacheln."""
+    nx = -(-w // kacheln.breite)
+    ny = -(-h // kacheln.hoehe)
+    ys = np.arange(h) // kacheln.hoehe
+    xs = np.arange(w) // kacheln.breite
+    return ys[:, None] * nx + xs[None, :], ny * nx
+
+
+def _kachel_kosten(
+    lab: np.ndarray, gewicht: np.ndarray, nummer: np.ndarray, zahl: int, saetze: list
+) -> np.ndarray:
+    """Je Kachel und Farbsatz (OKLab) die gewichtete Summe der quadrierten Abstände
+    jedes Pixels zur nächsten Farbe des Satzes (Kacheln × Sätze)."""
+    kosten = np.empty((zahl, len(saetze)))
+    quadrate = (lab**2).sum(1)
+    for j, satz in enumerate(saetze):
+        naechste = _abstand_zum_satz(lab, satz, quadrate)
+        kosten[:, j] = np.bincount(nummer, weights=naechste * gewicht, minlength=zahl)
+    return kosten
+
+
+def _abstand_zum_satz(
+    lab: np.ndarray, satz: np.ndarray, quadrate: np.ndarray | None = None
+) -> np.ndarray:
+    """Je Punkt der quadrierte OKLab-Abstand zur nächsten Farbe des Satzes.
+
+    Gerechnet in Streifen, damit eigene Profile mit großen Bildern den Speicher
+    nicht sprengen."""
+    lab = np.asarray(lab, np.float32)
+    satz = np.asarray(satz, np.float32)
+    if quadrate is None:
+        quadrate = (lab**2).sum(1)
+    laengen = (satz**2).sum(1)
+    naechste = np.empty(len(lab), np.float32)
+    schritt = max(1, _STREIFEN_PIXEL // max(1, len(satz)))
+    for anfang in range(0, len(lab), schritt):
+        teil = slice(anfang, anfang + schritt)
+        naechste[teil] = (quadrate[teil, None] - 2 * lab[teil] @ satz.T + laengen).min(1)
+    return np.maximum(naechste, 0.0, out=naechste)
+
+
+def _gewichtete_farben(rgb: np.ndarray, gewicht: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    farben, inverse = _rgb_eindeutig(rgb)
+    return farben, np.bincount(inverse, weights=gewicht, minlength=len(farben))
+
+
+def _auffuellen(farben: np.ndarray, laenge: int) -> np.ndarray:
+    """Genau ``laenge`` Zeilen; fehlende wiederholen die letzte Farbe."""
+    return np.vstack([farben, np.repeat(farben[-1:], laenge - len(farben), 0)])[:laenge]
+
+
+def kacheln_waehlen(
+    bild: np.ndarray,
+    modus: Modus,
+    seed: int = 0,
+    umriss: Sequence[int] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Palette und Unterpaletten für einen Modus mit Kachelregel.
+
+    Liefert die Palette (nach Helligkeit) und je Unterpalette die Palettennummern
+    (Unterpaletten × ``farben`` · (1 + Ableitungen)): erst die gemeinsamen, dann die
+    eigenen Farben, danach ihre abgeleiteten. ``umriss`` (schon darstellbar) wird die
+    gemeinsame Farbe oder, ohne gemeinsame, eine Farbe jeder Unterpalette. Gleiche
+    Eingabe und gleicher ``seed`` ergeben immer dasselbe Ergebnis.
+    """
+    _pruefe_bild(bild)
+    kacheln = modus.kacheln
+    if kacheln is None:
+        raise PixelkornFehler("Der Modus hat keine Kachelregel.", "The mode has no tile rule.")
+    h, w = bild.shape[:2]
+    sichtbar = bild[..., 3] > 0
+    if not sichtbar.any():
+        raise PixelkornFehler(
+            "Das Bild hat keine sichtbaren Pixel.", "The image has no visible pixels."
+        )
+    rgb = bild[..., :3][sichtbar]
+    farben, inverse = _rgb_eindeutig(rgb)
+    lab = srgb_zu_oklab(farben).astype(np.float32)[inverse]
+    gewicht = (bild[..., 3][sichtbar] / 255.0).astype(np.float32)
+    nummern, zahl = _kachel_nummern(h, w, kacheln)
+    nummer = nummern[sichtbar]
+
+    fest_gemeinsam = np.zeros((0, 3), np.uint8)
+    fest_je_satz = np.zeros((0, 3), np.uint8)
+    if umriss is not None:
+        farbe = np.asarray(umriss, np.uint8).reshape(1, 3)
+        if kacheln.gemeinsam:
+            fest_gemeinsam = farbe
+        else:
+            fest_je_satz = farbe
+    platz = kacheln.farben - kacheln.gemeinsam - len(fest_je_satz)
+    if platz < 1:
+        raise PixelkornFehler(
+            f"Jede Unterpalette hat nur {kacheln.farben} Farbe(n) – zu wenig für den Umriss.",
+            f"Each subpalette has only {kacheln.farben} colour(s) – too few for the outline.",
+        )
+    rng = np.random.default_rng(seed)
+
+    # Startgruppen: Kacheln mit ähnlicher mittlerer Farbe teilen eine Unterpalette.
+    masse = np.bincount(nummer, weights=gewicht, minlength=zahl)
+    mittel = np.stack(
+        [np.bincount(nummer, weights=lab[:, c] * gewicht, minlength=zahl) for c in range(3)], 1
+    )
+    belegt = np.flatnonzero(masse > 0)
+    mittel = mittel[belegt] / masse[belegt, None]
+    einzig, zuordnung = np.unique(np.round(mittel, 6), axis=0, return_inverse=True)
+    gruppe = np.zeros(zahl, np.intp)
+    if len(einzig) <= kacheln.unterpaletten:
+        gruppe[belegt] = zuordnung.ravel()
+    else:
+        einzig_masse = np.bincount(zuordnung.ravel(), weights=masse[belegt])
+        zentren = _kmeans_plusplus(einzig, einzig_masse, kacheln.unterpaletten, rng)
+        zentren = _kmeans_schleife(einzig, einzig_masse, zentren, 50)
+        gruppe[belegt] = _abstand2(mittel, zentren).argmin(1)
+
+    # Kandidaten für die gemeinsamen Farben: eine grobe Palette des ganzen Bildes.
+    kandidaten = np.zeros((0, 3), np.uint8)
+    offen = kacheln.gemeinsam - len(fest_gemeinsam)
+    if offen:
+        anzahl = min(max(_KACHEL_KANDIDATEN, 2 * kacheln.gemeinsam), kacheln.gesamt)
+        grob = kmeans_palette(bild, anzahl, seed, 10)
+        kandidaten = np.unique(farben_einrasten(grob, modus), axis=0)
+    kand_lab = srgb_zu_oklab(kandidaten).astype(np.float32)
+
+    def abgeleitet(grund: np.ndarray) -> np.ndarray:
+        return _mit_ableitungen(grund, modus) if modus.ableitungen else grund
+
+    def gemeinsame_waehlen(rest: np.ndarray, vorher: np.ndarray) -> np.ndarray:
+        """Gierig die gemeinsamen Farben, die den Fehler am stärksten senken; bei
+        Gleichstand bleiben die bisherigen (``vorher``), damit die Runden zur Ruhe kommen."""
+        gewaehlt = list(fest_gemeinsam)
+        for farbe in gewaehlt:
+            rest = np.minimum(rest, ((lab - srgb_zu_oklab(farbe).astype(np.float32)) ** 2).sum(1))
+        liste = np.vstack([vorher, kandidaten])
+        liste_lab = np.vstack([srgb_zu_oklab(vorher).astype(np.float32), kand_lab])
+        for _ in range(offen):
+            bester, beste_summe, bester_rest = None, np.inf, rest
+            schon = {tuple(f) for f in gewaehlt}
+            for i, k in enumerate(liste_lab):
+                if tuple(liste[i]) in schon:
+                    continue
+                neu = np.minimum(rest, ((lab - k) ** 2).sum(1))
+                summe = float((neu * gewicht).sum())
+                if summe < beste_summe:
+                    bester, beste_summe, bester_rest = i, summe, neu
+            if bester is None:
+                # Das Bild hat weniger Farben als gemeinsame Plätze; alle sind schon gewählt.
+                gewaehlt.append(gewaehlt[-1])
+                continue
+            gewaehlt.append(liste[bester])
+            rest = bester_rest
+        return np.array(gewaehlt, np.uint8).reshape(-1, 3)
+
+    keine = np.zeros((0, 3), np.uint8)
+    gemeinsam = gemeinsame_waehlen(np.full(len(lab), np.inf, np.float32), keine)
+    eigene: list[np.ndarray | None] = [None] * kacheln.unterpaletten
+    starts: list[np.ndarray | None] = [None] * kacheln.unterpaletten
+    for _ in range(_KACHEL_RUNDEN):
+        fest = np.vstack([gemeinsam, fest_je_satz])
+        fest_lab = srgb_zu_oklab(fest)
+        for s in range(kacheln.unterpaletten):
+            maske = gruppe[nummer] == s
+            if not maske.any():
+                eigene[s] = None
+                continue
+            punkte_rgb, punkte_gewicht = _gewichtete_farben(rgb[maske], gewicht[maske])
+            if len(punkte_rgb) <= platz:
+                eigene[s] = np.unique(farben_einrasten(punkte_rgb, modus), axis=0)
+                continue
+            punkte = srgb_zu_oklab(punkte_rgb)
+            start = starts[s]
+            if start is None:
+                start = _kmeans_plusplus(punkte, punkte_gewicht, platz, rng)
+            zentren = _kmeans_schleife(
+                punkte, punkte_gewicht, np.vstack([fest_lab, start]), _KACHEL_KMEANS, len(fest)
+            )
+            starts[s] = zentren[len(fest) :]
+            eigene[s] = np.unique(farben_einrasten(oklab_zu_srgb(starts[s]), modus), axis=0)
+        erste = next(e for e in eigene if e is not None)
+        eigene = [erste if e is None else e for e in eigene]
+        saetze = [abgeleitet(np.vstack([fest, e])) for e in eigene]
+        if offen:
+            # Fehler jedes Pixels ohne die gemeinsamen Farben, mit der Unterpalette seiner Kachel.
+            rest = np.full(len(lab), np.inf, np.float32)
+            for s, e in enumerate(eigene):
+                maske = gruppe[nummer] == s
+                if maske.any():
+                    teil = abgeleitet(np.vstack([fest_je_satz, e]))
+                    rest[maske] = _abstand_zum_satz(lab[maske], srgb_zu_oklab(teil))
+            gemeinsam = gemeinsame_waehlen(rest, gemeinsam[len(fest_gemeinsam) :])
+            saetze = [abgeleitet(np.vstack([gemeinsam, fest_je_satz, e])) for e in eigene]
+        kosten = _kachel_kosten(lab, gewicht, nummer, zahl, [srgb_zu_oklab(x) for x in saetze])
+        neu = kosten.argmin(1)
+        neu[masse == 0] = 0
+        # Eine Unterpalette ohne Kacheln übernimmt die am schlechtesten getroffene Kachel,
+        # statt ungenutzt zu bleiben.
+        fehler = kosten[np.arange(zahl), neu]
+        frei = np.setdiff1d(np.arange(kacheln.unterpaletten), neu[masse > 0])
+        for s, kachel in zip(frei, np.argsort(-fehler, kind="stable"), strict=False):
+            if fehler[kachel] <= 0:
+                break
+            neu[kachel] = s
+        if (neu == gruppe).all():
+            break
+        gruppe = neu
+
+    grund = [_auffuellen(np.vstack([gemeinsam, fest_je_satz, e]), kacheln.farben) for e in eigene]
+    voll = [np.vstack([g, *(t[g] for t in modus.ableitungen)]) for g in grund]
+    palette = _nach_helligkeit(np.unique(np.vstack(voll), axis=0))
+    schluessel = _gepackt(palette)
+    ordnung = np.argsort(schluessel)
+    unterpaletten = np.array(
+        [ordnung[np.searchsorted(schluessel[ordnung], _gepackt(v))] for v in voll], np.intp
+    )
+    return palette, unterpaletten
+
+
+def _gepackt(farben: np.ndarray) -> np.ndarray:
+    b = farben.astype(np.uint32)
+    return (b[:, 0] << 16) | (b[:, 1] << 8) | b[:, 2]
+
+
+def kacheln_farben(
+    bild: np.ndarray, palette: np.ndarray, unterpaletten: np.ndarray, kacheln: Kacheln
+) -> np.ndarray:
+    """Je Pixel die Palettennummern der Unterpalette seiner Kachel (H × W × Farben).
+
+    Jede Kachel nimmt die Unterpalette mit der kleinsten Summe der quadrierten
+    OKLab-Abstände; durchsichtige Pixel zählen nicht.
+    """
+    _pruefe_bild(bild)
+    _pruefe_palette(palette)
+    if (
+        not isinstance(unterpaletten, np.ndarray)
+        or unterpaletten.ndim != 2
+        or not len(unterpaletten)
+        or not unterpaletten.shape[1]
+        or not np.issubdtype(unterpaletten.dtype, np.integer)
+        or unterpaletten.min() < 0
+        or unterpaletten.max() >= len(palette)
+    ):
+        raise PixelkornFehler(
+            "Die Unterpaletten passen nicht zur Palette.",
+            "The subpalettes do not match the palette.",
+        )
+    h, w = bild.shape[:2]
+    nummern, zahl = _kachel_nummern(h, w, kacheln)
+    sichtbar = bild[..., 3] > 0
+    farben, inverse = _rgb_eindeutig(bild[..., :3][sichtbar])
+    lab = srgb_zu_oklab(farben).astype(np.float32)[inverse]
+    gewicht = (bild[..., 3][sichtbar] / 255.0).astype(np.float32)
+    pal_lab = srgb_zu_oklab(palette)
+    kosten = _kachel_kosten(
+        lab, gewicht, nummern[sichtbar], zahl, [pal_lab[u] for u in unterpaletten]
+    )
+    return unterpaletten[kosten.argmin(1)][nummern]
 
 
 def bildschirm_faktoren(pixelform: tuple[int, int], skalieren: int) -> tuple[int, int]:
@@ -3243,13 +3746,21 @@ def verarbeiten(
             "The result has no visible pixels – lower the transparency threshold?",
         )
     umrissfarbe = e.umriss_farbe
+    kacheln = e.modus.kacheln if e.modus is not None else None
+    # Ein erweiterter Umriss setzt später 1 px Rand an; Kachelwahl und Dithering rechnen
+    # gleich im Raster des fertigen Bildes, sonst lägen die Kachelgrenzen 1 px daneben.
+    rand = 1 if umrissfarbe is not None and e.umriss_erweitern else 0
+    gepolstert = np.pad(klein, ((rand, rand), (rand, rand), (0, 0))) if kacheln else klein
     if e.modus is not None:
         if umrissfarbe is not None:
             # Auch der Umriss nimmt eine Farbe, die der Modus zeigen kann, und
             # belegt einen der gleichzeitigen Plätze.
             umrissfarbe = tuple(farben_einrasten(np.array([umrissfarbe], np.uint8), e.modus)[0])
-        frei = 1 if umrissfarbe is not None and e.modus.palette is None else 0
-        palette = modus_palette(klein, e.modus, e.seed, frei)
+        if kacheln is not None:
+            palette, unterpaletten = kacheln_waehlen(gepolstert, e.modus, e.seed, umrissfarbe)
+        else:
+            frei = 1 if umrissfarbe is not None and e.modus.palette is None else 0
+            palette = modus_palette(klein, e.modus, e.seed, frei)
     elif e.palette is not None:
         palette = e.palette
     else:
@@ -3257,6 +3768,10 @@ def verarbeiten(
     zellen = e.modus.zellen if e.modus is not None else None
     if zellen is not None:
         klein = zellen_anwenden(klein, palette, zellen, e.dithering, e.dither_staerke)
+    elif kacheln is not None:
+        erlaubt = kacheln_farben(gepolstert, palette, unterpaletten, kacheln)
+        erlaubt = erlaubt[rand : rand + klein.shape[0], rand : rand + klein.shape[1]]
+        klein = dithern(klein, palette, e.dithering, e.dither_staerke, erlaubt)
     else:
         klein = dithern(klein, palette, e.dithering, e.dither_staerke)
     if e.einzelpixel:
@@ -3270,6 +3785,10 @@ def verarbeiten(
         # Filter und Umriss setzen Farben ohne Blick auf die Zellen; ein zweiter Durchgang
         # stellt die Grenze wieder her und lässt Zellen, die sie einhalten, unverändert.
         klein = zellen_anwenden(klein, palette, zellen)
+    if kacheln is not None and (e.einzelpixel or umrissfarbe is not None):
+        # Wie bei den Zellen: Jede Kachel bekommt wieder genau eine Unterpalette.
+        erlaubt = kacheln_farben(klein, palette, unterpaletten, kacheln)
+        klein = dithern(klein, palette, "aus", 1.0, erlaubt)
     return klein, palette
 
 
@@ -3344,7 +3863,8 @@ class _ProfileZeigen(argparse.Action):
         for profil in EINGEBAUTE_PROFILE:
             print(f"{profil.kennung}  {profil.name}")
             for nummer, modus in enumerate(profil.modi, 1):
-                regel = f"  ({modus.zellen.beschreibung()})" if modus.zellen else ""
+                regel_objekt = modus.zellen or modus.kacheln
+                regel = f"  ({regel_objekt.beschreibung()})" if regel_objekt else ""
                 print(f"    {profil.kennung}:{nummer}  {modus.name}{regel}")
         parser.exit()
 

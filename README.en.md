@@ -19,8 +19,8 @@
   from a `.gpl`, `.hex`, `.pal` or `.ase` file (up to 256 colours).
 - **Dithering**: mix in-between shades from patterns of the palette colours – ordered after
   Bayer (2 × 2, 4 × 4, 8 × 8) or scattered after Floyd-Steinberg or Atkinson, adjustable strength.
-- **System profiles**: resolution, pixel shape and colours of 25 systems from the 1980s and
-  1990s, such as CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive and SNES – optionally
+- **System profiles**: resolution, pixel shape and colours of 26 systems from the 1980s and
+  1990s, such as CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive, PC Engine and SNES – optionally
   saved in the system pixel shape with non-square pixels; custom profiles as a JSON file (see
   [docs/profile.en.md](docs/profile.en.md)).
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
@@ -29,8 +29,10 @@
 - **Window and command line**: a window with a preview of source and result, plus a command
   line for single images and batches.
 
-Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A). Planned are,
-among other things, subpalettes per tile as on the NES (see [docs/konzept.md](docs/konzept.md), in German).
+Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A) and subpalettes
+per tile (NES, Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color and
+Advance). Planned are, among other things, special cases such as HAM on the Amiga (see
+[docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 

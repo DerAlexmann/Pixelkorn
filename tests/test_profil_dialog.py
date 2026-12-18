@@ -403,3 +403,43 @@ def test_zellregel_passt_nicht_mehr_zur_farbliste(ui):
     profil, fehler = ui.entwurf_pruefen(entwurf, "c64")
     assert profil is None
     assert "1 to 1" in str(fehler.englisch) or "1 bis 1" in str(fehler)
+
+
+def test_kachelregel_der_vorlage_steht_in_den_feldern(ui):
+    md = ui.entwurf_aus_profil(pk.profil_finden("mega-drive")[0], "de").modi[0]
+    felder = (md.kacheln_an, md.kachel_b, md.kachel_h, md.kachel_unter, md.kachel_farben)
+    assert felder + (md.kachel_gemeinsam,) == (True, "8", "8", "4", "16", "1")
+    assert ui.kachel_gesamt(md) == 61
+    ohne = ui.entwurf_aus_profil(pk.profil_finden("atari-st")[0], "de").modi[0]
+    assert not ohne.kacheln_an
+
+
+def test_kachelregel_bestimmt_gleichzeitig_im_entwurf(ui):
+    modus = ui.ModusEntwurf(art="bits", gleichzeitig="99", kacheln_an=True, kachel_unter="2",
+                            kachel_farben="8", kachel_gemeinsam="0")  # fmt: skip
+    entwurf = ui.ProfilEntwurf(name="Kacheln", modi=[modus])
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert fehler is None
+    assert profil.modi[0].kacheln == pk.Kacheln(8, 8, 2, 8)
+    assert profil.modi[0].gleichzeitig == 16
+    daten = ui.entwurf_als_daten(entwurf)["modi"][0]
+    assert "gleichzeitig" not in daten and "gemeinsam" not in daten["kacheln"]
+    # Mit fester Palette gilt die Kachelregel nicht.
+    modus.art = "palette"
+    assert "kacheln" not in ui.entwurf_als_daten(entwurf)["modi"][0]
+
+
+@pytest.mark.parametrize(
+    ("feld", "name"),
+    [("kachel_b", "Kachel"), ("kachel_unter", "Unterpaletten"),
+     ("kachel_farben", "Farben je Unterpalette"), ("kachel_gemeinsam", "davon für alle gemeinsam")],
+)  # fmt: skip
+def test_kachelfelder_brauchen_ganze_zahlen(ui, feld, name):
+    modus = ui.ModusEntwurf(art="bits", kacheln_an=True, **{feld: "x"})
+    entwurf = ui.ProfilEntwurf(name="Kacheln", modi=[modus])
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert profil is None
+    assert str(fehler) == f"Modus 1: „{name}“ braucht eine ganze Zahl."
+    assert ui.kachel_gesamt(modus) == (61 if feld == "kachel_b" else None)
+    modus.kacheln_an = False
+    assert ui.entwurf_pruefen(entwurf)[1] is None

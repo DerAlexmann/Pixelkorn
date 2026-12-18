@@ -20,8 +20,8 @@
   Palette aus einer `.gpl`-, `.hex`-, `.pal`- oder `.ase`-Datei (bis 256 Farben).
 - **Dithering**: Zwischentöne aus Mustern der Palettenfarben mischen – geordnet nach Bayer
   (2 × 2, 4 × 4, 8 × 8) oder gestreut nach Floyd-Steinberg oder Atkinson, Stärke regelbar.
-- **Systemprofile**: Auflösung, Pixelform und Farben von 25 Systemen der 80er und 90er Jahre,
-  etwa CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive und SNES – auf Wunsch
+- **Systemprofile**: Auflösung, Pixelform und Farben von 26 Systemen der 80er und 90er Jahre,
+  etwa CGA, EGA, VGA, Atari ST, Amiga, C64, MSX, NES, Mega Drive, PC Engine und SNES – auf Wunsch
   gespeichert in der Pixelform des Systems mit nicht quadratischen Pixeln; eigene Profile als
   JSON-Datei (siehe [docs/profile.md](docs/profile.md)).
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
@@ -31,8 +31,10 @@
 - **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
   eine Kommandozeile für einzelne Bilder und Stapel.
 
-Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) hält Pixelkorn ein. Geplant sind
-unter anderem Unterpaletten je Kachel wie beim NES (siehe [docs/konzept.md](docs/konzept.md)).
+Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) und Unterpaletten je Kachel (NES,
+Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color und Advance) hält
+Pixelkorn ein. Geplant sind unter anderem Sonderfälle wie HAM beim Amiga (siehe
+[docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
