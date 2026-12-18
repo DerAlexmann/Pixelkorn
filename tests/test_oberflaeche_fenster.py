@@ -2959,6 +2959,118 @@ def test_neues_profil_erst_gueltig_dann_gewaehlt(app, ui, monkeypatch, tmp_path)
     assert not _gesperrt(app.profil_bearbeiten_knopf)
 
 
+def _c64_multicolor(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._profil_gewaehlt(_profil_index(app, "c64"))
+    app._modus_gewaehlt(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.zellen is not None)
+
+
+def test_zellgitter_zeigt_die_zellgrenzen_des_profils(app, ui, vorlage_pfad):
+    _c64_multicolor(app, vorlage_pfad)
+    assert "Zellen 4 × 8, 4 Farben je Zelle, davon 1 für alle gemeinsam" in (
+        app.profil_label.cget("text")
+    )
+    ansicht = app.ansichten["ergebnis"]
+    _zoom(app, 1)
+    assert not ansicht.find_withtag("zellen")  # Rasterlinien aus
+    app.rasterlinien.set(True)
+    _zoom(app, 1)
+    lage = app._lage
+    zellen = ansicht.find_withtag("zellen")
+    # Ab 4 Bildschirmpixeln je Zelle: nur Zellgrenzen, kein Hinweis auf den Mindestzoom.
+    assert set(ansicht.find_withtag("raster")) == set(zellen)
+    assert app.zoom_hinweis.cget("text") == ""
+    senkrecht = sorted(
+        {ansicht.coords(i)[0] for i in zellen if ansicht.coords(i)[0] == ansicht.coords(i)[2]}
+    )
+    assert senkrecht == [lage["x"] + k for k in range(0, lage["breite"] + 1, 4)]
+    assert {ansicht.itemcget(i, "fill") for i in zellen} == set(ui.ZELL_LINIE)
+    # Mit Pixellinien liegen die Zellgrenzen obenauf.
+    _zoom(app, ui.RASTER_MIN_PX)
+    alle = ansicht.find_withtag("raster")
+    assert len(alle) > len(ansicht.find_withtag("zellen"))
+    assert "zellen" in ansicht.gettags(alle[-1])
+    # Überblendet nur rechts der Trennlinie.
+    app.ansicht.set("ueberblenden")
+    app._ansicht_anwenden()
+    _zoom(app, 1)
+    trenner = app._trenner_x()
+    linien_rechts = [ansicht.coords(i) for i in ansicht.find_withtag("zellen")]
+    assert linien_rechts and all(min(c[0], c[2]) >= trenner for c in linien_rechts)
+    # Ohne Zellregel gibt es keine Zellgrenzen.
+    app._profil_gewaehlt(0)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.zellen is None)
+    app._vorschau_zeichnen()
+    assert not ansicht.find_withtag("zellen")
+
+
+def test_zellgitter_verschwindet_wenn_zellen_zu_klein(app, vorlage_pfad, monkeypatch):
+    _c64_multicolor(app, vorlage_pfad)
+    app.rasterlinien.set(True)
+    # Unter 4 Bildschirmpixeln je Zelle lassen sich die Grenzen nicht mehr trennen.
+    app.ergebnis.zellen = pk.Zellen(2, 8, 2)
+    _zoom(app, 1)
+    assert not app.ansichten["ergebnis"].find_withtag("zellen")
+    assert app.zoom_hinweis.cget("text").startswith("Rasterlinien ab")
+
+
+def test_zellregel_im_dialog(app, ui, monkeypatch, tmp_path):
+    app._profil_gewaehlt(_profil_index(app, "c64"))
+
+    def bedienen(dialog):
+        assert dialog.zell_rahmen.winfo_manager()
+        assert dialog.vars["zellen_an"].get() == "1" and dialog.vars["zell_b"].get() == "8"
+        assert not any(_gesperrt(f) for f in dialog.zell_felder)
+        assert not dialog.zell_gruppen_label.winfo_manager()
+        dialog.vars["zellen_an"].set("0")
+        assert all(_gesperrt(f) for f in dialog.zell_felder)
+        assert not dialog.entwurf.modi[0].zellen_an
+        dialog.vars["art"].set("bits")
+        assert not dialog.zell_rahmen.winfo_manager()
+        dialog.vars["art"].set("palette")
+        dialog.vars["zellen_an"].set("1")
+        dialog.vars["zell_b"].set("x")
+        assert dialog.fehler_label.cget("text") == "Modus 1: „Zelle“ braucht eine ganze Zahl."
+        assert str(dialog.speichern_knopf.cget("state")) == "disabled"
+        dialog.vars["zell_b"].set("16")
+        # Je Modus eigene Werte: ein neuer Modus beginnt ohne Regel, der erste behält seine.
+        dialog.modus_neu()
+        assert dialog.vars["zellen_an"].get() == "0"
+        assert all(_gesperrt(f) for f in dialog.zell_felder)
+        dialog.liste.selection_clear(0, "end")
+        dialog.liste.selection_set(0)
+        dialog._liste_gewaehlt()
+        assert dialog.vars["zellen_an"].get() == "1" and dialog.vars["zell_b"].get() == "16"
+        assert dialog.entwurf.modi[0].zell_farben == "2"
+        assert not dialog.entwurf.modi[-1].zellen_an
+        dialog.speichern()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_neu()
+    assert app._aktuelles_profil().modi[0].zellen == pk.Zellen(16, 8, 2)
+    # Farbgruppen aus einer Datei zeigt der Dialog als Hinweis.
+    daten = {
+        "format": pk.PROFIL_FORMAT,
+        "name": "Gruppen",
+        "modi": [
+            {
+                "breite": 32,
+                "hoehe": 16,
+                "palette": ["#000000", "#0000C0", "#000000", "#0000FF"],
+                "zellen": {"breite": 8, "hoehe": 8, "farben": 2, "gruppen": [[0, 1], [2, 3]]},
+            }
+        ],
+    }
+    entwurf = ui.entwurf_aus_profil(pk.profil_aus_daten(daten, "gruppen"), "de")
+    dialog = ui.ProfilDialog(app, entwurf, None)
+    try:
+        assert dialog.zell_gruppen_label.winfo_manager()
+        assert dialog.zell_gruppen_label.cget("text").startswith("Die 2 Farbgruppen")
+    finally:
+        dialog.fenster.destroy()
+
+
 def test_vorlage_aus_eingebautem_profil(app, ui, monkeypatch):
     app._profil_gewaehlt(_profil_index(app, "amiga-ocs"))
     gesehen = {}

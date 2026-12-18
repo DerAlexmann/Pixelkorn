@@ -205,7 +205,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Hi-Res (8 × 8, 2) und Multicolor (4 × 8, 3 + 1 gemeinsame) nach dem Programmer's Reference
   Guide, TMS9918A Graphics II (8 × 1, 2) nach Abschnitt 2.4.2 des Datenblatts. ZX Spectrum
   offen: Die ULA des 48K liefert Y, B−Y und R−Y an den LM1889, die Pegel je Farbe sind nicht
-  veröffentlicht; als eigenes Profil mit Gruppen (normal/hell) nachbildbar.
+  veröffentlicht; als eigenes Profil mit Gruppen (normal/hell) nachbildbar. Oberfläche: Die
+  Profilkarte nennt die Regel, die Rasterlinien zeigen die Zellgrenzen schwarz-weiß (ab 4
+  Bildschirmpixeln je Zelle), der Profil-Dialog hat Felder für Zellgröße, Farben je Zelle und
+  gemeinsame Farben; Gruppen nur in der Datei.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

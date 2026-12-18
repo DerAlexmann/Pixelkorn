@@ -127,7 +127,8 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   wieder eingepasst; die Reglerwerte bleiben.
 - **Rasterlinien**: zeigen auf dem Ergebnis die Pixelgrenzen und auf dem Original das verwendete
   Raster – so siehst du, ob die Zellen die Blöcke der Vorlage treffen. Sie erscheinen ab 4-fachem
-  Zoom.
+  Zoom. Begrenzt das Systemprofil die Farben je Zelle (C64, TMS9918A), zeigt das Ergebnis
+  zusätzlich die Zellgrenzen schwarz-weiß, schon ab 4 Bildschirmpixeln je Zelle.
 - **Pipette**: Der Knopf „Pipette“ über der Vorschau oder die Taste I schaltet sie ein, Esc
   beendet sie. Eingeschaltet zeigt der Zeiger eine Pipette, und über dem Bild steht für das Pixel
   darunter Position, Farbe und ihr Anteil am Ergebnis. Ein Klick hält die Farbe fest und markiert

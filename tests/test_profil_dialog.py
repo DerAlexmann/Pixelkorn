@@ -275,6 +275,128 @@ def test_zellregel_nur_mit_fester_palette_im_entwurf(ui):
     assert ui.entwurf_pruefen(entwurf, "c64")[1] is None
 
 
+def test_zellregel_der_vorlage_steht_in_den_feldern(ui):
+    hires, multi = ui.entwurf_aus_profil(pk.profil_finden("c64")[0], "de").modi[:2]
+    assert (hires.zellen_an, hires.zell_b, hires.zell_h, hires.zell_farben) == (True, "8", "8", "2")
+    assert (multi.zell_b, multi.zell_farben, multi.zell_gemeinsam) == ("4", "4", "1")
+    ohne = ui.entwurf_aus_profil(pk.profil_finden("cga")[0], "de").modi[0]
+    assert not ohne.zellen_an and ohne.zell_gruppen is None
+
+
+def _palettenentwurf(ui, **zellen):
+    modus = ui.ModusEntwurf(farben="#000000 #FFFFFF #FF0000 #0000FF", **zellen)
+    return ui.ProfilEntwurf(name="Zellen", modi=[modus])
+
+
+def test_zellregel_im_entwurf_einschalten(ui):
+    entwurf = _palettenentwurf(ui, zellen_an=True, zell_b="4", zell_h="2", zell_farben="3")
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert fehler is None
+    assert profil.modi[0].zellen == pk.Zellen(4, 2, 3)
+    # Voreinstellungen landen nicht in der Datei.
+    assert ui.entwurf_als_daten(entwurf)["modi"][0]["zellen"] == {
+        "breite": 4,
+        "hoehe": 2,
+        "farben": 3,
+    }
+    aus = _palettenentwurf(ui, zellen_an=False, zell_b="4")
+    assert "zellen" not in ui.entwurf_als_daten(aus)["modi"][0]
+    assert ui.entwurf_pruefen(aus)[0].modi[0].zellen is None
+
+
+@pytest.mark.parametrize(
+    ("feld", "name"),
+    [("zell_b", "Zelle"), ("zell_h", "Zelle"), ("zell_farben", "Farben je Zelle")]
+    + [("zell_gemeinsam", "davon für alle gemeinsam")],
+)
+def test_zellfelder_brauchen_ganze_zahlen(ui, feld, name):
+    entwurf = _palettenentwurf(ui, zellen_an=True, **{feld: "x"})
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert profil is None
+    assert str(fehler) == f"Modus 1: „{name}“ braucht eine ganze Zahl."
+    # Ausgeschaltet zählen die Felder nicht.
+    entwurf.modi[0].zellen_an = False
+    assert ui.entwurf_pruefen(entwurf)[1] is None
+
+
+def test_zellregel_meldet_zu_viele_gemeinsame_farben(ui):
+    entwurf = _palettenentwurf(ui, zellen_an=True, zell_farben="2", zell_gemeinsam="3")
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert profil is None and fehler is not None
+
+
+def test_zellgruppen_aus_der_datei_bleiben_erhalten(ui, tmp_path):
+    daten = {
+        "format": pk.PROFIL_FORMAT,
+        "name": "Gruppen",
+        "modi": [
+            {
+                "breite": 32,
+                "hoehe": 16,
+                "palette": ["#000000", "#0000C0", "#000000", "#0000FF"],
+                "zellen": {"breite": 8, "hoehe": 8, "farben": 2, "gruppen": [[0, 1], [2, 3]]},
+            }
+        ],
+    }
+    profil = pk.profil_aus_daten(daten, "gruppen")
+    entwurf = ui.entwurf_aus_profil(profil, "de")
+    assert entwurf.modi[0].zell_gruppen == [[0, 1], [2, 3]]
+    entwurf.modi[0].zell_h = "4"
+    neu, fehler = ui.entwurf_pruefen(entwurf)
+    assert fehler is None
+    assert neu.modi[0].zellen == pk.Zellen(8, 4, 2, gruppen=((0, 1), (2, 3)))
+
+
+def _gruppenentwurf(ui):
+    daten = {
+        "format": pk.PROFIL_FORMAT,
+        "name": "Gruppen",
+        "modi": [
+            {
+                "breite": 32,
+                "hoehe": 16,
+                "palette": ["#000000", "#0000C0", "#000000", "#0000FF"],
+                "zellen": {
+                    "breite": 8,
+                    "hoehe": 8,
+                    "farben": 3,
+                    "gemeinsam": 1,
+                    "gruppen": [[0, 1], [2, 3]],
+                },
+            }
+        ],
+    }
+    return ui.entwurf_aus_profil(pk.profil_aus_daten(daten, "gruppen"), "de")
+
+
+def test_zellregel_rundreise_mit_gemeinsam_und_gruppen(ui):
+    entwurf = _gruppenentwurf(ui)
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert fehler is None
+    assert profil.modi[0].zellen == pk.Zellen(8, 8, 3, gemeinsam=1, gruppen=((0, 1), (2, 3)))
+    zurueck = ui.entwurf_aus_profil(profil, "de")
+    assert ui.entwurf_als_daten(zurueck) == ui.entwurf_als_daten(entwurf)
+
+
+def test_zellgruppen_mit_zu_kurzer_farbliste_melden_fehler(ui):
+    entwurf = _gruppenentwurf(ui)
+    # 3 Farben reichen für 3 je Zelle; nur die Gruppe [2, 3] zeigt ins Leere.
+    entwurf.modi[0].farben = "#000000 #0000C0 #000000"
+    profil, fehler = ui.entwurf_pruefen(entwurf)
+    assert profil is None and isinstance(fehler, pk.PixelkornFehler)
+    assert entwurf.modi[0].zell_gruppen == [[0, 1], [2, 3]]
+
+
+@pytest.mark.parametrize(
+    "felder",
+    [{"zell_b": "0"}, {"zell_h": "0"}, {"zell_farben": "0"}, {"zell_farben": "5"}],
+    ids=["breite0", "hoehe0", "farben0", "mehr_als_palette"],
+)
+def test_zellregel_ungueltige_werte_melden_fehler(ui, felder):
+    profil, fehler = ui.entwurf_pruefen(_palettenentwurf(ui, zellen_an=True, **felder))
+    assert profil is None and isinstance(fehler, pk.PixelkornFehler)
+
+
 def test_zellregel_passt_nicht_mehr_zur_farbliste(ui):
     entwurf = ui.entwurf_aus_profil(pk.profil_finden("c64")[0], "en")
     entwurf.modi[0].farben = "#000000"

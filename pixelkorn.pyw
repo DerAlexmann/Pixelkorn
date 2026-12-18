@@ -27,7 +27,7 @@ import tempfile
 import threading
 import tkinter as tk
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from tkinter import colorchooser, filedialog, ttk
 
@@ -70,6 +70,8 @@ ANSICHTEN = ("nebeneinander", "ueberblenden")
 # bestünde die Vorschau nur noch aus Linien.
 RASTER_MIN_PX = 4
 RASTER_FARBE = "#808080"
+# Zellgrenzen schwarz unter weiß: auf jeder Pixelfarbe zu sehen.
+ZELL_LINIE = ("#000000", "#ffffff")
 # Bis zu dieser Mausbewegung gilt ein Druck als Klick (Pipette), darüber als Ziehen.
 KLICK_TOLERANZ_PX = 4
 # So nah muss der Zeiger an der Trennlinie sein, um sie zu greifen (wie Silberkorn).
@@ -334,6 +336,16 @@ TEXTE: dict[str, tuple[str, str]] = {
     "pd_aus_ergebnis": ("Aus Ergebnis", "From result"),
     "pd_bits": ("Bits Rot, Grün, Blau", "Bits red, green, blue"),
     "pd_gleichzeitig": ("Farben gleichzeitig", "Colours at once"),
+    "pd_zellen": ("Farbgrenze je Zelle", "Colour limit per cell"),
+    "pd_zelle": ("Zelle", "Cell"),
+    "pd_zell_farben": ("Farben je Zelle", "Colours per cell"),
+    "pd_zell_gemeinsam": ("davon für alle gemeinsam", "of which shared by all"),
+    "pd_zell_gruppen": (
+        "Die {anzahl} Farbgruppen aus der Profildatei bleiben erhalten; ändern lassen sie "
+        "sich nur in der Datei. Ohne Farbgrenze je Zelle entfallen sie beim Speichern.",
+        "The {anzahl} colour groups from the profile file are kept; they can only be "
+        "changed in the file. Without the colour limit per cell they are dropped on saving.",
+    ),
     "pd_ordner": ("Ordner öffnen", "Open folder"),
     "pd_speichern": ("Speichern", "Save"),
     "pd_abgeleitet": (
@@ -672,9 +684,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_rasterlinien": (
         "Zeigt in der Vorschau, wo die Pixel-Grenzen liegen – im Original und im Ergebnis. "
-        "Erst ab starkem Zoom zu sehen.",
+        "Erst ab starkem Zoom zu sehen. Gilt im Systemprofil eine Farbgrenze je Zelle, "
+        "zeigt das Ergebnis zusätzlich die Zellgrenzen schwarz-weiß.",
         "Shows in the preview where the pixel borders are – in the source and the result. "
-        "Only visible at high zoom.",
+        "Only visible at high zoom. If the system profile limits the colours per cell, the "
+        "result also shows the cell borders in black and white.",
     ),
     "tipp_farbliste": (
         "Zeigt rechts alle Farben des Ergebnisses mit ihrem Anteil. Ein Klick auf eine "
@@ -1038,8 +1052,14 @@ class ModusEntwurf:
     bits_b: str = "2"
     gleichzeitig: str = "16"
     name_paar: tuple[str, str] | None = None
-    # Zellregel der Vorlage im Dateiformat; gilt nur mit fester Palette.
-    zellen: dict | None = None
+    # Farbgrenze je Zelle; gilt nur mit fester Palette.
+    zellen_an: bool = False
+    zell_b: str = "8"
+    zell_h: str = "8"
+    zell_farben: str = "2"
+    zell_gemeinsam: str = "0"
+    # Farbgruppen der Vorlage: Der Dialog zeigt sie nicht, behält sie aber bei.
+    zell_gruppen: list[list[int]] | None = None
 
 
 @dataclass
@@ -1071,6 +1091,7 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
         farben = m.palette if m.palette is not None else m.farbraum
         art = "palette" if m.palette is not None else "farbraum" if farben is not None else "bits"
         r, g, b = m.bits or (3, 3, 2)
+        z = m.zellen or pk.Zellen(8, 8, 2)
         modi.append(
             ModusEntwurf(
                 name=m.anzeigename(sprache),
@@ -1085,7 +1106,12 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
                 bits_b=str(b),
                 gleichzeitig=str(m.gleichzeitig or 16),
                 name_paar=(m.name, m.name_en),
-                zellen=None if m.zellen is None else pk.zellen_als_daten(m.zellen),
+                zellen_an=m.zellen is not None,
+                zell_b=str(z.breite),
+                zell_h=str(z.hoehe),
+                zell_farben=str(z.farben),
+                zell_gemeinsam=str(z.gemeinsam),
+                zell_gruppen=[list(g) for g in z.gruppen] or None,
             )
         )
     herkunft_paar = (profil.herkunft, profil.herkunft_en)
@@ -1114,6 +1140,20 @@ def _zahl_daten(inhalt: str) -> object:
     return int(inhalt) if re.fullmatch(r"[0-9]{1,9}", inhalt) else inhalt
 
 
+def _zellen_daten(m: ModusEntwurf) -> dict:
+    zellen: dict[str, object] = {
+        "breite": _zahl_daten(m.zell_b),
+        "hoehe": _zahl_daten(m.zell_h),
+        "farben": _zahl_daten(m.zell_farben),
+    }
+    gemeinsam = _zahl_daten(m.zell_gemeinsam)
+    if gemeinsam != 0:
+        zellen["gemeinsam"] = gemeinsam
+    if m.zell_gruppen:
+        zellen["gruppen"] = [list(g) for g in m.zell_gruppen]
+    return zellen
+
+
 def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
     """Der Entwurf im Format einer Profildatei; geprüft wird er mit ``pk.profil_aus_daten``."""
     modi = []
@@ -1133,8 +1173,8 @@ def entwurf_als_daten(entwurf: ProfilEntwurf) -> dict:
             daten[m.art] = [w for w in re.split(r"[\s,;]+", m.farben) if w]
         if m.art != "palette":
             daten["gleichzeitig"] = _zahl_daten(m.gleichzeitig)
-        elif m.zellen is not None:
-            daten["zellen"] = dict(m.zellen)
+        elif m.zellen_an:
+            daten["zellen"] = _zellen_daten(m)
         modi.append(daten)
     ergebnis: dict[str, object] = {
         "format": pk.PROFIL_FORMAT,
@@ -1169,6 +1209,10 @@ def entwurf_pruefen(
             felder += [("pd_bits", x) for x in (m.bits_r, m.bits_g, m.bits_b)]
         if m.art != "palette":
             felder.append(("pd_gleichzeitig", m.gleichzeitig))
+        elif m.zellen_an:
+            felder += [("pd_zelle", m.zell_b), ("pd_zelle", m.zell_h)]
+            felder += [("pd_zell_farben", m.zell_farben)]
+            felder += [("pd_zell_gemeinsam", m.zell_gemeinsam)]
         for schluessel, wert in felder:
             if not re.fullmatch(r"[0-9]{1,9}", wert.strip()):
                 return None, _zweisprachig("pd_fehler_zahl", schluessel, nummer=nummer)
@@ -1388,6 +1432,8 @@ class Ergebnis:
     haeufigkeit: tuple[tuple[tuple[int, int, int], int], ...] = ()
     # Pixelform des Systemprofils, mit dem gerechnet wurde (für „wie auf dem Bildschirm“).
     pixelform: tuple[int, int] | None = None
+    # Farbgrenze je Zelle des Modus, mit dem gerechnet wurde (für das Zellgitter).
+    zellen: pk.Zellen | None = None
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -1409,7 +1455,9 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
     raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
     bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt)
     pixelform = e.modus.pixelform if e.modus is not None else None
-    return Ergebnis(bild, palette, erkannt, raster, tuple(farb_haeufigkeit(bild)), pixelform)
+    zellen = e.modus.zellen if e.modus is not None else None
+    haeufigkeit = tuple(farb_haeufigkeit(bild))
+    return Ergebnis(bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen)
 
 
 class Rechner:
@@ -2068,6 +2116,9 @@ class Verlauf:
         return self.aktuell
 
 
+ZELL_FELDER = ("zellen_an", "zell_b", "zell_h", "zell_farben", "zell_gemeinsam")
+
+
 class ProfilDialog:
     """Fenster für eigene Profile. Es entsteht, ohne zu warten – so lässt es sich auch im
     Test bedienen; ``zeigen`` macht es modal und gibt das gespeicherte Profil zurück."""
@@ -2088,6 +2139,7 @@ class ProfilDialog:
         self.fenster.resizable(False, False)
         namen = ("name", "herkunft", "modus_name", "breite", "hoehe", "pixel_b", "pixel_h")
         namen += ("art", "bits_r", "bits_g", "bits_b", "gleichzeitig")
+        namen += ZELL_FELDER
         self.vars = {n: tk.StringVar(self.fenster) for n in namen}
         self._bauen()
         self.vars["name"].set(entwurf.name)
@@ -2267,7 +2319,47 @@ class ProfilDialog:
         self.gleich_rahmen.grid(row=6, column=0, columnspan=2, sticky="w", pady=2)
         self._label(self.gleich_rahmen, "pd_gleichzeitig").pack(side="left", padx=(0, 4))
         self._feld(self.gleich_rahmen, "gleichzeitig", 6).pack(side="left")
+        self._zellen_bauen(rechts)
         rechts.columnconfigure(1, weight=1)
+
+    def _zellen_bauen(self, rechts) -> None:
+        f = self.app.farben
+        self.zell_rahmen = tk.Frame(rechts, bg=f["CARD"])
+        self.zell_rahmen.grid(row=7, column=0, columnspan=2, sticky="we", pady=(8, 2))
+        ttk.Checkbutton(
+            self.zell_rahmen,
+            text=self.app.t("pd_zellen"),
+            variable=self.vars["zellen_an"],
+            onvalue="1",
+            offvalue="0",
+        ).pack(anchor="w")
+        zeile = tk.Frame(self.zell_rahmen, bg=f["CARD"])
+        zeile.pack(anchor="w", pady=(2, 0))
+        self._label(zeile, "pd_zelle").pack(side="left", padx=(0, 4))
+        self.zell_felder = [self._feld(zeile, "zell_b", 3)]
+        self.zell_felder[0].pack(side="left")
+        tk.Label(zeile, text="×", font=FONT_SMALL, bg=f["CARD"], fg=f["TEXT"]).pack(
+            side="left", padx=4
+        )
+        self.zell_felder.append(self._feld(zeile, "zell_h", 3))
+        self.zell_felder[-1].pack(side="left", padx=(0, 12))
+        for name, schluessel in (
+            ("zell_farben", "pd_zell_farben"),
+            ("zell_gemeinsam", "pd_zell_gemeinsam"),
+        ):
+            self._label(zeile, schluessel).pack(side="left", padx=(0, 4))
+            feld = self._feld(zeile, name, 3)
+            feld.pack(side="left", padx=(0, 12))
+            self.zell_felder.append(feld)
+        self.zell_gruppen_label = tk.Label(
+            self.zell_rahmen,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["MUTED"],
+            justify="left",
+            anchor="w",
+            wraplength=self.app._px(480),
+        )
 
     # ---------------------------------------------------------- Zustand
     def _modus_laden(self, index: int) -> None:
@@ -2277,8 +2369,9 @@ class ProfilDialog:
         try:
             for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
                 self.vars[name].set(getattr(m, name))
-            for name in ("bits_r", "bits_g", "bits_b"):
+            for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:]):
                 self.vars[name].set(getattr(m, name))
+            self.vars["zellen_an"].set("1" if m.zellen_an else "0")
             self.vars["modus_name"].set(m.name)
             self.farben_text.delete("1.0", "end")
             self.farben_text.insert("1.0", m.farben)
@@ -2292,8 +2385,9 @@ class ProfilDialog:
         m.name = self.vars["modus_name"].get()
         for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
             setattr(m, name, self.vars[name].get())
-        for name in ("bits_r", "bits_g", "bits_b"):
+        for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:]):
             setattr(m, name, self.vars[name].get())
+        m.zellen_an = self.vars["zellen_an"].get() == "1"
         m.farben = self.farben_text.get("1.0", "end-1c")
 
     def _geaendert(self, *_a) -> None:
@@ -2338,11 +2432,23 @@ class ProfilDialog:
             (self.farben_rahmen, art != "bits"),
             (self.bits_rahmen, art == "bits"),
             (self.gleich_rahmen, art != "palette"),
+            (self.zell_rahmen, art == "palette"),
         ):
             if sichtbar:
                 rahmen.grid()
             else:
                 rahmen.grid_remove()
+        m = self.entwurf.modi[self._index]
+        zustand = ["!disabled"] if self.vars["zellen_an"].get() == "1" else ["disabled"]
+        for feld in self.zell_felder:
+            feld.state(zustand)
+        if m.zell_gruppen:
+            self.zell_gruppen_label.configure(
+                text=self.app.t("pd_zell_gruppen", anzahl=len(m.zell_gruppen))
+            )
+            self.zell_gruppen_label.pack(fill="x", pady=(2, 0))
+        else:
+            self.zell_gruppen_label.pack_forget()
 
     def _fehler_zeigen(self, meldung: str | None) -> None:
         self.fehler_zeichen.configure(text="" if meldung is None else "▲")
@@ -2374,7 +2480,8 @@ class ProfilDialog:
         self._modus_einfuegen(len(self.entwurf.modi), ModusEntwurf())
 
     def modus_kopieren(self) -> None:
-        self._modus_einfuegen(self._index + 1, replace(self.entwurf.modi[self._index]))
+        # Tief kopiert: Die Farbgruppen sind Listen und dürfen nicht geteilt werden.
+        self._modus_einfuegen(self._index + 1, copy.deepcopy(self.entwurf.modi[self._index]))
 
     def modus_entfernen(self) -> None:
         if len(self.entwurf.modi) > 1:
@@ -3306,6 +3413,8 @@ class App:
             return self.t("profil_modus_waehlen")
         a, b = modus.pixelform
         info = self.t("profil_info", a=a, b=b)
+        if modus.zellen is not None:
+            info += "\n" + modus.zellen.beschreibung(self.sprache)
         herkunft = profil.herkunft if self.sprache == "de" else profil.herkunft_en
         return f"{info}\n{herkunft}"
 
@@ -4236,7 +4345,7 @@ class App:
             links = self.ansichten["original"]
             links.create_image(ox, oy, image=original_foto, anchor="nw")
             self._rollbereich(links, groesse)
-        if self.rasterlinien.get() and faktor < RASTER_MIN_PX:
+        if self.rasterlinien.get() and faktor < RASTER_MIN_PX and not self._zellgitter_sichtbar():
             hinweise.append(self.t("raster_ab", zoom=RASTER_MIN_PX))
         if not ueberblenden:
             self._rasterlinien_zeichnen()
@@ -4366,12 +4475,27 @@ class App:
         self._trenner_zeichnen()
 
     # ------------------------------------------------------------- Rasterlinien
+    def _zellgitter_sichtbar(self) -> bool:
+        """Zellgrenzen gibt es nur mit Zellregel, und nur solange sie sich trennen lassen."""
+        lage, ergebnis = self._lage, self.ergebnis
+        if lage is None or ergebnis is None or ergebnis.zellen is None:
+            return False
+        zellen = ergebnis.zellen
+        return min(zellen.breite, zellen.hoehe) * lage["faktor"] >= RASTER_MIN_PX
+
     def _rasterlinien_zeichnen(self) -> None:
         for ansicht in self.ansichten.values():
             ansicht.delete("raster")
         lage = self._lage
-        if lage is None or not self.rasterlinien.get() or lage["faktor"] < RASTER_MIN_PX:
+        if lage is None or not self.rasterlinien.get():
             return
+        if lage["faktor"] >= RASTER_MIN_PX:
+            self._pixellinien_zeichnen(lage)
+        # Danach, damit die Pixellinien die Zellgrenzen nicht übermalen.
+        if self._zellgitter_sichtbar():
+            self._zellgitter_zeichnen(lage)
+
+    def _pixellinien_zeichnen(self, lage: dict) -> None:
         faktor, x, y = lage["faktor"], lage["x"], lage["y"]
         breite, hoehe = lage["groesse"]
         ergebnis_x = linien(range(lage["breite"] + 1), faktor, x)
@@ -4400,15 +4524,41 @@ class App:
                 self.ansichten["ergebnis"], ergebnis_x, ergebnis_y, x, x + breite, y, y + hoehe
             )
 
+    def _zellgitter_zeichnen(self, lage: dict) -> None:
+        zellen = self.ergebnis.zellen
+        faktor, x, y = lage["faktor"], lage["x"], lage["y"]
+        breite, hoehe = lage["groesse"]
+        xs = linien(range(0, lage["breite"] + 1, zellen.breite), faktor, x)
+        ys = linien(range(0, lage["hoehe"] + 1, zellen.hoehe), faktor, y)
+        links = x
+        if self.ansicht.get() == "ueberblenden":
+            links = max(x, self._trenner_x())
+        leinwand = self.ansichten["ergebnis"]
+        for farbe, staerke in zip(ZELL_LINIE, (3, 1), strict=True):
+            self._linien_setzen(
+                leinwand,
+                xs,
+                ys,
+                links,
+                x + breite,
+                y,
+                y + hoehe,
+                farbe,
+                self._px(staerke),
+                ("raster", "zellen"),
+            )
+
     @staticmethod
-    def _linien_setzen(ansicht, xs, ys, links, rechts, oben, unten) -> None:
+    def _linien_setzen(
+        ansicht, xs, ys, links, rechts, oben, unten, farbe=RASTER_FARBE, staerke=1, tags="raster"
+    ) -> None:
         if rechts <= links:
             return
         for lx in xs:
             if links <= lx <= rechts:
-                ansicht.create_line(lx, oben, lx, unten, fill=RASTER_FARBE, tags="raster")
+                ansicht.create_line(lx, oben, lx, unten, fill=farbe, width=staerke, tags=tags)
         for ly in ys:
-            ansicht.create_line(links, ly, rechts, ly, fill=RASTER_FARBE, tags="raster")
+            ansicht.create_line(links, ly, rechts, ly, fill=farbe, width=staerke, tags=tags)
 
     # ------------------------------------------------------------- Maus in der Vorschau
     def _druecken(self, ansicht: tk.Canvas, e) -> None:

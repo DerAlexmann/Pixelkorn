@@ -139,14 +139,17 @@ limit; in cells that cannot show its colour, an outline may take one of the cell
 
 Pixelkorn does not build in a ZX Spectrum (8 × 8, 2 colours, both normal or both bright): the
 48K's ULA outputs brightness and colour differences whose levels per colour are published
-nowhere. With the fields below it can be set up as a custom profile.
+nowhere. It can be set up as a custom profile (see `zellen` below); the profile card names the
+cell rule of the selected mode, and the grid lines show the cell borders.
 
 ## Custom profiles
 
 The easiest way to create a custom profile is in the interface: “New profile …” in the
 “System profile” card opens a dialog for name, source and the modes – per mode resolution,
 pixel shape and colours, either as a fixed list, chosen from a list or as colour depth per
-channel. Colour lists can be typed, loaded from a palette file or taken from the current
+channel. A fixed list can come with a colour limit per cell: cell size, colours per cell and how
+many of them are shared by all. Colour groups as on the Spectrum go in the file only; the dialog
+keeps them when editing and points this out. Colour lists can be typed, loaded from a palette file or taken from the current
 result. “Save” becomes available only once everything is valid; until then a line below the
 fields says what is missing. The saved profile appears in the list at once and is selected; no
 restart is needed. Cancel or Esc asks before changes are lost.

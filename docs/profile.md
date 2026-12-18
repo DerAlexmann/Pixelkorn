@@ -143,14 +143,17 @@ zeigen, eine der Zellfarben annehmen.
 
 Einen ZX Spectrum (8 × 8, 2 Farben, beide normal oder beide hell) baut Pixelkorn nicht ein: Die
 ULA des 48K liefert Helligkeit und Farbdifferenzen, deren Pegel je Farbe nirgends veröffentlicht
-sind. Mit den Feldern unten lässt er sich als eigenes Profil anlegen.
+sind. Als eigenes Profil lässt er sich anlegen (siehe `zellen` unten); die Profilkarte nennt
+die Zellregel des gewählten Modus, und die Rasterlinien zeigen die Zellgrenzen.
 
 ## Eigene Profile
 
 Am einfachsten entsteht ein eigenes Profil in der Oberfläche: „Neues Profil …“ in der Karte
 „Systemprofil“ öffnet einen Dialog für Name, Herkunft und die Modi – je Modus Auflösung,
 Pixelform und Farben, entweder als feste Liste, als Auswahl aus einer Liste oder als Farbtiefe
-je Kanal. Farblisten lassen sich eintippen, aus einer Palettendatei laden oder aus dem
+je Kanal. Zu einer festen Liste gehört wahlweise eine Farbgrenze je Zelle: Zellgröße, Farben je
+Zelle und wie viele davon für alle gemeinsam gelten. Farbgruppen wie beim Spectrum gehen nur in
+der Datei; der Dialog behält sie beim Bearbeiten bei und weist darauf hin. Farblisten lassen sich eintippen, aus einer Palettendatei laden oder aus dem
 aktuellen Ergebnis übernehmen. „Speichern“ wird erst frei, wenn alles stimmt; bis dahin nennt
 eine Zeile unter den Feldern, was fehlt. Das gespeicherte Profil steht sofort in der Liste und
 ist gewählt, ein Neustart ist nicht nötig. Abbrechen oder Esc fragt nach, bevor Änderungen

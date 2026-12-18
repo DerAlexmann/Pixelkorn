@@ -9,6 +9,7 @@ import string
 import struct
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1022,6 +1023,40 @@ def test_rechnen_merkt_die_pixelform(ui_modul):
     assert ergebnis.pixelform == (5, 6)
     ohne = ui_modul.rechnen(ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=8)))
     assert ohne.pixelform is None
+
+
+def test_rechnen_merkt_die_zellregel(ui_modul):
+    modus = pk.profil_finden("c64:2")[1]
+    bild = np.full((16, 16, 4), 255, np.uint8)
+    ergebnis = ui_modul.rechnen(
+        ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=8, modus=modus))
+    )
+    assert ergebnis.zellen == pk.Zellen(4, 8, 4, gemeinsam=1)
+    ohne = pk.Einstellungen(ziel_breite=8, modus=pk.profil_finden("cga:4")[1])
+    assert ui_modul.rechnen(ui_modul.Auftrag(bild, ohne)).zellen is None
+    frei = ui_modul.rechnen(ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=8)))
+    assert frei.zellen is None
+
+
+@pytest.mark.parametrize(
+    ("zellen", "faktor", "sichtbar"),
+    [
+        ((4, 8), 1, True),
+        ((3, 8), 1, False),
+        ((8, 3), 1, False),
+        ((1, 1), 4, True),
+        ((2, 2), 1, False),
+    ],
+)
+def test_zellgitter_ab_vier_bildschirmpixeln(ui_modul, zellen, faktor, sichtbar):
+    ergebnis = SimpleNamespace(zellen=pk.Zellen(*zellen, 2))
+    app = SimpleNamespace(_lage={"faktor": faktor}, ergebnis=ergebnis)
+    assert ui_modul.App._zellgitter_sichtbar(app) is sichtbar
+    assert (
+        ui_modul.App._zellgitter_sichtbar(SimpleNamespace(_lage=None, ergebnis=ergebnis)) is False
+    )
+    ohne = SimpleNamespace(_lage={"faktor": 8}, ergebnis=SimpleNamespace(zellen=None))
+    assert ui_modul.App._zellgitter_sichtbar(ohne) is False
 
 
 def test_profil_mit_auto_rechnet_hoechstens_den_modus(ui_modul):

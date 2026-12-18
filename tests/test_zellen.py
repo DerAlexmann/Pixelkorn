@@ -362,7 +362,10 @@ def test_c64_und_tms9918a_mit_ihren_zellregeln():
         assert "not yet" not in profil.herkunft_en
 
 
-def test_verarbeiten_haelt_die_regel_auch_mit_filter_und_umriss():
+@pytest.mark.parametrize("erweitern", [False, True])
+def test_verarbeiten_haelt_die_regel_auch_mit_filter_und_umriss(erweitern):
+    # Auch mit erweitertem Umriss zählen die Zellen ab der Ecke des fertigen Bildes –
+    # dort zeichnet die Oberfläche das Zellgitter.
     modus = _profil("c64").modi[1]
     bild = _zufall(hoehe=240, breite=320, seed=7)
     bild[:10, :10, 3] = 0
@@ -372,8 +375,10 @@ def test_verarbeiten_haelt_die_regel_auch_mit_filter_und_umriss():
         dithering="floyd-steinberg",
         einzelpixel=True,
         umriss_farbe=(255, 0, 0),
+        umriss_erweitern=erweitern,
     )
     ergebnis, palette = pk.verarbeiten(bild, e)
+    assert ergebnis.shape[1] == 160 + 2 * erweitern
     assert (palette == modus.palette).all()
     assert _regel_eingehalten(ergebnis, modus.palette, modus.zellen)
 
