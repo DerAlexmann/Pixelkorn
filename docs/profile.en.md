@@ -118,6 +118,9 @@ the result were larger than the mode, Pixelkorn reports it.
 - If the image is to grow for the outline, Pixelkorn fits it 2 pixels smaller so that it stays
   within the mode's resolution, outline included.
 - A profile replaces the colour count and the fixed palette; both together are not possible.
+- Small palettes such as NES or C64 often lack pale in-between shades. Pale colours of
+  the source, such as skin tones, then end up grey, because that is the smallest distance. More
+  saturation under “Prepare” (about 150 to 200 %) steers them to the colourful shades.
 
 ## Colour limits per cell
 

@@ -461,8 +461,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_saettigung": (
         "Macht die Farben kräftiger oder blasser; 0 % ergibt Graustufen. "
-        "100 % lässt die Vorlage, wie sie ist.",
-        "Makes colours stronger or paler; 0 % gives greyscale. 100 % leaves the source as it is.",
+        "100 % lässt die Vorlage, wie sie ist. Bei kleinen Paletten wie NES oder C64 "
+        "landen blasse Töne auf Grau; mehr Sättigung lenkt sie auf die bunten Farben.",
+        "Makes colours stronger or paler; 0 % gives greyscale. 100 % leaves the source as it is. "
+        "With small palettes such as NES or C64, pale shades end up grey; more saturation "
+        "steers them to the colourful ones.",
     ),
     "tipp_schaerfe": (
         "Schärft Kanten nach oder zeichnet sie weich, bevor das Bild verkleinert wird. "

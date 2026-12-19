@@ -121,6 +121,9 @@ Pixelform. Wäre das Ergebnis größer als der Modus, meldet Pixelkorn das.
 - Soll das Bild für den Umriss wachsen, passt Pixelkorn es 2 Pixel kleiner ein, damit es samt
   Umriss in der Auflösung des Modus bleibt.
 - Ein Profil ersetzt Farbzahl und feste Palette; beides zusammen geht nicht.
+- Kleine Paletten wie NES oder C64 haben oft keine blassen Zwischentöne. Blasse
+  Farben der Vorlage, etwa Hauttöne, landen dann auf Grau, weil das der kleinste Abstand ist.
+  Mehr Sättigung unter „Vorbereiten“ (etwa 150 bis 200 %) lenkt sie auf die bunten Farben.
 
 ## Farbgrenzen je Zelle
 
