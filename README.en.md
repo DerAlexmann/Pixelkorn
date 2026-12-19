@@ -128,8 +128,9 @@ The window tests need a display and are skipped without one. Setting the environ
   stay.
 - **Grid lines**: show the pixel borders on the result and the grid used on the source – so you can
   see whether the cells hit the blocks of the source. They appear from 4× zoom. If the system
-  profile limits the colours per cell (C64, TMS9918A), the result also shows the cell borders in
-  black and white, from 4 screen pixels per cell.
+  profile limits the colours per cell (C64, TMS9918A) or per tile (NES, Sega, SNES, Game Boy,
+  PC Engine), the result also shows the cell or tile borders in black and white, from 4 screen
+  pixels per cell.
 - **Colour picker**: the "Colour picker" button above the preview or the I key switches it on, Esc
   ends it. While it is on, the pointer shows an eyedropper and above the image you see position,
   colour and share of the result for the pixel under it. A click pins the colour and highlights it

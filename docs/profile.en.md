@@ -163,7 +163,8 @@ Pixelkorn picks the subpalettes to suit the image: it groups the tiles by their 
 each group's colours by k-means, snaps them to colours the mode can show and assigns each tile
 the subpalette that brings it closest to the source. It repeats this a few times until nothing
 changes. Shared colours are chosen across all tiles. Tiles count from the top left; transparent
-pixels do not count.
+pixels do not count. The profile card names the tile rule of the selected mode, and the grid lines
+show the tile borders.
 
 Dithering, removing stray pixels and the outline keep to the tile's subpalette, as with the
 colour limits per cell. The outline colour becomes the shared colour; if there is none, it
@@ -177,7 +178,10 @@ The easiest way to create a custom profile is in the interface: “New profile �
 pixel shape and colours, either as a fixed list, chosen from a list or as colour depth per
 channel. A fixed list can come with a colour limit per cell: cell size, colours per cell and how
 many of them are shared by all. Colour groups as on the Spectrum go in the file only; the dialog
-keeps them when editing and points this out. Colour lists can be typed, loaded from a palette file or taken from the current
+keeps them when editing and points this out. With a choice from a list or a colour depth per
+channel, “Subpalettes per tile” switches on the tile rule: tile size, number of subpalettes,
+colours per subpalette and how many of them are shared; the dialog then works out the colours at
+once itself. Colour lists can be typed, loaded from a palette file or taken from the current
 result. “Save” becomes available only once everything is valid; until then a line below the
 fields says what is missing. The saved profile appears in the list at once and is selected; no
 restart is needed. Cancel or Esc asks before changes are lost.

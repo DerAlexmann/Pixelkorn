@@ -344,6 +344,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     "pd_kachel": ("Kachel", "Tile"),
     "pd_kachel_unter": ("Unterpaletten", "Subpalettes"),
     "pd_kachel_farben": ("Farben je Unterpalette", "Colours per subpalette"),
+    "pd_kachel_gesamt": ("ergibt {anzahl} Farben gleichzeitig", "gives {anzahl} colours at once"),
+    "pd_kachel_offen": (
+        "Farben gleichzeitig folgen aus den Feldern",
+        "Colours at once follow from the fields",
+    ),
     "pd_zell_gruppen": (
         "Die {anzahl} Farbgruppen aus der Profildatei bleiben erhalten; ändern lassen sie "
         "sich nur in der Datei. Ohne Farbgrenze je Zelle entfallen sie beim Speichern.",
@@ -689,11 +694,12 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_rasterlinien": (
         "Zeigt in der Vorschau, wo die Pixel-Grenzen liegen – im Original und im Ergebnis. "
-        "Erst ab starkem Zoom zu sehen. Gilt im Systemprofil eine Farbgrenze je Zelle, "
-        "zeigt das Ergebnis zusätzlich die Zellgrenzen schwarz-weiß.",
+        "Erst ab starkem Zoom zu sehen. Gilt im Systemprofil eine Farbgrenze je Zelle oder "
+        "eine Unterpalette je Kachel, zeigt das Ergebnis zusätzlich die Zell- oder "
+        "Kachelgrenzen schwarz-weiß.",
         "Shows in the preview where the pixel borders are – in the source and the result. "
-        "Only visible at high zoom. If the system profile limits the colours per cell, the "
-        "result also shows the cell borders in black and white.",
+        "Only visible at high zoom. If the system profile limits the colours per cell or "
+        "tile, the result also shows the cell or tile borders in black and white.",
     ),
     "tipp_farbliste": (
         "Zeigt rechts alle Farben des Ergebnisses mit ihrem Anteil. Ein Klick auf eine "
@@ -1194,6 +1200,9 @@ def kachel_gesamt(m: ModusEntwurf) -> int | None:
     if not all(type(x) is int for x in werte):
         return None
     unter, farben, gemeinsam = werte
+    if unter < 1 or not 0 <= gemeinsam < farben:
+        # Die Prüfung meldet den Fehler; eine Zahl daraus wäre nur irreführend.
+        return None
     return unter * (farben - gemeinsam) + gemeinsam
 
 
@@ -1483,8 +1492,8 @@ class Ergebnis:
     haeufigkeit: tuple[tuple[tuple[int, int, int], int], ...] = ()
     # Pixelform des Systemprofils, mit dem gerechnet wurde (für „wie auf dem Bildschirm“).
     pixelform: tuple[int, int] | None = None
-    # Farbgrenze je Zelle des Modus, mit dem gerechnet wurde (für das Zellgitter).
-    zellen: pk.Zellen | None = None
+    # Zellen oder Kacheln des Modus, mit dem gerechnet wurde (für das Gitter ihrer Grenzen).
+    zellen: pk.Zellen | pk.Kacheln | None = None
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -1506,7 +1515,7 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
     raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
     bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt)
     pixelform = e.modus.pixelform if e.modus is not None else None
-    zellen = e.modus.zellen if e.modus is not None else None
+    zellen = (e.modus.zellen or e.modus.kacheln) if e.modus is not None else None
     haeufigkeit = tuple(farb_haeufigkeit(bild))
     return Ergebnis(bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen)
 
@@ -2168,6 +2177,14 @@ class Verlauf:
 
 
 ZELL_FELDER = ("zellen_an", "zell_b", "zell_h", "zell_farben", "zell_gemeinsam")
+KACHEL_FELDER = (
+    "kacheln_an",
+    "kachel_b",
+    "kachel_h",
+    "kachel_unter",
+    "kachel_farben",
+    "kachel_gemeinsam",
+)
 
 
 class ProfilDialog:
@@ -2190,7 +2207,7 @@ class ProfilDialog:
         self.fenster.resizable(False, False)
         namen = ("name", "herkunft", "modus_name", "breite", "hoehe", "pixel_b", "pixel_h")
         namen += ("art", "bits_r", "bits_g", "bits_b", "gleichzeitig")
-        namen += ZELL_FELDER
+        namen += ZELL_FELDER + KACHEL_FELDER
         self.vars = {n: tk.StringVar(self.fenster) for n in namen}
         self._bauen()
         self.vars["name"].set(entwurf.name)
@@ -2371,6 +2388,7 @@ class ProfilDialog:
         self._label(self.gleich_rahmen, "pd_gleichzeitig").pack(side="left", padx=(0, 4))
         self._feld(self.gleich_rahmen, "gleichzeitig", 6).pack(side="left")
         self._zellen_bauen(rechts)
+        self._kacheln_bauen(rechts)
         rechts.columnconfigure(1, weight=1)
 
     def _zellen_bauen(self, rechts) -> None:
@@ -2412,6 +2430,44 @@ class ProfilDialog:
             wraplength=self.app._px(480),
         )
 
+    def _kacheln_bauen(self, rechts) -> None:
+        f = self.app.farben
+        self.kachel_rahmen = tk.Frame(rechts, bg=f["CARD"])
+        self.kachel_rahmen.grid(row=8, column=0, columnspan=2, sticky="we", pady=(8, 2))
+        ttk.Checkbutton(
+            self.kachel_rahmen,
+            text=self.app.t("pd_kacheln"),
+            variable=self.vars["kacheln_an"],
+            onvalue="1",
+            offvalue="0",
+        ).pack(anchor="w")
+        zeile = tk.Frame(self.kachel_rahmen, bg=f["CARD"])
+        zeile.pack(anchor="w", pady=(2, 0))
+        self._label(zeile, "pd_kachel").pack(side="left", padx=(0, 4))
+        self.kachel_felder = [self._feld(zeile, "kachel_b", 3)]
+        self.kachel_felder[0].pack(side="left")
+        tk.Label(zeile, text="×", font=FONT_SMALL, bg=f["CARD"], fg=f["TEXT"]).pack(
+            side="left", padx=4
+        )
+        self.kachel_felder.append(self._feld(zeile, "kachel_h", 3))
+        self.kachel_felder[-1].pack(side="left", padx=(0, 12))
+        zeile2 = tk.Frame(self.kachel_rahmen, bg=f["CARD"])
+        zeile2.pack(anchor="w", pady=(2, 0))
+        for name, schluessel in (
+            ("kachel_unter", "pd_kachel_unter"),
+            ("kachel_farben", "pd_kachel_farben"),
+            ("kachel_gemeinsam", "pd_zell_gemeinsam"),
+        ):
+            self._label(zeile2, schluessel).pack(side="left", padx=(0, 4))
+            feld = self._feld(zeile2, name, 3)
+            feld.pack(side="left", padx=(0, 12))
+            self.kachel_felder.append(feld)
+        # Mit Kachelregel folgt „Farben gleichzeitig“ aus den Feldern; das Ergebnis steht hier.
+        self.kachel_gesamt_label = tk.Label(
+            self.kachel_rahmen, font=FONT_SMALL, bg=f["CARD"], fg=f["MUTED"], anchor="w"
+        )
+        self.kachel_gesamt_label.pack(fill="x", pady=(2, 0))
+
     # ---------------------------------------------------------- Zustand
     def _modus_laden(self, index: int) -> None:
         self._index = index
@@ -2420,9 +2476,10 @@ class ProfilDialog:
         try:
             for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
                 self.vars[name].set(getattr(m, name))
-            for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:]):
+            for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:], *KACHEL_FELDER[1:]):
                 self.vars[name].set(getattr(m, name))
             self.vars["zellen_an"].set("1" if m.zellen_an else "0")
+            self.vars["kacheln_an"].set("1" if m.kacheln_an else "0")
             self.vars["modus_name"].set(m.name)
             self.farben_text.delete("1.0", "end")
             self.farben_text.insert("1.0", m.farben)
@@ -2436,9 +2493,10 @@ class ProfilDialog:
         m.name = self.vars["modus_name"].get()
         for name in ("breite", "hoehe", "pixel_b", "pixel_h", "art", "gleichzeitig"):
             setattr(m, name, self.vars[name].get())
-        for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:]):
+        for name in ("bits_r", "bits_g", "bits_b", *ZELL_FELDER[1:], *KACHEL_FELDER[1:]):
             setattr(m, name, self.vars[name].get())
         m.zellen_an = self.vars["zellen_an"].get() == "1"
+        m.kacheln_an = self.vars["kacheln_an"].get() == "1"
         m.farben = self.farben_text.get("1.0", "end-1c")
 
     def _geaendert(self, *_a) -> None:
@@ -2479,11 +2537,13 @@ class ProfilDialog:
         for schluessel, an in zustaende.items():
             self.modus_knoepfe[schluessel].configure(state="normal" if an else "disabled")
         art = self.vars["art"].get()
+        kacheln_an = self.vars["kacheln_an"].get() == "1"
         for rahmen, sichtbar in (
             (self.farben_rahmen, art != "bits"),
             (self.bits_rahmen, art == "bits"),
-            (self.gleich_rahmen, art != "palette"),
+            (self.gleich_rahmen, art != "palette" and not kacheln_an),
             (self.zell_rahmen, art == "palette"),
+            (self.kachel_rahmen, art != "palette"),
         ):
             if sichtbar:
                 rahmen.grid()
@@ -2493,6 +2553,18 @@ class ProfilDialog:
         zustand = ["!disabled"] if self.vars["zellen_an"].get() == "1" else ["disabled"]
         for feld in self.zell_felder:
             feld.state(zustand)
+        for feld in self.kachel_felder:
+            feld.state(["!disabled"] if kacheln_an else ["disabled"])
+        if kacheln_an:
+            gesamt = kachel_gesamt(m)
+            self.kachel_gesamt_label.configure(
+                text=self.app.t("pd_kachel_offen")
+                if gesamt is None
+                else self.app.t("pd_kachel_gesamt", anzahl=gesamt)
+            )
+            self.kachel_gesamt_label.pack(fill="x", pady=(2, 0))
+        else:
+            self.kachel_gesamt_label.pack_forget()
         if m.zell_gruppen:
             self.zell_gruppen_label.configure(
                 text=self.app.t("pd_zell_gruppen", anzahl=len(m.zell_gruppen))
@@ -3464,8 +3536,9 @@ class App:
             return self.t("profil_modus_waehlen")
         a, b = modus.pixelform
         info = self.t("profil_info", a=a, b=b)
-        if modus.zellen is not None:
-            info += "\n" + modus.zellen.beschreibung(self.sprache)
+        regel = modus.zellen or modus.kacheln
+        if regel is not None:
+            info += "\n" + regel.beschreibung(self.sprache)
         herkunft = profil.herkunft if self.sprache == "de" else profil.herkunft_en
         return f"{info}\n{herkunft}"
 
@@ -4527,7 +4600,8 @@ class App:
 
     # ------------------------------------------------------------- Rasterlinien
     def _zellgitter_sichtbar(self) -> bool:
-        """Zellgrenzen gibt es nur mit Zellregel, und nur solange sie sich trennen lassen."""
+        """Zell- oder Kachelgrenzen gibt es nur mit einer solchen Regel, und nur solange sie
+        sich trennen lassen."""
         lage, ergebnis = self._lage, self.ergebnis
         if lage is None or ergebnis is None or ergebnis.zellen is None:
             return False

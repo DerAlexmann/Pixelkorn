@@ -3160,3 +3160,70 @@ def test_dialog_fragt_vor_dem_verwerfen_und_zeigt_schreibfehler(app, ui, monkeyp
     nachfragen["antwort"] = "verwerfen"
     dialog.abbrechen()
     assert not dialog.fenster.winfo_exists()
+
+
+def test_kachelgitter_und_profiltext(app, ui, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    app._profil_gewaehlt(_profil_index(app, "nes"))
+    app._modus_gewaehlt(0)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.zellen is not None)
+    assert (
+        "Kacheln 16 × 16, 4 Unterpaletten mit je 4 Farben, davon 1 für alle gemeinsam"
+        in app.profil_label.cget("text")
+    )
+    app.rasterlinien.set(True)
+    _zoom(app, 1)
+    ansicht = app.ansichten["ergebnis"]
+    lage = app._lage
+    linien = ansicht.find_withtag("zellen")
+    senkrecht = sorted(
+        {ansicht.coords(i)[0] for i in linien if ansicht.coords(i)[0] == ansicht.coords(i)[2]}
+    )
+    assert senkrecht == [lage["x"] + k for k in range(0, lage["breite"] + 1, 16)]
+
+
+def test_kachelregel_im_dialog(app, ui, monkeypatch, tmp_path):
+    app._profil_gewaehlt(_profil_index(app, "nes"))
+
+    def bedienen(dialog):
+        assert dialog.kachel_rahmen.winfo_manager()
+        assert not dialog.gleich_rahmen.winfo_manager()
+        assert dialog.vars["kacheln_an"].get() == "1" and dialog.vars["kachel_b"].get() == "16"
+        assert not any(_gesperrt(f) for f in dialog.kachel_felder)
+        assert dialog.kachel_gesamt_label.cget("text") == "ergibt 13 Farben gleichzeitig"
+        dialog.vars["kachel_unter"].set("x")
+        assert (
+            dialog.kachel_gesamt_label.cget("text") == "Farben gleichzeitig folgen aus den Feldern"
+        )
+        assert (
+            dialog.fehler_label.cget("text") == "Modus 1: „Unterpaletten“ braucht eine ganze Zahl."
+        )
+        assert str(dialog.speichern_knopf.cget("state")) == "disabled"
+        dialog.vars["kachel_unter"].set("4")
+        dialog.vars["kacheln_an"].set("0")
+        assert not dialog.entwurf.modi[0].kacheln_an
+        assert all(_gesperrt(f) for f in dialog.kachel_felder)
+        assert dialog.gleich_rahmen.winfo_manager()
+        assert not dialog.kachel_gesamt_label.winfo_manager()
+        dialog.vars["art"].set("palette")
+        assert not dialog.kachel_rahmen.winfo_manager()
+        dialog.vars["art"].set("farbraum")
+        dialog.vars["kacheln_an"].set("1")
+        dialog.vars["kachel_farben"].set("5")
+        assert dialog.kachel_gesamt_label.cget("text") == "ergibt 17 Farben gleichzeitig"
+        # Je Modus eigene Werte: ein neuer Modus beginnt ohne Regel, der erste behält seine.
+        dialog.modus_neu()
+        assert dialog.vars["kacheln_an"].get() == "0"
+        dialog.liste.selection_clear(0, "end")
+        dialog.liste.selection_set(0)
+        dialog._liste_gewaehlt()
+        assert dialog.vars["kacheln_an"].get() == "1" and dialog.vars["kachel_farben"].get() == "5"
+        dialog.liste.selection_clear(0, "end")
+        dialog.liste.selection_set("end")
+        dialog._liste_gewaehlt()
+        dialog.modus_entfernen()
+        dialog.speichern()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_neu()
+    assert app._aktuelles_profil().modi[0].kacheln == pk.Kacheln(16, 16, 4, 5, 1)

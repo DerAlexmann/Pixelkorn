@@ -443,3 +443,20 @@ def test_kachelfelder_brauchen_ganze_zahlen(ui, feld, name):
     assert ui.kachel_gesamt(modus) == (61 if feld == "kachel_b" else None)
     modus.kacheln_an = False
     assert ui.entwurf_pruefen(entwurf)[1] is None
+
+
+@pytest.mark.parametrize(
+    ("unter", "farben", "gemeinsam"), [("0", "16", "1"), ("4", "4", "4"), ("4", "4", "5")]
+)
+def test_kachel_gesamt_ohne_zahl_bei_unpassenden_feldern(ui, unter, farben, gemeinsam):
+    modus = ui.ModusEntwurf(
+        art="bits",
+        kacheln_an=True,
+        kachel_unter=unter,
+        kachel_farben=farben,
+        kachel_gemeinsam=gemeinsam,
+    )
+    assert ui.kachel_gesamt(modus) is None
+    assert (
+        ui.kachel_gesamt(ui.ModusEntwurf(art="bits", kacheln_an=True, kachel_gemeinsam="0")) == 64
+    )

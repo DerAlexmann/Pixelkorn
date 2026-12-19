@@ -1038,6 +1038,40 @@ def test_rechnen_merkt_die_zellregel(ui_modul):
     assert frei.zellen is None
 
 
+def test_rechnen_merkt_die_kachelregel(ui_modul):
+    modus = pk.profil_finden("nes:1")[1]
+    bild = np.full((64, 64, 4), 255, np.uint8)
+    ergebnis = ui_modul.rechnen(
+        ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=32, modus=modus))
+    )
+    assert ergebnis.zellen == pk.Kacheln(16, 16, 4, 4, 1)
+
+
+@pytest.mark.parametrize(
+    ("sprache", "zeile"),
+    [
+        ("de", "Kacheln 16 × 16, 4 Unterpaletten mit je 4 Farben, davon 1 für alle gemeinsam"),
+        ("en", "tiles 16 × 16, 4 subpalettes of 4 colours each, 1 of them shared by all"),
+    ],
+)
+def test_profiltext_nennt_die_kachelregel(ui_modul, sprache, zeile):
+    app = SimpleNamespace(sprache=sprache)
+    app.t = lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte)
+    profil, modus = pk.profil_finden("nes:1")
+    assert zeile in ui_modul.App._profil_text(app, profil, modus)
+    cga, cga_modus = pk.profil_finden("cga:4")
+    assert "16 ×" not in ui_modul.App._profil_text(app, cga, cga_modus).splitlines()[1]
+
+
+def test_kachelgitter_ab_vier_bildschirmpixeln(ui_modul):
+    app = SimpleNamespace(
+        _lage={"faktor": 1}, ergebnis=SimpleNamespace(zellen=pk.Kacheln(8, 8, 2, 16))
+    )
+    assert ui_modul.App._zellgitter_sichtbar(app) is True
+    app.ergebnis.zellen = pk.Kacheln(2, 8, 2, 16)
+    assert ui_modul.App._zellgitter_sichtbar(app) is False
+
+
 @pytest.mark.parametrize(
     ("zellen", "faktor", "sichtbar"),
     [

@@ -220,7 +220,9 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   fullsnes), GBC (8 × 8, 8 × 4; Pan Docs), GBA mit 4-Bit-Kacheln (8 × 8, 16 × 15 + 1; GBATEK)
   und neu die PC Engine (8 × 8, 16 × 15 + 1, 9-Bit-Farben, Stufen linear und unbelegt;
   ChibiAkumas, HuC6270). Neo Geo bleibt ohne Unterpaletten (3841 Farben über 256). Sprites
-  sind nicht nachgebildet.
+  sind nicht nachgebildet. Oberfläche: Profilkarte nennt die Kachelregel, die Rasterlinien
+  zeigen die Kachelgrenzen wie das Zellgitter, der Profil-Dialog hat bei Farbraum und Farbtiefe
+  Felder für die Kachelregel und rechnet „Farben gleichzeitig“ daraus.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

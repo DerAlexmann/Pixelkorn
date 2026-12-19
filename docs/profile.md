@@ -168,7 +168,8 @@ Pixelkorn wählt die Unterpaletten passend zum Bild: Es teilt die Kacheln nach i
 Gruppen, sucht für jede Gruppe per k-means ihre Farben, rastet sie auf darstellbare Farben ein
 und ordnet jede Kachel der Unterpalette zu, mit der sie der Vorlage am nächsten kommt. Das
 wiederholt es einige Male, bis sich nichts mehr ändert. Gemeinsame Farben wählt es über alle
-Kacheln. Kacheln zählen von links oben; durchsichtige Pixel zählen nicht mit.
+Kacheln. Kacheln zählen von links oben; durchsichtige Pixel zählen nicht mit. Die Profilkarte
+nennt die Kachelregel des gewählten Modus, und die Rasterlinien zeigen die Kachelgrenzen.
 
 Dithering, Entfernen einzelner Pixel und Umriss halten die Unterpalette der Kachel ein, wie bei
 den Farbgrenzen je Zelle. Die Umrissfarbe wird zur gemeinsamen Farbe; gibt es keine, belegt sie
@@ -182,7 +183,10 @@ Am einfachsten entsteht ein eigenes Profil in der Oberfläche: „Neues Profil �
 Pixelform und Farben, entweder als feste Liste, als Auswahl aus einer Liste oder als Farbtiefe
 je Kanal. Zu einer festen Liste gehört wahlweise eine Farbgrenze je Zelle: Zellgröße, Farben je
 Zelle und wie viele davon für alle gemeinsam gelten. Farbgruppen wie beim Spectrum gehen nur in
-der Datei; der Dialog behält sie beim Bearbeiten bei und weist darauf hin. Farblisten lassen sich eintippen, aus einer Palettendatei laden oder aus dem
+der Datei; der Dialog behält sie beim Bearbeiten bei und weist darauf hin. Bei einer Auswahl
+aus einer Liste oder einer Farbtiefe je Kanal schaltet „Unterpaletten je Kachel“ die Kachelregel
+ein: Kachelgröße, Zahl der Unterpaletten, Farben je Unterpalette und davon gemeinsame; die Zahl
+der Farben gleichzeitig rechnet der Dialog dann selbst aus. Farblisten lassen sich eintippen, aus einer Palettendatei laden oder aus dem
 aktuellen Ergebnis übernehmen. „Speichern“ wird erst frei, wenn alles stimmt; bis dahin nennt
 eine Zeile unter den Feldern, was fehlt. Das gespeicherte Profil steht sofort in der Liste und
 ist gewählt, ein Neustart ist nicht nötig. Abbrechen oder Esc fragt nach, bevor Änderungen
