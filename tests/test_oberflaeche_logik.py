@@ -1373,11 +1373,38 @@ def test_status_nennt_farben_im_bild_und_grundfarben(ui_modul, sprache, ham, erw
         haeufigkeit=tuple(((i, 0, 0), 1) for i in range(300)),
         ham=ham,
         erkannt=None,
+        hinweise=(),
     )
     app = SimpleNamespace(sprache=sprache, ergebnis=ergebnis, vorlage=None)
     app.t = lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte)
     ui_modul.App._status_fertig(app)
     assert app.status == ("fertig", erwartet)
+
+
+@pytest.mark.parametrize("sprache", ["de", "en"])
+def test_status_nennt_hinweise_zum_hintergrund(ui_modul, sprache):
+    ergebnis = SimpleNamespace(
+        bild=np.zeros((4, 8, 4), np.uint8),
+        palette=np.zeros((2, 3), np.uint8),
+        haeufigkeit=(),
+        ham=0,
+        erkannt=None,
+        hinweise=(pk.HINWEIS_ECKEN_DURCHSICHTIG,),
+    )
+    app = SimpleNamespace(sprache=sprache, ergebnis=ergebnis, vorlage=None)
+    app.t = lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte)
+    ui_modul.App._status_fertig(app)
+    text = pk.HINWEIS_ECKEN_DURCHSICHTIG[0 if sprache == "de" else 1]
+    assert app.status[0] == "hinweis" and app.status[1].endswith(" · " + text)
+
+
+def test_rechnen_reicht_hinweise_ins_ergebnis(ui_modul):
+    bild = np.zeros((8, 8, 4), np.uint8)
+    bild[...] = (200, 0, 0, 255)
+    bild[[0, 0, -1, -1], [0, -1, 0, -1], 3] = 0
+    e = pk.Einstellungen(ziel_breite=8, farben=2, hintergrund_auto=True)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(bild, e))
+    assert ergebnis.hinweise == (pk.HINWEIS_ECKEN_DURCHSICHTIG,)
 
 
 @pytest.mark.parametrize(

@@ -24,6 +24,8 @@
   saved in the system pixel shape with non-square pixels; custom profiles as a JSON file (see
   [docs/profile.en.md](docs/profile.en.md)).
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
+- **Sprite**: make a plain background transparent – a chosen colour or the most frequent corner
+  colour, optionally only from the edge – and crop to the content.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
 - **Presets and batches**: all slider values as a JSON file, many images at once, optionally
@@ -77,12 +79,18 @@ py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-s
 py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
 py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
+py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
 ```
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save in the system pixel shape);
 `--profile` lists all modes. `--kontrast-pruefen` reports palette colour pairs with less than
 3 : 1 contrast (WCAG). `--zuschnitt X,Y,B,H` crops the source before all other steps (source
-pixels). [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
+pixels). `--transparent RRGGBB` makes the closest result colour transparent, `--transparent auto`
+the most frequent corner colour – as in the window, only areas touching the image edge;
+`--ueberall` (everywhere) also removes the colour inside the motif, `--nur-rand` (edge only)
+restores the default against a preset. `--auf-inhalt RAND` (crop to content) cuts away the
+transparent border and keeps 0 to 16 pixels, `--auf-inhalt aus` turns off a preset's crop. If
+the background has no effect, a note appears on the error output. [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
 (preset), `--gemeinsame-palette` (shared palette) and `--sheet`.
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
@@ -153,6 +161,16 @@ The window tests need a display and are skipped without one. Setting the environ
 - **Colour list**: next to the preview, every colour of the result by frequency; clicking a row
   highlights the colour and shows the contrast of every other colour to it (WCAG); ▲ marks pairs
   below 3 : 1. The list can be hidden above the preview.
+- **Sprite**: “Transparent background” makes one colour of the result transparent. “This colour”
+  takes the result colour closest to the chosen one; “Colour …” chooses it, “Held colour” takes
+  the colour held with the pipette or the colour list. “Corner colour” takes the most frequent
+  colour of the four corners. “Only from the edge” keeps the same colour inside the motif, such
+  as eyes. If the setting has no effect – all corners already transparent or the colour not
+  connected to the edge – the status line says so. Without colour limits per cell or tile and
+  without HAM the colour leaves the palette once it appears nowhere. This happens before the
+  outline, so the outline surrounds the sprite. “Crop to
+  content” then removes the transparent border except for the set pixels; with colour limits per
+  cell or tile the crop stays on their grid, with HAM it only cuts top and bottom.
 - **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
   name. If the result has changed since it was last saved, Pixelkorn asks before a new image,
   before "Clear" and before closing: Save, Discard or Cancel.

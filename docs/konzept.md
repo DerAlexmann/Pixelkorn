@@ -32,7 +32,8 @@ Farben und Grenzen eines Systems der 80er und 90er.
 3. Verkleinern: Mehrheitsfarbe oder Mittelwert je Block
 4. Farben: k-means in OKLab auf 4–64 Farben oder feste Palette/Systemprofil
 5. Dithering: aus, Bayer 2/4/8, Floyd-Steinberg, Atkinson; Stärke regelbar
-6. Aufräumen: Einzelpixel, 1-px-Umriss, harte Transparenz
+6. Aufräumen: Einzelpixel, 1-px-Umriss, harte Transparenz; Sprite: Farbe oder Eckfarbe
+   durchsichtig (vor dem Umriss), danach auf den Inhalt zuschneiden
 7. Export: PNG im echten Raster (auch indiziert) und ganzzahlig vergrößert;
    bei Systemen mit nicht quadratischen Pixeln auch in der „Pixelform des Systems“
 
@@ -255,6 +256,22 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   freier Farbanzahl ohne Profil); rechnet im Hintergrund-Thread, Abbrechen vor dem nächsten
   Bild, Fehlerliste je Datei. Offen: Ordner `profile` und `voreinstellungen` der gepackten EXE
   prüfen.
+- **Sprite-Optionen** (Etappe 7c, Teil 1): `farbe_transparent` (wahlweise nur Flächen, die
+  zusammenhängend den Rand berühren; ohne Schleife je Pixel: waagerechte Läufe als Knoten, Wurzeln hängen an die kleinere Nachbarwurzel und alle
+  Wege werden verkürzt – auch verschlungene Flächen in wenigen Runden, 4096² unter 1 s),
+  `eckfarbe` (Mehrheit der deckenden Ecken, Gleichstand oben links zuerst),
+  `naechste_bildfarbe`, `auf_inhalt_zuschneiden` (Rand 0–16, Raster, nur senkrecht). In der
+  Kette nach dem Einzelpixel-Filter und vor dem Umriss; eine gewählte Farbe greift die
+  nächstliegende Ergebnisfarbe. Ohne Zellen, Kacheln und HAM fällt die Farbe aus der Palette,
+  wenn sie nirgends mehr steht. HAM bekommt danach einen zweiten Durchgang, weil durchsichtige
+  Pixel mitzählen; bei Zellen und Kacheln zählen sie nicht. Zuschneiden ganz am Ende, auf das
+  Zell- oder Kachelraster gerundet, bei HAM nur oben und unten. Werte `hintergrund`
+  (aus/farbe/auto), `hintergrund_farbe`, `hintergrund_nur_rand`, `auf_inhalt`,
+  `auf_inhalt_rand`; Kommandozeile `--transparent`, `--nur-rand`/`--ueberall` (Vorgabe wie
+  in der Oberfläche: nur vom Rand), `--auf-inhalt RAND|aus`. `verarbeiten(…, hinweise=)`
+  sammelt Einstellungen ohne Wirkung (Ecken schon durchsichtig, nichts durchsichtig geworden);
+  Statuszeile und Fehlerausgabe nennen sie. Oberfläche: Karte „7 Sprite“, „Speichern“ wird
+  Karte 8; „Festgehaltene“ ist ohne festgehaltene Farbe gesperrt.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

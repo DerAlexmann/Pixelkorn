@@ -3550,3 +3550,30 @@ def test_stapel_dialog(app, ui, tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_fragen", lambda *a: "stapel_abbrechen")
     app.schliessen()
     assert d.abbrechen_signal.is_set() and not platzhalter.exists()
+
+
+def test_sprite_karte(app, vorlage_pfad):
+    laden_und_warten(app, vorlage_pfad)
+    assert app.hintergrund_wahl.get() == app.t("hintergrund_aus")
+    assert "disabled" in app.inhalt_rand_feld.state()
+    assert app.hintergrund_fest_knopf.cget("state") == "disabled"
+    app.hintergrund_festgehalten()
+    assert app.status == ("hinweis", app.t("hintergrund_kein_fest"))
+    assert app.vars["hintergrund"].get() == "aus"
+    app._festhalten((0, 0))
+    assert app.hintergrund_fest_knopf.cget("state") == "normal"
+    app.hintergrund_festgehalten()
+    assert app.vars["hintergrund"].get() == "farbe"
+    assert app.vars["hintergrund_farbe"].get() == "#ff0000"
+    assert app.hintergrund_muster.cget("bg") == "#ff0000"
+    assert app.hintergrund_wahl.get() == app.t("hintergrund_farbe")
+    app.vars["auf_inhalt"].set(True)
+    assert "disabled" not in app.inhalt_rand_feld.state()
+    warten(app.root, lambda: fertig(app) and app.ergebnis.bild[0, 0, 3] == 0)
+    assert app.status[0] == "fertig", app.status
+    _gemerkt(app)
+    app.rueckgaengig()
+    app.rueckgaengig()
+    assert app.vars["hintergrund"].get() == "aus"
+    assert app.hintergrund_muster.cget("bg") == "#ffffff"
+    assert app.hintergrund_wahl.get() == app.t("hintergrund_aus")

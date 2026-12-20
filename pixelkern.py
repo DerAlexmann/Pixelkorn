@@ -1744,11 +1744,7 @@ def umriss(bild: np.ndarray, farbe: Sequence[int], erweitern: bool = False) -> n
     auch am Bildrand Platz hat.
     """
     _pruefe_bild(bild)
-    if len(farbe) != 3 or not all(0 <= int(k) <= 255 for k in farbe):
-        raise PixelkornFehler(
-            "Die Umrissfarbe braucht drei Werte von 0 bis 255.",
-            "The outline colour needs three values from 0 to 255.",
-        )
+    _farbe_pruefen(farbe, "Die Umrissfarbe", "The outline colour")
     if erweitern:
         bild = np.pad(bild, ((1, 1), (1, 1), (0, 0)))
     deckend = np.pad(bild[..., 3] > 0, 1)
@@ -1757,6 +1753,122 @@ def umriss(bild: np.ndarray, farbe: Sequence[int], erweitern: bool = False) -> n
     ergebnis = bild.copy()
     ergebnis[rand] = [*map(int, farbe), 255]
     return ergebnis
+
+
+MAX_INHALT_RAND = 16
+
+
+def _farbe_pruefen(farbe: Sequence[int], de: str, en: str) -> tuple[int, int, int]:
+    if len(farbe) != 3 or not all(0 <= int(k) <= 255 for k in farbe):
+        raise PixelkornFehler(
+            f"{de} braucht drei Werte von 0 bis 255.", f"{en} needs three values from 0 to 255."
+        )
+    return tuple(int(k) for k in farbe)
+
+
+def _vom_rand(maske: np.ndarray) -> np.ndarray:
+    """Der Teil von ``maske``, der zusammenhängend (4er-Nachbarschaft) den Bildrand
+    berührt. Waagerechte Läufe sind Knoten, Läufe benachbarter Zeilen mit gemeinsamer
+    Spalte verbunden; jede Runde hängt Wurzeln an die kleinere Nachbarwurzel und
+    verkürzt alle Wege. So bleibt die Zahl der Runden auch bei verschlungenen Flächen
+    klein, anders als beim schrittweisen Ausbreiten."""
+    if not maske.any():
+        return np.zeros_like(maske)
+    links = np.zeros_like(maske)
+    links[:, 1:] = maske[:, :-1]
+    nummer = np.cumsum((maske & ~links).ravel()).reshape(maske.shape) * maske
+    laeufe = int(nummer.max())
+    beide = maske[:-1] & maske[1:]
+    oben, unten = nummer[:-1][beide], nummer[1:][beide]
+    wurzel = np.arange(laeufe + 1)
+    # Jede Runde senkt mindestens eine Wurzel; die Grenze ist nur eine Absicherung.
+    for _ in range(laeufe + 1):
+        wo, wu = wurzel[oben], wurzel[unten]
+        anders = wo != wu
+        if not anders.any():
+            break
+        np.minimum.at(wurzel, np.maximum(wo, wu)[anders], np.minimum(wo, wu)[anders])
+        while True:
+            weiter = wurzel[wurzel]
+            if (weiter == wurzel).all():
+                break
+            wurzel = weiter
+    rand = np.concatenate([nummer[0], nummer[-1], nummer[:, 0], nummer[:, -1]])
+    getroffen = np.zeros(laeufe + 1, bool)
+    getroffen[wurzel[rand[rand > 0]]] = True
+    getroffen[0] = False
+    return getroffen[wurzel][nummer]
+
+
+def farbe_transparent(bild: np.ndarray, farbe: Sequence[int], nur_rand: bool = False) -> np.ndarray:
+    """Deckende Pixel in ``farbe`` werden durchsichtig; mit ``nur_rand`` nur Flächen,
+    die zusammenhängend den Bildrand berühren – gleiche Farben im Motiv bleiben."""
+    _pruefe_bild(bild)
+    farbe = _farbe_pruefen(farbe, "Die Hintergrundfarbe", "The background colour")
+    maske = (bild[..., 3] > 0) & (bild[..., :3] == np.asarray(farbe, np.uint8)).all(axis=2)
+    if nur_rand and maske.any():
+        maske = _vom_rand(maske)
+    ergebnis = bild.copy()
+    ergebnis[maske] = 0
+    return ergebnis
+
+
+def eckfarbe(bild: np.ndarray) -> tuple[int, int, int] | None:
+    """Die häufigste Farbe der vier deckenden Ecken, bei Gleichstand die erste in der
+    Reihenfolge oben links, oben rechts, unten links, unten rechts; ``None``, wenn alle
+    Ecken durchsichtig sind."""
+    _pruefe_bild(bild)
+    ecken = [bild[0, 0], bild[0, -1], bild[-1, 0], bild[-1, -1]]
+    farben = [tuple(int(k) for k in p[:3]) for p in ecken if p[3] > 0]
+    if not farben:
+        return None
+    return max(farben, key=farben.count)
+
+
+def naechste_bildfarbe(bild: np.ndarray, farbe: Sequence[int]) -> tuple[int, int, int] | None:
+    """Die deckende Farbe im Bild, die ``farbe`` am nächsten liegt (RGB-Abstand)."""
+    _pruefe_bild(bild)
+    farbe = _farbe_pruefen(farbe, "Die Hintergrundfarbe", "The background colour")
+    deckend = bild[..., :3][bild[..., 3] > 0]
+    if not len(deckend):
+        return None
+    vorhanden = np.unique(deckend, axis=0).astype(np.int32)
+    abstand = ((vorhanden - np.asarray(farbe, np.int32)) ** 2).sum(axis=1)
+    return tuple(int(k) for k in vorhanden[abstand.argmin()])
+
+
+def auf_inhalt_zuschneiden(
+    bild: np.ndarray, rand: int = 0, raster: tuple[int, int] = (1, 1), nur_senkrecht: bool = False
+) -> np.ndarray:
+    """Durchsichtigen Rand wegschneiden; ``rand`` Pixel bleiben stehen, soweit das Bild
+    sie hergibt. ``raster``: Der Ausschnitt beginnt und endet auf Vielfachen dieser
+    Zellgröße (Breite, Höhe), damit Zellen und Kacheln an ihrem Platz bleiben.
+    ``nur_senkrecht``: nur oben und unten schneiden (HAM: Jede Zeile beginnt links)."""
+    _pruefe_bild(bild)
+    if not 0 <= rand <= MAX_INHALT_RAND:
+        raise PixelkornFehler(
+            f"Der Rand muss zwischen 0 und {MAX_INHALT_RAND} Pixeln liegen.",
+            f"The margin must be between 0 and {MAX_INHALT_RAND} pixels.",
+        )
+    sichtbar = bild[..., 3] > 0
+    if not sichtbar.any():
+        raise PixelkornFehler(
+            "Das Ergebnis hat keine sichtbaren Pixel, es gibt nichts zuzuschneiden.",
+            "The result has no visible pixels, there is nothing to crop.",
+        )
+    h, w = sichtbar.shape
+    zeilen = np.flatnonzero(sichtbar.any(axis=1))
+    spalten = np.flatnonzero(sichtbar.any(axis=0))
+    rb, rh = raster
+
+    def grenzen(erste: int, letzte: int, schritt: int, laenge: int) -> tuple[int, int]:
+        anfang = max(0, erste - rand) // schritt * schritt
+        ende = min(laenge, -(-min(laenge, letzte + 1 + rand) // schritt) * schritt)
+        return anfang, ende
+
+    oben, unten = grenzen(zeilen[0], zeilen[-1], rh, h)
+    links, rechts = (0, w) if nur_senkrecht else grenzen(spalten[0], spalten[-1], rb, w)
+    return bild[oben:unten, links:rechts].copy()
 
 
 # ---------------------------------------------------------------------------
@@ -3925,6 +4037,12 @@ class Einstellungen:
     einzelpixel: bool = False
     umriss_farbe: tuple[int, int, int] | None = None
     umriss_erweitern: bool = False
+    # Sprite: eine Ergebnisfarbe (die nächstliegende zu dieser) oder die Eckfarbe wird
+    # durchsichtig, wahlweise nur vom Rand aus; danach auf den Inhalt zuschneiden.
+    hintergrund_farbe: tuple[int, int, int] | None = None
+    hintergrund_auto: bool = False
+    hintergrund_nur_rand: bool = True
+    auf_inhalt_rand: int | None = None
     helligkeit: float = 1.0
     kontrast: float = 1.0
     saettigung: float = 1.0
@@ -3946,6 +4064,8 @@ FARBEN_MODI = ("anzahl", "palette")
 PROZENT_MAX = round(FAKTOR_MAX * 100)
 
 # Name → Vorgabe. Der Typ der Vorgabe bestimmt die Prüfung beim Laden.
+HINTERGRUND_MODI = ("aus", "farbe", "auto")
+
 WERTE_VORGABEN: dict[str, object] = {
     "profil": "",
     "profil_modus": 1,
@@ -3969,6 +4089,11 @@ WERTE_VORGABEN: dict[str, object] = {
     "umriss_an": False,
     "umriss_farbe": "#000000",
     "umriss_erweitern": False,
+    "hintergrund": "aus",
+    "hintergrund_farbe": "#ffffff",
+    "hintergrund_nur_rand": True,
+    "auf_inhalt": False,
+    "auf_inhalt_rand": 0,
     "skalieren": "4",
     "indiziert": False,
     "bildschirm": False,
@@ -3979,6 +4104,7 @@ WERTE_AUSWAHL = {
     "verkleinern": VERKLEINERN_MODI,
     "farben_modus": FARBEN_MODI,
     "dithering": DITHERING,
+    "hintergrund": HINTERGRUND_MODI,
 }
 WERTE_BEREICHE = {
     "helligkeit": (0, PROZENT_MAX),
@@ -3988,6 +4114,7 @@ WERTE_BEREICHE = {
     "transparenz": (1, 255),
     "dither_staerke": (0, 100),
     "profil_modus": (1, MAX_PROFIL_MODI),
+    "auf_inhalt_rand": (0, MAX_INHALT_RAND),
 }
 MAX_WERT_TEXT = 4096
 
@@ -4004,6 +4131,7 @@ FELDNAMEN = {
     "farbanzahl": ("Anzahl Farben", "Number of colours"),
     "profil_modus": ("Modus", "Mode"),
     "skalieren": ("Vergrößern ×", "Scale ×"),
+    "auf_inhalt_rand": ("Auf Inhalt zuschneiden, Rand", "Crop to content, margin"),
 }
 
 
@@ -4035,7 +4163,7 @@ def werte_pruefen(roh: object) -> tuple[dict[str, object], list[str]]:
             gut = wert in WERTE_AUSWAHL[name]
         elif name in WERTE_BEREICHE:
             gut = WERTE_BEREICHE[name][0] <= wert <= WERTE_BEREICHE[name][1]
-        elif name == "umriss_farbe":
+        elif name in ("umriss_farbe", "hintergrund_farbe"):
             gut = re.fullmatch(r"#[0-9a-fA-F]{6}", wert) is not None
         elif name == "profil":
             # Kennungen sind Dateinamen: kurz und ohne Steuerzeichen.
@@ -4081,12 +4209,20 @@ def einstellungen_aus_werte(
     """
     # Auswahlen und Schalter, die immer gelten: None hieße sonst still „aus“ oder „auto“.
     pflicht = ["profil", "raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
-    pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern"]
+    pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern", "auf_inhalt"]
     if werte.get("umriss_an"):
         pflicht.append("umriss_farbe")
+    if werte.get("hintergrund") == "farbe":
+        pflicht.append("hintergrund_farbe")
+    if werte.get("hintergrund") != "aus":
+        pflicht.append("hintergrund_nur_rand")
+    if werte.get("auf_inhalt"):
+        pflicht.append("auf_inhalt_rand")
     unlesbar = [name for name in pflicht if werte.get(name) is None]
     if werte.get("dithering") not in DITHERING:
         unlesbar.append("dithering")
+    if werte.get("hintergrund") not in HINTERGRUND_MODI:
+        unlesbar.append("hintergrund")
     if unlesbar:
         raise WerteUnlesbar(unlesbar)
     modus = werte["raster_modus"]
@@ -4154,9 +4290,21 @@ def einstellungen_aus_werte(
     else:
         e.farben = werte_zahl(werte, "farben", 2, 256, "farbanzahl")
     if werte["umriss_an"]:
-        farbe = werte["umriss_farbe"]
-        e.umriss_farbe = tuple(int(farbe[i : i + 2], 16) for i in (1, 3, 5))
+        e.umriss_farbe = _hexwert(werte["umriss_farbe"])
+    if werte["hintergrund"] != "aus":
+        e.hintergrund_auto = werte["hintergrund"] == "auto"
+        if not e.hintergrund_auto:
+            e.hintergrund_farbe = _hexwert(werte["hintergrund_farbe"])
+        e.hintergrund_nur_rand = werte["hintergrund_nur_rand"]
+    if werte["auf_inhalt"]:
+        e.auf_inhalt_rand = werte_zahl(
+            werte, "auf_inhalt_rand", *WERTE_BEREICHE["auf_inhalt_rand"], "auf_inhalt_rand"
+        )
     return e
+
+
+def _hexwert(farbe: str) -> tuple[int, int, int]:
+    return tuple(int(farbe[i : i + 2], 16) for i in (1, 3, 5))
 
 
 VOREINSTELLUNG_FORMAT = 1
@@ -4401,13 +4549,28 @@ def verkleinert(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = Non
     return klein
 
 
+HINWEIS_ECKEN_DURCHSICHTIG = (
+    "Eckfarbe: Alle vier Ecken sind schon durchsichtig, nichts wurde geändert.",
+    "Corner colour: all four corners are already transparent, nothing was changed.",
+)
+HINWEIS_NICHTS_DURCHSICHTIG = (
+    "Hintergrund: Keine Fläche wurde durchsichtig – die Farbe berührt den Rand nicht.",
+    "Background: no area became transparent – the colour does not touch the edge.",
+)
+
+
 def verarbeiten(
-    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
+    bild: np.ndarray,
+    e: Einstellungen,
+    erkannt: Raster | None = None,
+    hinweise: list[tuple[str, str]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
 
     ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
     reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
+    ``hinweise`` bekommt (deutsch, englisch) für Einstellungen, die nichts bewirkt
+    haben, damit Oberfläche und Kommandozeile sie nennen können.
     """
     if e.modus is not None and e.palette is not None:
         raise PixelkornFehler(
@@ -4449,22 +4612,58 @@ def verarbeiten(
         klein = dithern(klein, palette, e.dithering, e.dither_staerke)
     if e.einzelpixel:
         klein = einzelpixel_entfernen(klein)
+    # Vor dem Umriss, damit er das Sprite statt des Hintergrunds umschließt.
+    hintergrund = (
+        eckfarbe(klein)
+        if e.hintergrund_auto
+        else None
+        if e.hintergrund_farbe is None
+        else naechste_bildfarbe(klein, e.hintergrund_farbe)
+    )
+    if e.hintergrund_auto and hintergrund is None and hinweise is not None:
+        hinweise.append(HINWEIS_ECKEN_DURCHSICHTIG)
+    if hintergrund is not None:
+        vorher = int((klein[..., 3] > 0).sum())
+        klein = farbe_transparent(klein, hintergrund, e.hintergrund_nur_rand)
+        if int((klein[..., 3] > 0).sum()) == vorher and hinweise is not None:
+            hinweise.append(HINWEIS_NICHTS_DURCHSICHTIG)
+        if not (klein[..., 3] > 0).any():
+            raise PixelkornFehler(
+                "Das Ergebnis hat keine sichtbaren Pixel – der Hintergrund war die einzige Farbe.",
+                "The result has no visible pixels – the background was the only colour.",
+            )
+        uebrig = klein[..., :3][klein[..., 3] > 0]
+        noch_da = (uebrig == np.asarray(hintergrund, np.uint8)).all(axis=1).any()
+        # Mit Zellen, Kacheln und HAM zeigen Nummern in die Palette; sie bleibt ganz.
+        if not noch_da and zellen is None and kacheln is None and not ham:
+            palette = palette[~(palette == np.asarray(hintergrund, np.uint8)).all(axis=1)]
     if umrissfarbe is not None:
         klein = umriss(klein, umrissfarbe, e.umriss_erweitern)
         farbe = np.asarray(umrissfarbe, np.uint8)
         if not (palette == farbe).all(axis=1).any():
             palette = np.vstack([palette, farbe])
-    if zellen is not None and (e.einzelpixel or umrissfarbe is not None):
+    nachgesetzt = e.einzelpixel or umrissfarbe is not None
+    if zellen is not None and nachgesetzt:
         # Filter und Umriss setzen Farben ohne Blick auf die Zellen; ein zweiter Durchgang
         # stellt die Grenze wieder her und lässt Zellen, die sie einhalten, unverändert.
         klein = zellen_anwenden(klein, palette, zellen)
-    if kacheln is not None and (e.einzelpixel or umrissfarbe is not None):
+    if kacheln is not None and nachgesetzt:
         # Wie bei den Zellen: Jede Kachel bekommt wieder genau eine Unterpalette.
         erlaubt = kacheln_farben(klein, palette, unterpaletten, kacheln)
         klein = dithern(klein, palette, "aus", 1.0, erlaubt)
-    if ham and (e.einzelpixel or umrissfarbe is not None):
-        # Wie bei den Zellen: Pixel, die die Regel schon erreicht, bleiben stehen.
+    if ham and (nachgesetzt or hintergrund is not None):
+        # Wie bei den Zellen: Pixel, die die Regel schon erreicht, bleiben stehen. Auch
+        # durchsichtige Pixel zählen hier mit, denn die Hardware zeigt sie.
         klein = ham_anwenden(klein, palette, ham, e.modus.bits[0])
+    if e.auf_inhalt_rand is not None:
+        raster = (
+            (zellen.breite, zellen.hoehe)
+            if zellen is not None
+            else (kacheln.breite, kacheln.hoehe)
+            if kacheln is not None
+            else (1, 1)
+        )
+        klein = auf_inhalt_zuschneiden(klein, e.auf_inhalt_rand, raster, nur_senkrecht=bool(ham))
     return klein, palette
 
 
@@ -4613,6 +4812,21 @@ def _hexfarbe(text: str) -> tuple[int, int, int]:
         return tuple(int(inhalt[i : i + 2], 16) for i in (0, 2, 4))
     except ValueError as fehler:
         raise argparse.ArgumentTypeError(f"keine Farbe im Format RRGGBB: {text!r}") from fehler
+
+
+def _hintergrund(text: str) -> tuple[int, int, int] | str:
+    return "auto" if text.strip().lower() == "auto" else _hexfarbe(text)
+
+
+def _inhalt_rand(text: str) -> int | None:
+    if text.strip().lower() == "aus":
+        return None
+    try:
+        return _zahl_im_bereich(0, MAX_INHALT_RAND)(text)
+    except argparse.ArgumentTypeError as fehler:
+        raise argparse.ArgumentTypeError(
+            f"RAND muss 0 bis {MAX_INHALT_RAND} oder aus sein: {text!r}"
+        ) from fehler
 
 
 def _blockgroesse(text: str) -> float:
@@ -4774,6 +4988,35 @@ def _parser() -> argparse.ArgumentParser:
         "--umriss-erweitern", action="store_true", help="Bild für den Umriss um 1 px erweitern"
     )
     p.add_argument(
+        "--transparent",
+        type=_hintergrund,
+        metavar="RRGGBB|auto",
+        help="diese Ergebnisfarbe (die nächstliegende) durchsichtig machen; "
+        "auto: die häufigste Eckfarbe",
+    )
+    rand = p.add_mutually_exclusive_group()
+    rand.add_argument(
+        "--nur-rand",
+        dest="nur_rand",
+        action="store_true",
+        default=None,
+        help="mit --transparent nur Flächen, die zusammenhängend den Bildrand berühren (Vorgabe)",
+    )
+    rand.add_argument(
+        "--ueberall",
+        dest="nur_rand",
+        action="store_false",
+        default=None,
+        help="mit --transparent die Farbe überall durchsichtig machen, auch im Motiv",
+    )
+    p.add_argument(
+        "--auf-inhalt",
+        type=_inhalt_rand,
+        metavar="RAND|aus",
+        help=f"durchsichtigen Rand wegschneiden, RAND Pixel (0–{MAX_INHALT_RAND}) stehen "
+        "lassen; aus: nicht zuschneiden",
+    )
+    p.add_argument(
         "--skalieren", type=_zahl_im_bereich(1, 64), default=1, help="ganzzahlig vergrößern"
     )
     p.add_argument(
@@ -4930,6 +5173,19 @@ def _angaben_einstellungen(
         e.transparenz_schwelle = args.transparenz
     if "umriss" in gegeben:
         e.umriss_farbe = args.umriss
+    if "transparent" in gegeben:
+        e.hintergrund_auto = args.transparent == "auto"
+        e.hintergrund_farbe = None if e.hintergrund_auto else args.transparent
+    if "nur_rand" in gegeben:
+        if not e.hintergrund_auto and e.hintergrund_farbe is None:
+            raise PixelkornFehler(
+                "--nur-rand und --ueberall brauchen --transparent "
+                "oder eine Voreinstellung mit Hintergrund.",
+                "--nur-rand and --ueberall need --transparent or a preset with a background.",
+            )
+        e.hintergrund_nur_rand = args.nur_rand
+    if "auf_inhalt" in gegeben:
+        e.auf_inhalt_rand = args.auf_inhalt
     return e, werte, feste if e.palette is not None else None, hinweis
 
 
@@ -5066,7 +5322,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     for eingabe in eingaben:
         try:
             vorlage = _vorlage(eingabe, args.zuschnitt)
-            ergebnis, palette = verarbeiten(vorlage, einstellungen)
+            hinweise: list[tuple[str, str]] = []
+            ergebnis, palette = verarbeiten(vorlage, einstellungen, hinweise=hinweise)
+            for text, _englisch in hinweise:
+                print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
             ziel = None
             if not args.nur_sheet:
                 gross = vergroessern(ergebnis, *faktoren)

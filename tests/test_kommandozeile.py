@@ -360,9 +360,9 @@ def test_auto_reicht_verkleinern_durch(tmp_path, monkeypatch, argumente, erwarte
     gesehen = []
     echt = pk.verarbeiten
 
-    def merken(bild, einstellungen):
+    def merken(bild, einstellungen, hinweise=None):
         gesehen.append((einstellungen.automatisch, einstellungen.verkleinern))
-        return echt(bild, einstellungen)
+        return echt(bild, einstellungen, hinweise=hinweise)
 
     monkeypatch.setattr(pk, "verarbeiten", merken)
     assert pk.main([str(tmp_path / "pseudo.png"), *argumente]) == 0

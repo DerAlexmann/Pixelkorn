@@ -666,7 +666,20 @@ TEXTE: dict[str, tuple[str, str]] = {
     "umriss": ("1-px-Umriss", "1 px outline"),
     "umriss_farbe": ("Farbe …", "Colour …"),
     "umriss_erweitern": ("Bild dafür um 1 px erweitern", "Grow image by 1 px for it"),
-    "karte_speichern": ("7  Speichern", "7  Save"),
+    "karte_sprite": ("7  Sprite", "7  Sprite"),
+    "hintergrund": ("Hintergrund durchsichtig", "Transparent background"),
+    "hintergrund_aus": ("Aus", "Off"),
+    "hintergrund_farbe": ("Diese Farbe", "This colour"),
+    "hintergrund_auto": ("Eckfarbe", "Corner colour"),
+    "hintergrund_waehlen": ("Farbe …", "Colour …"),
+    "hintergrund_fest": ("Festgehaltene", "Held colour"),
+    "hintergrund_nur_rand": ("Nur vom Rand aus", "Only from the edge"),
+    "auf_inhalt_rand": ("Auf Inhalt zuschneiden, Rand", "Crop to content, margin"),
+    "hintergrund_kein_fest": (
+        "Erst eine Farbe festhalten: Pipette oder Klick in die Farbliste.",
+        "Hold a colour first: pipette or click in the colour list.",
+    ),
+    "karte_speichern": ("8  Speichern", "8  Save"),
     "skalieren": ("Vergrößern ×", "Scale ×"),
     "indiziert": ("Indiziertes PNG", "Indexed PNG"),
     "bild_speichern": ("Bild speichern …", "Save image …"),
@@ -797,6 +810,40 @@ TEXTE: dict[str, tuple[str, str]] = {
         "background.",
     ),
     "tipp_umriss_farbe": ("Farbe des Umrisses wählen.", "Choose the outline colour."),
+    "tipp_hintergrund": (
+        "Macht eine Farbe des Ergebnisses durchsichtig, etwa einen einfarbigen Hintergrund. "
+        "„Diese Farbe“ nimmt die Ergebnisfarbe, die der gewählten am nächsten liegt; "
+        "„Eckfarbe“ die häufigste Farbe der vier Ecken. Geschieht vor dem Umriss.",
+        "Makes one colour of the result transparent, such as a plain background. "
+        "“This colour” takes the result colour closest to the chosen one; "
+        "“Corner colour” the most frequent colour of the four corners. Happens before "
+        "the outline.",
+    ),
+    "tipp_hintergrund_waehlen": (
+        "Farbe wählen, die durchsichtig werden soll.",
+        "Choose the colour that becomes transparent.",
+    ),
+    "tipp_hintergrund_fest": (
+        "Übernimmt die mit Pipette oder Farbliste festgehaltene Farbe.",
+        "Takes the colour held with the pipette or the colour list.",
+    ),
+    "tipp_hintergrund_nur_rand": (
+        "Nur Flächen dieser Farbe, die zusammenhängend den Bildrand berühren. Gleiche "
+        "Farben im Motiv, etwa Augen, bleiben stehen.",
+        "Only areas of this colour that touch the image edge without a gap. The same "
+        "colour inside the motif, such as eyes, stays.",
+    ),
+    "tipp_auf_inhalt": (
+        "Schneidet den durchsichtigen Rand weg; die Zahl gibt an, wie viele Pixel Rand "
+        "stehen bleiben. Mit Zellen oder Kacheln wird auf deren Raster gerundet, bei HAM "
+        "nur oben und unten geschnitten.",
+        "Cuts away the transparent border; the number says how many pixels of margin stay. "
+        "With cells or tiles it rounds to their grid; with HAM it cuts only top and bottom.",
+    ),
+    "tipp_auf_inhalt_rand": (
+        "Pixel Rand, die nach dem Zuschneiden stehen bleiben (0 bis 16).",
+        "Pixels of margin that stay after cropping (0 to 16).",
+    ),
     "tipp_umriss_erweitern": (
         "Macht das Bild an jeder Seite 1 Pixel größer, damit der Umriss auch am Bildrand "
         "Platz hat. Mit Systemprofil wird das Bild dafür 2 Pixel kleiner eingepasst.",
@@ -1935,6 +1982,8 @@ class Ergebnis:
     zellen: pk.Zellen | pk.Kacheln | None = None
     # Hold-and-Modify (6 oder 8): Die Palette sind dann nur die Grundfarben.
     ham: int = 0
+    # Einstellungen, die nichts bewirkt haben, als (deutsch, englisch).
+    hinweise: tuple[tuple[str, str], ...] = ()
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -1954,12 +2003,15 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
         except pk.PixelkornFehler as fehler:
             raise ErkennungsFehler(str(fehler), fehler.englisch) from fehler
     raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
-    bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt)
+    hinweise: list[tuple[str, str]] = []
+    bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt, hinweise)
     pixelform = e.modus.pixelform if e.modus is not None else None
     zellen = (e.modus.zellen or e.modus.kacheln) if e.modus is not None else None
     haeufigkeit = tuple(farb_haeufigkeit(bild))
     ham = e.modus.ham if e.modus is not None else 0
-    return Ergebnis(bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen, ham)
+    return Ergebnis(
+        bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen, ham, tuple(hinweise)
+    )
 
 
 class Rechner:
@@ -4017,6 +4069,7 @@ class App:
         self._karte_farben(karten)
         self._karte_dithering(karten)
         self._karte_aufraeumen(karten)
+        self._karte_sprite(karten)
         self._karte_speichern(karten)
         # Bei Windows-Skalierung über 100 % wächst die Schrift, feste Pixel nicht:
         # Die Spalte richtet sich deshalb nach dem breitesten Inhalt.
@@ -4635,6 +4688,60 @@ class App:
         haken.pack(side="left", padx=(20, 0))
         self._tipp("umriss_erweitern", haken)
 
+    def _karte_sprite(self, eltern) -> None:
+        innen = self._karte(eltern, "karte_sprite")
+        zeile = self._zeile(innen)
+        self._tipp("hintergrund", self._beschriftung(zeile, "hintergrund"))
+        var = self.vars["hintergrund"]
+        namen = {v: self.t(f"hintergrund_{v}") for v in pk.HINTERGRUND_MODI}
+        modus_von = {name: v for v, name in namen.items()}
+        wahl = ttk.Combobox(
+            zeile, values=list(namen.values()), state="readonly", width=12, font=FONT_SMALL
+        )
+        wahl.pack(side="right")
+        self._tipp("hintergrund", wahl)
+        wahl.bind("<<ComboboxSelected>>", lambda _e: var.set(modus_von[wahl.get()]))
+        zeile = self._zeile(innen)
+        self.hintergrund_muster = tk.Label(
+            zeile, width=3, bg=self.vars["hintergrund_farbe"].get(), relief="solid", bd=1
+        )
+        self.hintergrund_muster.pack(side="right")
+        self._tipp("hintergrund_waehlen", self.hintergrund_muster)
+        waehlen = self._knopf(zeile, "hintergrund_waehlen", self.hintergrundfarbe_waehlen)
+        waehlen.pack(side="right", padx=(0, 6))
+        self.hintergrund_fest_knopf = self._knopf(
+            zeile, "hintergrund_fest", self.hintergrund_festgehalten
+        )
+        self.hintergrund_fest_knopf.pack(side="right", padx=(0, 6))
+        self._fest_knopf_zeigen()
+        nur_rand = ttk.Checkbutton(
+            self._zeile(innen),
+            text=self.t("hintergrund_nur_rand"),
+            variable=self.vars["hintergrund_nur_rand"],
+        )
+        nur_rand.pack(side="left", padx=(20, 0))
+        self._tipp("hintergrund_nur_rand", nur_rand)
+        zeile = self._zeile(innen)
+        haken = ttk.Checkbutton(
+            zeile, text=self.t("auf_inhalt_rand"), variable=self.vars["auf_inhalt"]
+        )
+        haken.pack(side="left")
+        self._tipp("auf_inhalt", haken)
+        rand = self._zahlfeld(zeile, "auf_inhalt_rand", 0, pk.MAX_INHALT_RAND)
+        rand.pack(side="right")
+
+        def zeigen(*_a):
+            # Auch Rückgängig, Voreinstellungen und Zurücksetzen schreiben die Variablen.
+            wert = var.get()
+            wahl.set(namen.get(wert, ""))
+            nur_rand.state(["disabled" if wert == "aus" else "!disabled"])
+            rand.state(["!disabled" if self.vars["auf_inhalt"].get() else "disabled"])
+
+        zeigen()
+        spuren = [(v, v.trace_add("write", zeigen)) for v in (var, self.vars["auf_inhalt"])]
+        wahl.bind("<Destroy>", lambda _e: [v.trace_remove("write", spur) for v, spur in spuren])
+        self.hintergrund_wahl, self.inhalt_rand_feld = wahl, rand
+
     def _karte_speichern(self, eltern) -> None:
         innen = self._karte(eltern, "karte_speichern")
         zeile = self._zeile(innen)
@@ -4747,7 +4854,7 @@ class App:
         art, _alt = self.status
         if art == "leer":
             self.status = ("leer", self.t("status_leer"))
-        elif art == "fertig" and self.ergebnis is not None:
+        elif art in ("fertig", "hinweis") and self.ergebnis is not None:
             self._status_fertig()
         elif art == "rechnet":
             self.status = ("rechnet", self.t("status_rechnet"))
@@ -4796,7 +4903,9 @@ class App:
             inhalt += self.t(
                 "status_raster", schritt=zahl.replace(".", ",") if self.sprache == "de" else zahl
             )
-        self.status = ("fertig", inhalt)
+        for deutsch, englisch in e.hinweise:
+            inhalt += " · " + (deutsch if self.sprache == "de" else englisch)
+        self.status = ("hinweis" if e.hinweise else "fertig", inhalt)
 
     # ------------------------------------------------------------- Laden
     def oeffnen(self) -> None:
@@ -4941,6 +5050,29 @@ class App:
             self.vars["umriss_an"].set(True)
             self.umriss_muster.configure(bg=farbe)
 
+    def _hintergrund_setzen(self, farbe: str) -> None:
+        self.vars["hintergrund_farbe"].set(farbe)
+        self.vars["hintergrund"].set("farbe")
+        self.hintergrund_muster.configure(bg=farbe)
+
+    def hintergrundfarbe_waehlen(self) -> None:
+        _rgb, farbe = colorchooser.askcolor(
+            self.vars["hintergrund_farbe"].get(), parent=self.root, title=self.t("hintergrund")
+        )
+        if farbe:
+            self._hintergrund_setzen(farbe.lower())
+
+    def _fest_knopf_zeigen(self) -> None:
+        knopf = getattr(self, "hintergrund_fest_knopf", None)
+        if knopf is not None and knopf.winfo_exists():
+            knopf.configure(state="disabled" if self._festgehalten is None else "normal")
+
+    def hintergrund_festgehalten(self) -> None:
+        if self._festgehalten is None:
+            self._status_setzen("hinweis", self.t("hintergrund_kein_fest"))
+            return
+        self._hintergrund_setzen("#{:02x}{:02x}{:02x}".format(*self._festgehalten))
+
     # ------------------------------------------------------------- Verlauf
     def _stand(self) -> Stand:
         werte = {n: self.root.getvar(str(v)) for n, v in self.vars.items()}
@@ -4953,6 +5085,7 @@ class App:
         if hasattr(self, "palette_label"):
             self._palette_zeigen()
             self.umriss_muster.configure(bg=self.vars["umriss_farbe"].get())
+            self.hintergrund_muster.configure(bg=self.vars["hintergrund_farbe"].get())
 
     def _verlauf_planen(self) -> None:
         if self._verlauf_id is not None:
@@ -6143,6 +6276,7 @@ class App:
         self._anteile = dict(eintraege)
         if self._festgehalten not in self._anteile:
             self._festgehalten = None
+        self._fest_knopf_zeigen()
         gesamt = sum(self._anteile.values())
         self.farbliste_titel.configure(
             text=self.t("farbliste_titel", anzahl=len(eintraege))

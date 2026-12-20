@@ -26,6 +26,8 @@
   JSON-Datei (siehe [docs/profile.md](docs/profile.md)).
 - **Aufräumen**: einzelne Ausreißerpixel entfernen, einen 1-px-Umriss ziehen, halbtransparente
   Kanten hart machen.
+- **Sprite**: einen einfarbigen Hintergrund durchsichtig machen – gewählte Farbe oder die
+  häufigste Eckfarbe, wahlweise nur vom Rand aus – und auf den Inhalt zuschneiden.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
 - **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,
@@ -79,11 +81,18 @@ py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-s
 py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
 py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
+py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
 ```
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
 `--kontrast-pruefen` meldet die Farbpaare der Palette mit weniger als 3 : 1 Kontrast (WCAG).
 `--zuschnitt X,Y,B,H` schneidet die Vorlage vor allen anderen Schritten zu (Pixel der Vorlage).
+`--transparent RRGGBB` macht die nächstliegende Ergebnisfarbe durchsichtig, `--transparent auto`
+die häufigste Eckfarbe – wie in der Oberfläche nur Flächen, die den Bildrand berühren;
+`--ueberall` nimmt die Farbe auch im Motiv weg, `--nur-rand` stellt die Vorgabe gegen eine
+Voreinstellung wieder her. `--auf-inhalt RAND` schneidet den durchsichtigen Rand weg und lässt
+0 bis 16 Pixel stehen, `--auf-inhalt aus` schaltet das Zuschneiden einer Voreinstellung ab.
+Bewirkt der Hintergrund nichts, steht ein Hinweis auf der Fehlerausgabe.
 `--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
@@ -154,6 +163,16 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
 - **Farbliste**: rechts neben der Vorschau, alle Farben des Ergebnisses nach Häufigkeit; ein Klick
   auf eine Zeile markiert die Farbe und zeigt bei allen anderen Farben den Kontrast zu ihr (WCAG);
   ▲ markiert Paare unter 3 : 1. Die Liste lässt sich über der Vorschau ausblenden.
+- **Sprite**: „Hintergrund durchsichtig“ macht eine Farbe des Ergebnisses durchsichtig. „Diese
+  Farbe“ nimmt die Ergebnisfarbe, die der gewählten am nächsten liegt; „Farbe …“ wählt sie,
+  „Festgehaltene“ übernimmt die mit Pipette oder Farbliste festgehaltene Farbe. „Eckfarbe“ nimmt
+  die häufigste Farbe der vier Ecken. „Nur vom Rand aus“ lässt gleiche Farben im Motiv stehen,
+  etwa Augen. Bewirkt die Einstellung nichts – alle Ecken schon durchsichtig oder die Farbe ohne
+  Verbindung zum Rand –, nennt die Statuszeile das. Ohne Farbgrenzen je Zelle oder Kachel und
+  ohne HAM fällt die Farbe aus der Palette, wenn sie nirgends mehr steht. Das geschieht vor dem
+  Umriss, der so das Sprite umschließt. „Auf Inhalt zuschneiden“
+  entfernt danach den durchsichtigen Rand bis auf die eingestellten Pixel; mit Farbgrenzen je
+  Zelle oder Kachel bleibt der Zuschnitt auf deren Raster, bei HAM schneidet er nur oben und unten.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
   einen freien Dateinamen vor. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
   Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder
