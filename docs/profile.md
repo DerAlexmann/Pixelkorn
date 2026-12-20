@@ -206,7 +206,8 @@ Grundfarben.
 „Palette speichern“ und die Kontrastprüfung nutzen die Grundfarben, das Bild selbst kann
 tausende Farben haben; ein indiziertes PNG fasst dann nicht alle. Die Steuerbits und
 Bitebenen bildet Pixelkorn nicht nach: Es speichert das Bild, wie es auf dem Bildschirm
-erscheint.
+erscheint. In der Oberfläche nennt die Statuszeile die Farben im Bild und die Grundfarben;
+die Farbliste zeigt die 256 häufigsten Farben und darunter, wie viele weitere es gibt.
 
 ## Eigene Profile
 

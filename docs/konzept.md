@@ -231,7 +231,10 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   alle Zeilen gemeinsam; Fehlerverteilung über Fronten, Bayer als Versatz um Bruchteile einer
   Änderungsstufe, nach Filter und Umriss ein zweiter Durchgang. Zeilenanfang COLOR00 = Grundfarbe
   0, aus dem Handbuch abgeleitet, nicht ausdrücklich belegt. Eine Nachbesserung der
-  Grundfarben über die gewählten Pixel brachte unter 1 % und entfiel.
+  Grundfarben über die gewählten Pixel brachte unter 1 % und entfiel. Oberfläche: Profilkarte
+  nennt die HAM-Regel, Statuszeile „N Farben aus M Grundfarben“, Farbliste höchstens 256
+  Zeilen mit „… und N weitere“, „Palette speichern“ speichert die Grundfarben, der
+  Profil-Dialog meldet HAM wie abgeleitete Farben.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

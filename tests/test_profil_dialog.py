@@ -21,6 +21,8 @@ def test_jedes_eingebaute_profil_uebersteht_den_entwurf(ui, profil, sprache):
 def test_abgeleitete_farben_werden_gemeldet(ui):
     assert ui.entwurf_aus_profil(pk.profil_finden("amiga-ocs")[0], "de").abgeleitet
     assert not ui.entwurf_aus_profil(pk.profil_finden("cga")[0], "de").abgeleitet
+    # Amiga AGA hat keine abgeleiteten Farben, aber Hold-and-Modify.
+    assert ui.entwurf_aus_profil(pk.profil_finden("amiga-aga")[0], "de").abgeleitet
 
 
 def test_geaenderter_name_gilt_in_beiden_sprachen(ui):

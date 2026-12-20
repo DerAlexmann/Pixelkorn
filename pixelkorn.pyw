@@ -84,6 +84,8 @@ FARBLISTE_ZEILE_PX = 22
 ROLLBALKEN_PX = 10
 ROLLGRIFF_MIN_PX = 24
 FARBLISTE_BREITE_PX = 170
+# Hold-and-Modify ergibt tausende Farben; mehr Zeilen zeichnet die Liste nicht.
+FARBLISTE_MAX = 256
 BILDENDUNGEN = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".jfif")
 
 
@@ -358,10 +360,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     "pd_ordner": ("Ordner öffnen", "Open folder"),
     "pd_speichern": ("Speichern", "Save"),
     "pd_abgeleitet": (
-        "Die Vorlage bildet aus jeder gewählten Farbe weitere (wie Amiga EHB). Das fasst "
-        "keine Profildatei; die Kopie nutzt nur die Grundfarben.",
-        "The template derives further colours from each chosen one (like Amiga EHB). No "
-        "profile file can hold that; the copy uses the base colours only.",
+        "Die Vorlage bildet aus den gewählten Farben weitere (wie Amiga EHB oder "
+        "Hold-and-Modify). Das fasst keine Profildatei; die Kopie nutzt nur die Grundfarben.",
+        "The template derives further colours from the chosen ones (like Amiga EHB or "
+        "hold-and-modify). No profile file can hold that; the copy uses the base colours "
+        "only.",
     ),
     "pd_kopie_name": ("{name} – Kopie", "{name} – copy"),
     "pd_fehler_name": ("Das Profil braucht einen Namen.", "The profile needs a name."),
@@ -613,9 +616,9 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "tipp_palette_speichern": (
         "Die Farben des Ergebnisses als Palettendatei speichern, etwa für ein "
-        "Zeichenprogramm (Strg+Umschalt+S).",
+        "Zeichenprogramm (Strg+Umschalt+S). Bei Hold-and-Modify sind es die Grundfarben.",
         "Save the colours of the result as a palette file, e.g. for a drawing program "
-        "(Ctrl+Shift+S).",
+        "(Ctrl+Shift+S). With hold-and-modify these are the base colours.",
     ),
     "tipp_zoom": (
         "Vergrößerung der Vorschau. „Einpassen“ zeigt das ganze Bild (Strg+0). "
@@ -727,6 +730,7 @@ TEXTE: dict[str, tuple[str, str]] = {
     "raster_ab": ("Rasterlinien ab {zoom}×", "grid lines from {zoom}×"),
     "farbliste": ("Farbliste", "Colour list"),
     "farbliste_titel": ("{anzahl} Farben", "{anzahl} colours"),
+    "farbliste_weitere": ("… und {anzahl} weitere", "… and {anzahl} more"),
     "pipette": ("Pipette", "Colour picker"),
     "zuschnitt": ("Zuschnitt", "Crop"),
     "zuschnitt_weg": ("Ganzes Bild", "Full image"),
@@ -754,6 +758,10 @@ TEXTE: dict[str, tuple[str, str]] = {
     "status_fertig": (
         "{breite} × {hoehe} Pixel, {farben} Farben",
         "{breite} × {hoehe} pixels, {farben} colours",
+    ),
+    "status_fertig_ham": (
+        "{breite} × {hoehe} Pixel, {farben} Farben aus {grund} Grundfarben",
+        "{breite} × {hoehe} pixels, {farben} colours from {grund} base colours",
     ),
     "status_raster": (" · Raster ca. {schritt} px", " · grid approx. {schritt} px"),
     "status_gespeichert": ("Gespeichert: {pfad}", "Saved: {pfad}"),
@@ -1152,7 +1160,7 @@ def entwurf_aus_profil(profil: pk.Profil, sprache: str) -> ProfilEntwurf:
         modi=modi,
         name_paar=(profil.name, profil.name_en),
         herkunft_paar=None if ohne_herkunft else herkunft_paar,
-        abgeleitet=any(m.ableitungen for m in profil.modi),
+        abgeleitet=pk.hat_sonderregeln(profil),
     )
 
 
@@ -1497,6 +1505,8 @@ class Ergebnis:
     pixelform: tuple[int, int] | None = None
     # Zellen oder Kacheln des Modus, mit dem gerechnet wurde (für das Gitter ihrer Grenzen).
     zellen: pk.Zellen | pk.Kacheln | None = None
+    # Hold-and-Modify (6 oder 8): Die Palette sind dann nur die Grundfarben.
+    ham: int = 0
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -1520,7 +1530,8 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
     pixelform = e.modus.pixelform if e.modus is not None else None
     zellen = (e.modus.zellen or e.modus.kacheln) if e.modus is not None else None
     haeufigkeit = tuple(farb_haeufigkeit(bild))
-    return Ergebnis(bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen)
+    ham = e.modus.ham if e.modus is not None else 0
+    return Ergebnis(bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen, ham)
 
 
 class Rechner:
@@ -1720,6 +1731,11 @@ def zoom_stufen(grenze: int) -> list[int]:
     letzte – so lässt sich das Mögliche ganz ausschöpfen."""
     letzte = min(max(grenze, 1), ZOOM_STUFEN[-1])
     return [z for z in ZOOM_STUFEN if z < letzte] + [letzte]
+
+
+def farbliste_eintraege(haeufigkeit: Sequence) -> tuple[Sequence, int]:
+    """Die Einträge, die die Farbliste zeigt, und wie viele danach fehlen."""
+    return haeufigkeit[:FARBLISTE_MAX], max(0, len(haeufigkeit) - FARBLISTE_MAX)
 
 
 def farb_haeufigkeit(bild: np.ndarray) -> list[tuple[tuple[int, int, int], int]]:
@@ -3539,9 +3555,9 @@ class App:
             return self.t("profil_modus_waehlen")
         a, b = modus.pixelform
         info = self.t("profil_info", a=a, b=b)
-        regel = modus.zellen or modus.kacheln
+        regel = modus.regel(self.sprache)
         if regel is not None:
-            info += "\n" + regel.beschreibung(self.sprache)
+            info += "\n" + regel
         herkunft = profil.herkunft if self.sprache == "de" else profil.herkunft_en
         return f"{info}\n{herkunft}"
 
@@ -3832,7 +3848,16 @@ class App:
     def _status_fertig(self) -> None:
         e = self.ergebnis
         h, w = e.bild.shape[:2]
-        inhalt = self.t("status_fertig", breite=w, hoehe=h, farben=len(e.palette))
+        if e.ham:
+            inhalt = self.t(
+                "status_fertig_ham",
+                breite=w,
+                hoehe=h,
+                farben=len(e.haeufigkeit),
+                grund=len(e.palette),
+            )
+        else:
+            inhalt = self.t("status_fertig", breite=w, hoehe=h, farben=len(e.palette))
         if e.erkannt is not None and self.vorlage is not None:
             schritt = self.vorlage.shape[1] / e.erkannt.spalten
             zahl = f"{schritt:.1f}"
@@ -5012,7 +5037,8 @@ class App:
         zeile = self._px(FARBLISTE_ZEILE_PX)
         breite = max(liste.winfo_width(), self._px(FARBLISTE_BREITE_PX))
         markiert = None
-        for i, (rgb, anzahl) in enumerate(eintraege):
+        gezeigt, weitere = farbliste_eintraege(eintraege)
+        for i, (rgb, anzahl) in enumerate(gezeigt):
             y = i * zeile
             schrift = f["TEXT"]
             if rgb == self._festgehalten:
@@ -5066,7 +5092,17 @@ class App:
                     fill=f["DANGER"],
                     tags="schwach",
                 )
-        hoehe = len(eintraege) * zeile
+        if weitere:
+            liste.create_text(
+                12,
+                len(gezeigt) * zeile + zeile // 2,
+                text=self.t("farbliste_weitere", anzahl=weitere),
+                anchor="w",
+                font=FONT_SMALL,
+                fill=f["MUTED"],
+                tags="weitere",
+            )
+        hoehe = (len(gezeigt) + (1 if weitere else 0)) * zeile
         liste.configure(scrollregion=(0, 0, breite, hoehe))
         if neu:
             liste.yview_moveto(0)
@@ -5087,7 +5123,7 @@ class App:
     def _farbliste_klick(self, e) -> None:
         eintraege = self.ergebnis.haeufigkeit if self.ergebnis is not None else []
         i = int(self.farbliste.canvasy(e.y) // self._px(FARBLISTE_ZEILE_PX))
-        if 0 <= i < len(eintraege):
+        if 0 <= i < len(farbliste_eintraege(eintraege)[0]):
             rgb = eintraege[i][0]
             self._festgehalten = None if rgb == self._festgehalten else rgb
             self._farbliste_zeichnen()

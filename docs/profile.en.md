@@ -199,7 +199,9 @@ that already follow it stay unchanged. The outline colour takes one of the base 
 
 “Save palette” and the contrast check use the base colours; the image itself can have
 thousands of colours, and an indexed PNG then cannot hold them all. Pixelkorn does not model
-the control bits and bitplanes: it saves the image as it appears on screen.
+the control bits and bitplanes: it saves the image as it appears on screen. In the interface the status line names the colours
+in the image and the base colours; the colour list shows the 256 most frequent colours and,
+below them, how many more there are.
 
 ## Custom profiles
 

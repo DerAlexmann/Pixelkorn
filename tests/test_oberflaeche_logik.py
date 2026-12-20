@@ -1331,3 +1331,88 @@ def test_oberflaeche_spricht_niemanden_persoenlich_an(ui_modul):
         if anrede_de.search(de) or anrede_en.search(en)
     ]
     assert funde == []
+
+
+# --- Hold-and-Modify ----------------------------------------------------------
+
+
+def test_farbliste_zeigt_hoechstens_256_eintraege(ui_modul):
+    viele = [((i % 256, i // 256, 0), 1) for i in range(300)]
+    gezeigt, weitere = ui_modul.farbliste_eintraege(viele)
+    assert list(gezeigt) == viele[:256] and weitere == 44
+    assert ui_modul.farbliste_eintraege(viele[:256]) == (viele[:256], 0)
+    assert ui_modul.text("de", "farbliste_weitere", anzahl=44) == "… und 44 weitere"
+    assert ui_modul.text("en", "farbliste_weitere", anzahl=44) == "… and 44 more"
+
+
+def test_rechnen_merkt_hold_and_modify(ui_modul):
+    rng = np.random.default_rng(2)
+    bild = np.concatenate(
+        [rng.integers(0, 256, (48, 80, 3)), np.full((48, 80, 1), 255)], -1
+    ).astype(np.uint8)
+    modus = pk.profil_finden("amiga-ocs:7")[1]
+    ham = ui_modul.rechnen(ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=40, modus=modus)))
+    assert ham.ham == 6 and ham.zellen is None
+    assert len(ham.haeufigkeit) > len(ham.palette)
+    frei = ui_modul.rechnen(ui_modul.Auftrag(bild, pk.Einstellungen(ziel_breite=40)))
+    assert frei.ham == 0
+
+
+@pytest.mark.parametrize(
+    ("sprache", "ham", "erwartet"),
+    [
+        ("de", 6, "8 × 4 Pixel, 300 Farben aus 16 Grundfarben"),
+        ("en", 8, "8 × 4 pixels, 300 colours from 16 base colours"),
+        ("de", 0, "8 × 4 Pixel, 16 Farben"),
+    ],
+)
+def test_status_nennt_farben_im_bild_und_grundfarben(ui_modul, sprache, ham, erwartet):
+    ergebnis = SimpleNamespace(
+        bild=np.zeros((4, 8, 4), np.uint8),
+        palette=np.zeros((16, 3), np.uint8),
+        haeufigkeit=tuple(((i, 0, 0), 1) for i in range(300)),
+        ham=ham,
+        erkannt=None,
+    )
+    app = SimpleNamespace(sprache=sprache, ergebnis=ergebnis, vorlage=None)
+    app.t = lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte)
+    ui_modul.App._status_fertig(app)
+    assert app.status == ("fertig", erwartet)
+
+
+@pytest.mark.parametrize(
+    ("sprache", "zeile"),
+    [
+        ("de", "Hold-and-Modify (HAM8): 64 Grundfarben, sonst die Farbe links"),
+        ("en", "hold-and-modify (HAM8): 64 base colours, otherwise the colour to the left"),
+    ],
+)
+def test_profiltext_nennt_die_ham_regel(ui_modul, sprache, zeile):
+    app = SimpleNamespace(sprache=sprache)
+    app.t = lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte)
+    profil, modus = pk.profil_finden("amiga-aga:9")
+    assert zeile in ui_modul.App._profil_text(app, profil, modus)
+
+
+def test_hinweise_nennen_hold_and_modify(ui_modul):
+    for sprache, wort in (("de", "Hold-and-Modify"), ("en", "hold-and-modify")):
+        assert wort in ui_modul.text(sprache, "pd_abgeleitet")
+        assert wort in ui_modul.text(sprache, "tipp_palette_speichern")
+
+
+def test_klick_unter_die_letzte_gezeigte_farbe_haelt_nichts_fest(ui_modul):
+    zeile = ui_modul.FARBLISTE_ZEILE_PX
+    neu_gezeichnet = []
+    app = SimpleNamespace(
+        ergebnis=SimpleNamespace(haeufigkeit=tuple(((i, 0, 0), 1) for i in range(300))),
+        farbliste=SimpleNamespace(canvasy=lambda y: y),
+        _px=lambda wert: wert,
+        _festgehalten=None,
+        _farbliste_zeichnen=lambda: neu_gezeichnet.append(1),
+        _pipette_zeigen=lambda: None,
+    )
+    ui_modul.App._farbliste_klick(app, SimpleNamespace(y=255 * zeile + 1))
+    assert app._festgehalten == (255, 0, 0) and neu_gezeichnet == [1]
+    app._festgehalten = None
+    ui_modul.App._farbliste_klick(app, SimpleNamespace(y=256 * zeile + 1))
+    assert app._festgehalten is None and neu_gezeichnet == [1]
