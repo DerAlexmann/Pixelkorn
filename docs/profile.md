@@ -211,6 +211,28 @@ Bitebenen bildet Pixelkorn nicht nach: Es speichert das Bild, wie es auf dem Bil
 erscheint. In der Oberfläche nennt die Statuszeile die Farben im Bild und die Grundfarben;
 die Farbliste zeigt die 256 häufigsten Farben und darunter, wie viele weitere es gibt.
 
+## Apple II Hi-Res und Atari 2600
+
+**Apple II Hi-Res** folgt dem Apple II Reference Manual (1979): Jedes Byte zeigt 7 Punkte, sein
+oberstes Bit wählt die Farbgruppe Violett/Grün oder Blau/Orange. Ein einzelner Punkt in einer
+geraden Spalte erscheint violett oder blau, in einer ungeraden grün oder orange; zwei
+Nachbarpunkte zeigen Weiß, auch über Bytegrenzen hinweg. Die Farbwerte stammen aus Apples
+IIgs Technical Note #63. Pixelkorn wählt je Zeile alle Bytes gemeinsam so, dass das
+angezeigte Bild der Vorlage am nächsten kommt. Farbsäume an Bytegrenzen bildet es nicht nach.
+
+Dithering geht hier nur mit Bayer: Das Muster verschiebt die Vorlage vor der Wahl. Eine
+Fehlerverteilung würde der Löser beim nächsten Byte wieder umwerfen, deshalb bietet die
+Oberfläche Floyd-Steinberg und Atkinson in diesem Modus nicht an, und die Kommandozeile meldet
+sie als Fehler. Ein schon gewähltes Verfahren bleibt stehen; die Statuszeile meldet es.
+Bildbreiten, die kein Vielfaches von 7 sind, füllt Pixelkorn rechts auf und schneidet danach
+wieder ab.
+
+**Atari 2600** nutzt das Playfield nach dem Stella Programmer's Guide: 40 Punkte je Zeile, zwei
+Farben je Zeile aus 128. Farbton 1 liegt in Phase mit dem Farbburst, die Farbtöne 2 bis 15
+verteilen sich gleichmäßig über den Farbkreis. Die acht Helligkeitsstufen sind nicht gemessen,
+Pixelkorn verteilt sie linear; das Profil ist deshalb eine Näherung. Sprites und PAL/SECAM
+fehlen.
+
 ## Eigene Profile
 
 Am einfachsten entsteht ein eigenes Profil in der Oberfläche: „Neues Profil …“ in der Karte

@@ -2413,6 +2413,50 @@ def test_alles_zuruecksetzen_stellt_dithering_ab(app, schnell):
     assert app.dither_wahl.get() == "Aus" and app.dither_schieber.instate(["disabled"])
 
 
+def test_apple_ii_bietet_nur_bayer_an(app):
+    def werte():
+        return list(app.root.tk.splitlist(app.dither_wahl.cget("values")))
+
+    alle = len(pk.DITHERING)
+    app.vars["dithering"].set("atkinson")
+    app.vars["profil"].set("apple-ii")
+    app.vars["profil_modus"].set(1)
+    assert werte() == ["Aus", "Bayer 2 × 2", "Bayer 4 × 4", "Bayer 8 × 8"]
+    # Nicht still umgestellt: Die Rechnung meldet das Verfahren.
+    assert app.vars["dithering"].get() == "atkinson" and app.dither_wahl.get() == "Atkinson"
+    app.vars["profil"].set("")
+    assert len(werte()) == alle
+    # Direkter Wechsel zu einem Profil ohne die Regel.
+    app.vars["profil"].set("apple-ii")
+    app.vars["profil"].set("atari-2600")
+    assert len(werte()) == alle
+    # Ungültiger oder fehlender Modus: kein Modus, alle Verfahren.
+    app.vars["profil"].set("apple-ii")
+    for nummer in (0, 99, ""):
+        app.vars["profil_modus"].set(nummer)
+        assert len(werte()) == alle
+    # Neuaufbau beim Sprachwechsel behält die Sperre.
+    app.vars["profil_modus"].set(1)
+    app._sprache_setzen("en")
+    app.root.update()
+    assert werte() == ["Off", "Bayer 2 × 2", "Bayer 4 × 4", "Bayer 8 × 8"]
+    app._sprache_setzen("de")
+    app.root.update()
+    app.alles_zuruecksetzen()
+    assert len(werte()) == alle
+
+
+def test_apple_ii_meldet_fehlerverteilung(app, vorlage_pfad):
+    app.vars["dithering"].set("atkinson")
+    app._profil_gewaehlt(_profil_index(app, "apple-ii"))
+    app.laden(vorlage_pfad)
+    warten(app.root, lambda: fertig(app))
+    assert app.status[0] == "fehler" and "nur Bayer" in app.status[1]
+    app.vars["dithering"].set("bayer4")
+    warten(app.root, lambda: fertig(app) and app.status[0] != "fehler")
+    assert app.ergebnis is not None and app.ergebnis.pixelform == (6, 7)
+
+
 # ----------------------------------------------------------------- Systemprofile
 
 

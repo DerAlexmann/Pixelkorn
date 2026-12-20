@@ -205,6 +205,26 @@ the control bits and bitplanes: it saves the image as it appears on screen. In t
 in the image and the base colours; the colour list shows the 256 most frequent colours and,
 below them, how many more there are.
 
+## Apple II hi-res and Atari 2600
+
+**Apple II hi-res** follows the Apple II Reference Manual (1979): each byte shows 7 dots, its
+top bit selects the colour group violet/green or blue/orange. A single dot in an even column
+appears violet or blue, in an odd column green or orange; two neighbouring dots show white,
+also across byte borders. The colour values come from Apple's IIgs Technical Note #63.
+Pixelkorn chooses all bytes of a line together so that the displayed image comes closest to
+the template. It does not model colour fringes at byte borders.
+
+Dithering only works with Bayer here: the pattern shifts the template before choosing. The
+solver would undo an error diffusion at the next byte, so the interface does not offer
+Floyd-Steinberg and Atkinson in this mode, and the command line reports them as an error. A
+method already chosen stays; the status line reports it. Image widths that are not a multiple
+of 7 are padded on the right and cropped again afterwards.
+
+**Atari 2600** uses the playfield after the Stella Programmer's Guide: 40 dots per line, two
+colours per line out of 128. Hue 1 is in phase with the colour burst, hues 2 to 15 spread
+evenly around the colour wheel. The eight brightness levels are not measured; Pixelkorn
+spreads them linearly, so the profile is an approximation. Sprites and PAL/SECAM are missing.
+
 ## Custom profiles
 
 The easiest way to create a custom profile is in the interface: “New profile …” in the

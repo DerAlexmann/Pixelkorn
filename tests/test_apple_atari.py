@@ -428,3 +428,13 @@ def test_4_3_naeherung_bleibt_bei_kleinen_zahlen(breite, hoehe, form):
 @pytest.mark.parametrize(("breite", "hoehe"), [(160, 102), (176, 184), (999, 701), (37, 61)])
 def test_4_3_naeherung_hoechstens_16(breite, hoehe):
     assert max(pk.pixelform_4_3(breite, hoehe)) <= 16
+
+
+def test_verfahren_fuer_apple_nur_aus_und_bayer():
+    apple = _profil("apple-ii").modi[0]
+    assert pk.verfahren_fuer(apple) == ("aus", "bayer2", "bayer4", "bayer8")
+    assert pk.verfahren_fuer(None) == pk.DITHERING
+    assert pk.verfahren_fuer(_profil("atari-2600").modi[0]) == pk.DITHERING
+    bild = np.zeros((2, 7, 4), np.uint8)
+    for verfahren in pk.APPLE_VERFAHREN:
+        pk.apple_anwenden(bild, apple.palette, verfahren)

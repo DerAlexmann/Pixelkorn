@@ -609,6 +609,9 @@ def palette_anwenden(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 DITHERING = ("aus", "bayer2", "bayer4", "bayer8", "floyd-steinberg", "atkinson")
+# Apple II Hi-Res: Der Löser wählt die Bytes einer Zeile gemeinsam, eine Fehlerverteilung
+# würde er beim nächsten Byte wieder umwerfen.
+APPLE_VERFAHREN = tuple(v for v in DITHERING if v == "aus" or v.startswith("bayer"))
 
 # (dy, dx, Gewicht) – Atkinson verteilt absichtlich nur 6/8 des Fehlers.
 _FEHLERKERNE = {
@@ -1486,6 +1489,13 @@ def _apple_tabellen() -> np.ndarray:
 _APPLE_ANZEIGE = _apple_tabellen()
 
 
+def verfahren_fuer(modus) -> tuple[str, ...]:
+    """Die Dithering-Verfahren, die ein Modus zulässt (alle ohne Modus)."""
+    if modus is not None and modus.apple_hires:
+        return APPLE_VERFAHREN
+    return DITHERING
+
+
 def apple_beschreibung(sprache: str = "de") -> str:
     if sprache == "de":
         return (
@@ -1628,7 +1638,7 @@ def apple_anwenden(
         schwelle = _bayer_schwelle(bild.shape[:2], int(verfahren[5:]), staerke)
         versatz = (schwelle - 0.5) * _APPLE_BAYER_SCHRITT
         rgb = np.clip(np.rint(rgb + versatz[..., None]), 0, 255).astype(np.uint8)
-    elif verfahren != "aus":
+    elif verfahren not in APPLE_VERFAHREN:
         raise PixelkornFehler(
             "Apple II Hi-Res erlaubt nur Bayer-Dithering.",
             "Apple II hi-res only allows Bayer dithering.",

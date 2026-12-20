@@ -794,11 +794,13 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Mischt Zwischentöne, die die Palette nicht hat, aus Mustern ihrer Farben. Bayer "
         "setzt ein gleichmäßiges Raster (2, 4 oder 8 Pixel groß), Floyd-Steinberg und "
         "Atkinson streuen die Pixel; Atkinson wirkt heller und kontrastreicher. "
-        "„Einzelpixel entfernen“ glättet die Muster wieder.",
+        "„Einzelpixel entfernen“ glättet die Muster wieder. Beim Apple II Hi-Res "
+        "geht nur Bayer.",
         "Mixes in-between shades the palette lacks from patterns of its colours. Bayer "
         "lays an even grid (2, 4 or 8 pixels large), Floyd-Steinberg and Atkinson scatter "
         "the pixels; Atkinson looks brighter and more contrasty. "
-        "“Remove single pixels” smooths the patterns away again.",
+        "“Remove single pixels” smooths the patterns away again. Apple II hi-res "
+        "only allows Bayer.",
     ),
     "tipp_dither_staerke": (
         "Wie stark gemischt wird (0 bis 100 %). Bei 0 % gibt es kein Muster.",
@@ -4614,6 +4616,7 @@ class App:
         eigen = profil is not None and profil.kennung not in _EINGEBAUT
         self.profil_bearbeiten_knopf.configure(state="normal" if eigen else "disabled")
         self.profil_label.configure(text=self._profil_text(profil, modus))
+        self._dither_werte_setzen(modus)
         mit = bool(kennung)
         for widget in self._farben_steuer:
             if isinstance(widget, tk.Button):
@@ -4752,6 +4755,15 @@ class App:
         spur = var.trace_add("write", zeigen)
         wahl.bind("<Destroy>", lambda _e: var.trace_remove("write", spur))
         self.dither_wahl, self.dither_schieber = wahl, schieber
+        # Die Werte stellt _profil_anwenden ein, das nach allen Karten läuft.
+        self._dither_namen = namen
+
+    def _dither_werte_setzen(self, modus: pk.Modus | None) -> None:
+        # Ein schon gewähltes, nicht erlaubtes Verfahren bleibt stehen: Die Rechnung
+        # meldet es, statt es still zu ändern.
+        if hasattr(self, "dither_wahl") and self.dither_wahl.winfo_exists():
+            werte = [self._dither_namen[v] for v in pk.verfahren_fuer(modus)]
+            self.dither_wahl.configure(values=werte)
 
     def _karte_aufraeumen(self, eltern) -> None:
         innen = self._karte(eltern, "karte_aufraeumen")
