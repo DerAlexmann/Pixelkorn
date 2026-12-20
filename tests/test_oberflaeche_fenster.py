@@ -294,6 +294,12 @@ def _drehen(app, widget, ziel, delta=-120):
     app.root.update()
 
 
+def _hoeher(app):
+    # Seit der Voreinstellungsleiste liegt bei 760 Pixeln kein Regler mehr ganz im Bild.
+    app.root.geometry("1100x900+20+20")
+    app.root.update()
+
+
 def _sichtbar(app, klasse):
     spalte = app._rollspalte
     oben, unten = spalte.winfo_rooty(), spalte.winfo_rooty() + spalte.winfo_height()
@@ -307,7 +313,7 @@ def _sichtbar(app, klasse):
 
 
 def test_mausrad_rollt_auch_ueber_reglern_und_feldern(app):
-    app.root.update()
+    _hoeher(app)
     regler = _sichtbar(app, "TScale")
     spalte = app._rollspalte
     assert spalte.yview()[0] == 0.0
@@ -347,7 +353,7 @@ def test_mausrad_verstellt_keine_auswahlliste(app):
 
 def test_mausrad_nach_dem_umbau(app):
     app._thema_setzen("dark")
-    app.root.update()
+    _hoeher(app)
     regler = _sichtbar(app, "TScale")
     _drehen(app, regler, regler)
     assert app._rollspalte.yview()[0] > 0.0
@@ -1404,6 +1410,15 @@ def _tipp_text(tipp):
     return tipp.fenster.winfo_children()[0].cget("text")
 
 
+def _oeffnen_knopf(app, ui):
+    # Über den Tipp gesucht, nicht als erster Knopf: Davor stehen die Voreinstellungen.
+    return next(
+        w
+        for w in _alle(app.root)
+        if w.winfo_class() == "Button" and app._tipps[str(w)].inhalt in ui.TEXTE["tipp_oeffnen"]
+    )
+
+
 def test_jedes_bedienelement_hat_einen_tipp(app):
     ohne = [
         f"{w.winfo_class()} {w}"
@@ -1416,7 +1431,7 @@ def test_jedes_bedienelement_hat_einen_tipp(app):
 
 
 def test_tipp_erscheint_nach_kurzer_ruhe_und_geht_beim_verlassen(app, ui):
-    knopf = next(w for w in _alle(app.root) if w.winfo_class() == "Button")
+    knopf = _oeffnen_knopf(app, ui)
     tipp = _tipp_von(app, knopf)
     knopf.event_generate("<Enter>")
     app.root.update()
@@ -1510,7 +1525,7 @@ def test_mit_gedrueckter_maustaste_erscheint_kein_tipp(app):
 def test_tipp_folgt_sprache_und_farbschema(app, ui):
     app._thema_setzen("dark")
     app._sprache_setzen("en")
-    knopf = next(w for w in _alle(app.root) if w.winfo_class() == "Button")
+    knopf = _oeffnen_knopf(app, ui)
     tipp = _tipp_von(app, knopf)
     tipp.zeigen()
     beschriftung = tipp.fenster.winfo_children()[0]
