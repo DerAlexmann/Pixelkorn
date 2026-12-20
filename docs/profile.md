@@ -29,6 +29,8 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `master-system` | Sega Master System | 256 × 192 mit 32 aus 64 Farben, 2 Paletten je 8 × 8 |
 | `game-gear` | Sega Game Gear | 160 × 144 mit 32 aus 4096 Farben, 2 Paletten je 8 × 8 |
 | `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) und 256 × 224 mit 61 aus 512 Farben, 4 Paletten je 8 × 8, jeweils auch mit Shadow/Highlight |
+| `apple-ii` | Apple II | Hi-Res 280 × 192 mit 6 Farben; je Byte 7 Punkte und ein Bit für die Farbgruppe (Violett/Grün oder Blau/Orange), zwei Nachbarpunkte zeigen Weiß |
+| `atari-2600` | Atari 2600 (NTSC) | Playfield 40 × 192 mit 2 aus 128 Farben je Zeile (Näherung) |
 | `pc-engine` | NEC PC Engine / TurboGrafx-16 | 256 × 224 und 512 × 240 mit 241 aus 512 Farben, 16 Paletten je 8 × 8 |
 | `snes` | Super Nintendo | 256 × 224 (NTSC) und 256 × 239 (PAL) mit 256 aus 32 768 Farben; Modus 1 mit 121 Farben, 8 Paletten je 8 × 8 |
 | `game-boy-color` | Game Boy Color | 160 × 144 mit 32 aus 32 768 Farben, 8 Paletten je 8 × 8 |
@@ -277,7 +279,7 @@ Von Hand ist ein eigenes Profil eine JSON-Datei in UTF-8, höchstens 256 KB gro�
 | `modi` | 1 bis 64 Modi. |
 | `name` (Modus) | Name des Modus, Text oder `{"de": …, "en": …}`; fehlt er, heißt der Modus „Modus N“ (englisch „Mode N“). |
 | `breite`, `hoehe` | Auflösung, je 1 bis 4096. |
-| `pixelform` | Breite : Höhe eines Bildschirmpixels, je 1 bis 16; ohne Angabe quadratisch. |
+| `pixelform` | Breite : Höhe eines Bildschirmpixels, je 1 bis 64; ohne Angabe quadratisch. |
 | `palette` | Feste Farben `#RRGGBB`, bis 256, alle gleichzeitig nutzbar. |
 | `farbraum` | Darstellbare Farben `#RRGGBB`, bis 4096; dazu `gleichzeitig`. |
 | `bits` | Farbtiefe je Kanal `[r, g, b]`, je 1 bis 8; dazu `gleichzeitig`. |

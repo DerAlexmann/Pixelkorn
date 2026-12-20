@@ -594,10 +594,11 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "pd_abgeleitet": (
         "Die Vorlage bildet aus den gewählten Farben weitere (wie Amiga EHB oder "
-        "Hold-and-Modify). Das fasst keine Profildatei; die Kopie nutzt nur die Grundfarben.",
+        "Hold-and-Modify) oder folgt der Hi-Res-Regel des Apple II. Das fasst keine "
+        "Profildatei; die Kopie nutzt nur die Grundfarben, jeder Pixel darf jede davon haben.",
         "The template derives further colours from the chosen ones (like Amiga EHB or "
-        "hold-and-modify). No profile file can hold that; the copy uses the base colours "
-        "only.",
+        "hold-and-modify) or follows the Apple II hi-res rule. No profile file can hold that; "
+        "the copy uses the base colours only, and any pixel may take any of them.",
     ),
     "pd_kopie_name": ("{name} – Kopie", "{name} – copy"),
     "pd_fehler_name": ("Das Profil braucht einen Namen.", "The profile needs a name."),

@@ -178,7 +178,7 @@ def test_eingebaute_profile_sind_gueltig_und_eindeutig():
         {"bits": (4, 4, 4), "gleichzeitig": 257},
         {"palette": SW, "breite": 0},
         {"palette": SW, "hoehe": 4097},
-        {"palette": SW, "pixelform": (17, 1)},
+        {"palette": SW, "pixelform": (65, 1)},
         {"palette": SW, "pixelform": (0, 1)},
         {"palette": np.zeros((257, 3), np.uint8)},
         {"farbraum": np.zeros((4097, 3), np.uint8), "gleichzeitig": 4},
@@ -710,10 +710,14 @@ SOLL = {
              (256, 224, 121, 1 << 15), (256, 239, 121, 1 << 15)],
     "game-boy-color": [(160, 144, 32, 1 << 15)],
     "game-boy-advance": [(240, 160, 256, 1 << 15), (240, 160, 241, 1 << 15)],
+    "apple-ii": [(280, 192, 6, 6)],
+    "atari-2600": [(40, 192, 128, 128)],
     "pc-engine": [(256, 224, 241, 512), (512, 240, 241, 512)],
     "neo-geo": [(320, 224, 256, 1 << 15)],
 }  # fmt: skip
 QUADRATISCH = {"lynx", "mac", "game-gear", "game-boy-color", "game-boy-advance", "tms9918a:2"}
+# Aus dem Punkttakt gegen den NTSC-Takt quadratischer Pixel (6,136 MHz) hergeleitet.
+AUS_DEM_TAKT = {"apple-ii": (6, 7), "atari-2600": (48, 7)}
 
 
 def test_profiltabelle_stimmt_mit_der_doku():
@@ -729,7 +733,9 @@ def test_profiltabelle_stimmt_mit_der_doku():
             assert f"| `{kennung}` |" in text, (datei, kennung)
     for profil in pk.EINGEBAUTE_PROFILE:
         for nummer, modus in enumerate(profil.modi, 1):
-            if {profil.kennung, f"{profil.kennung}:{nummer}"} & QUADRATISCH:
+            if profil.kennung in AUS_DEM_TAKT:
+                assert modus.pixelform == AUS_DEM_TAKT[profil.kennung]
+            elif {profil.kennung, f"{profil.kennung}:{nummer}"} & QUADRATISCH:
                 assert modus.pixelform == (1, 1), (profil.kennung, nummer)
             else:
                 assert modus.pixelform == pk.pixelform_4_3(modus.breite, modus.hoehe)

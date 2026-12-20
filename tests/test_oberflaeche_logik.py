@@ -1425,6 +1425,8 @@ def test_hinweise_nennen_hold_and_modify(ui_modul):
     for sprache, wort in (("de", "Hold-and-Modify"), ("en", "hold-and-modify")):
         assert wort in ui_modul.text(sprache, "pd_abgeleitet")
         assert wort in ui_modul.text(sprache, "tipp_palette_speichern")
+    for sprache, wort in (("de", "Hi-Res-Regel des Apple II"), ("en", "Apple II hi-res rule")):
+        assert wort in ui_modul.text(sprache, "pd_abgeleitet")
 
 
 def test_klick_unter_die_letzte_gezeigte_farbe_haelt_nichts_fest(ui_modul):

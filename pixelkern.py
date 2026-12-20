@@ -1443,6 +1443,223 @@ def ham_verstoss(
 
 
 # ---------------------------------------------------------------------------
+# Schritt 5e: Apple II Hi-Res
+#
+# 280 × 192 Punkte; jedes Byte zeigt 7 Punkte (Bit 0 links), sein Bit 7 wählt die
+# Farbgruppe (Apple II Reference Manual, 1979, S. 19–20): Ein Punkt allein ist in
+# geraden Spalten violett (Bit 7 aus) oder blau (an), in ungeraden grün oder orange;
+# zwei benachbarte Punkte sind weiß, ein gelöschter Punkt schwarz. Weil ein Punkt von
+# seinen Nachbarn abhängt, auch über Bytegrenzen hinweg, wählt der Löser je Zeile alle
+# 40 Bytes gemeinsam (dynamische Programmierung). Zustand zwischen zwei Bytes: der
+# letzte Punkt des einen und der angenommene erste Punkt des nächsten. Die Farbsäume,
+# wenn Bit 7 zwischen zwei Bytes wechselt, beschreibt das Handbuch nicht; sie fehlen.
+# ---------------------------------------------------------------------------
+
+APPLE_PUNKTE = 7
+# Reihenfolge der sechs Anzeigefarben: schwarz, violett, grün, blau, orange, weiß.
+APPLE_FARBZAHL = 6
+# Bayer verschiebt das Ziel um bis zu eine halbe Kanalhöhe: Die sechs Farben liegen
+# weit auseinander, ein kleinerer Schritt würde fast nie eine andere wählen.
+_APPLE_BAYER_SCHRITT = 128.0
+
+
+def _apple_tabellen() -> np.ndarray:
+    """Anzeigefarbe je Lage des Bytes (gerade/ungerade Bytenummer), Bytewert (256),
+    letztem Punkt davor (2), erstem Punkt danach (2) und Punkt (7)."""
+    o = np.arange(256)[:, None, None, None]
+    davor = np.arange(2)[None, :, None, None]
+    danach = np.arange(2)[None, None, :, None]
+    i = np.arange(APPLE_PUNKTE)[None, None, None, :]
+    an = (o >> i) & 1
+    links = np.where(i > 0, (o >> np.maximum(i - 1, 0)) & 1, davor)
+    rechts = np.where(i < APPLE_PUNKTE - 1, (o >> np.minimum(i + 1, 6)) & 1, danach)
+    gruppe = (o >> 7) & 1
+    tabellen = []
+    for lage in (0, 1):
+        # Spalte 7·k + i ist ungerade, wenn k + i ungerade ist.
+        farbe = 1 + ((i + lage) & 1) + 2 * gruppe
+        anzeige = np.where(an == 0, 0, np.where((links | rechts) == 1, 5, farbe))
+        tabellen.append(np.broadcast_to(anzeige, (256, 2, 2, APPLE_PUNKTE)))
+    return np.stack(tabellen).astype(np.intp)
+
+
+_APPLE_ANZEIGE = _apple_tabellen()
+
+
+def apple_beschreibung(sprache: str = "de") -> str:
+    if sprache == "de":
+        return (
+            "Apple II Hi-Res: je 7 Punkte teilen sich eine Farbgruppe (violett/grün oder "
+            "blau/orange), benachbarte Punkte sind weiß."
+        )
+    return (
+        "Apple II hi-res: every 7 dots share one colour group (violet/green or "
+        "blue/orange), adjacent dots are white."
+    )
+
+
+# Der Löser hält je Byte eine Tabelle von 1024 Kosten; mehr braucht kein Modus.
+APPLE_MAX_BREITE = 4096
+APPLE_MAX_PIXEL = 1 << 20
+_APPLE_BLOCK = 4096  # Bytes je Rechenschritt, rund 32 MB
+
+
+def apple_pruefen(breite: int, farben: np.ndarray) -> None:
+    """Die Regel braucht ganze Bytes und die sechs Anzeigefarben in fester Reihenfolge."""
+    if breite % APPLE_PUNKTE:
+        raise PixelkornFehler(
+            f"Apple II Hi-Res braucht eine Breite, die durch {APPLE_PUNKTE} teilbar ist.",
+            f"Apple II hi-res needs a width divisible by {APPLE_PUNKTE}.",
+        )
+    if len(farben) != APPLE_FARBZAHL:
+        raise PixelkornFehler(
+            f"Apple II Hi-Res braucht genau {APPLE_FARBZAHL} Anzeigefarben.",
+            f"Apple II hi-res needs exactly {APPLE_FARBZAHL} display colours.",
+        )
+    # Der Löser liest die Farben nach ihrer Stelle; eine andere Folge färbte still falsch.
+    if not np.array_equal(farben, apple_farben()):
+        raise PixelkornFehler(
+            "Apple II Hi-Res braucht die Anzeigefarben des Apple II in der Folge Schwarz, "
+            "Violett, Grün, Blau, Orange, Weiß.",
+            "Apple II hi-res needs the Apple II display colours in the order black, violet, "
+            "green, blue, orange, white.",
+        )
+
+
+def apple_anzeige(werte: np.ndarray) -> np.ndarray:
+    """Anzeigefarbe (0–5) je Punkt für Bytes ``werte`` (H × Bytes) → H × 7·Bytes.
+    Links vom ersten und rechts vom letzten Byte ist kein Punkt gesetzt."""
+    werte = np.asarray(werte, np.intp)
+    h, n = werte.shape
+    davor = np.zeros((h, n), np.intp)
+    davor[:, 1:] = (werte[:, :-1] >> 6) & 1
+    danach = np.zeros((h, n), np.intp)
+    danach[:, :-1] = werte[:, 1:] & 1
+    lage = (np.arange(n) % 2)[None, :]
+    return _APPLE_ANZEIGE[lage, werte, davor, danach].reshape(h, n * APPLE_PUNKTE)
+
+
+def _apple_lauf(kosten: np.ndarray) -> np.ndarray:
+    """Bytes je Zeile (H × Bytes) mit der kleinsten Summe der Kosten; ``kosten`` ist
+    H × W × 6, der Abstand jedes Punkts zu jeder Anzeigefarbe. Bei Gleichstand gewinnt
+    der kleinere Bytewert, damit gleiche Bilder immer gleich ausfallen."""
+    h, w, _ = kosten.shape
+    n = w // APPLE_PUNKTE
+    je_punkt = kosten.reshape(h, n, APPLE_PUNKTE, APPLE_FARBZAHL)
+    tabelle = _APPLE_ANZEIGE[np.arange(n) % 2]
+    stelle = np.arange(n)[:, None, None, None]
+    # Kosten je Byte, Bytewert, letztem Punkt davor und erstem danach.
+    summe = np.zeros((h, n, 256, 2, 2))
+    for i in range(APPLE_PUNKTE):
+        summe += je_punkt[:, :, i, :][:, stelle, tabelle[..., i]]
+    werte = np.arange(256)
+    erster, letzter = werte & 1, (werte >> 6) & 1
+    gruppen = [np.flatnonzero(letzter == s) for s in (0, 1)]
+    # bisher[y, letzter Punkt, angenommener erster Punkt des nächsten Bytes]
+    bisher = np.full((h, 2, 2), np.inf)
+    bisher[:, 0, :] = 0.0
+    wahl = np.empty((n, h, 2, 2), np.intp)
+    woher = np.empty((n, h, 2, 2), np.intp)
+    for j in range(n):
+        vorher = bisher[:, :, erster].transpose(0, 2, 1)
+        kand = vorher[:, :, :, None] + summe[:, j]
+        bestes_davor = kand.argmin(2)
+        kand = np.take_along_axis(kand, bestes_davor[:, :, None, :], 2)[:, :, 0, :]
+        neu = np.empty((h, 2, 2))
+        for s, gruppe in enumerate(gruppen):
+            teil = kand[:, gruppe, :]
+            beste = teil.argmin(1)
+            neu[:, s, :] = np.take_along_axis(teil, beste[:, None, :], 1)[:, 0, :]
+            o = gruppe[beste]
+            wahl[j, :, s, :] = o
+            woher[j, :, s, :] = np.take_along_axis(bestes_davor, o[:, None, :], 1)[:, 0, :]
+        bisher = neu
+    zeilen = np.arange(h)
+    s = bisher[:, :, 0].argmin(1)
+    f = np.zeros(h, np.intp)
+    ergebnis = np.empty((h, n), np.intp)
+    for j in range(n - 1, -1, -1):
+        o = wahl[j, zeilen, s, f]
+        ergebnis[:, j] = o
+        s, f = woher[j, zeilen, s, f], erster[o]
+    return ergebnis
+
+
+def apple_bytes(rgb: np.ndarray, sichtbar: np.ndarray, farben: np.ndarray) -> np.ndarray:
+    """Die Bytes (H × Bytes), deren Anzeige ``rgb`` (H × W × 3) am nächsten kommt, mit
+    den Anzeigefarben ``farben``; unsichtbare Pixel zählen nicht."""
+    h, w = rgb.shape[:2]
+    apple_pruefen(w, farben)
+    if w > APPLE_MAX_BREITE or h * w > APPLE_MAX_PIXEL:
+        raise PixelkornFehler(
+            f"{w} × {h} Pixel sind zu groß für Apple II Hi-Res (höchstens "
+            f"{APPLE_MAX_BREITE} Pixel breit und {APPLE_MAX_PIXEL} Pixel).",
+            f"{w} × {h} pixels are too large for Apple II hi-res (at most "
+            f"{APPLE_MAX_BREITE} pixels wide and {APPLE_MAX_PIXEL} pixels).",
+        )
+    eindeutig, inverse = _rgb_eindeutig(rgb)
+    abstand = _abstand2(srgb_zu_oklab(eindeutig), srgb_zu_oklab(farben))[inverse]
+    abstand = abstand.reshape(rgb.shape[:2] + (APPLE_FARBZAHL,))
+    abstand[~sichtbar] = 0.0
+    zeilen = max(1, _APPLE_BLOCK // (w // APPLE_PUNKTE))
+    return np.concatenate(
+        [_apple_lauf(abstand[y : y + zeilen]) for y in range(0, h, zeilen)], axis=0
+    )
+
+
+def apple_anwenden(
+    bild: np.ndarray, farben: np.ndarray, verfahren: str = "aus", staerke: float = 1.0
+) -> np.ndarray:
+    """Das Bild nach der Hi-Res-Regel mit den sechs Anzeigefarben; Deckkraft bleibt.
+
+    Nur Bayer-Dithering: Es verschiebt das Ziel vor der Wahl. Eine Fehlerverteilung
+    würde der zeilenweise Löser wieder verwerfen. Ein Bild, das die Regel schon
+    einhält, bleibt ohne Dithering gleich. Ist die Breite nicht durch 7 teilbar (etwa
+    nach einem erweiterten Umriss), rechnet der Löser rechts mit freien Punkten weiter.
+    """
+    _pruefe_bild(bild)
+    _pruefe_palette(farben)
+    _verfahren_pruefen(verfahren, staerke)
+    h, w = bild.shape[:2]
+    rest = -w % APPLE_PUNKTE
+    apple_pruefen(w + rest, farben)
+    rgb = bild[..., :3]
+    if verfahren.startswith("bayer"):
+        schwelle = _bayer_schwelle(bild.shape[:2], int(verfahren[5:]), staerke)
+        versatz = (schwelle - 0.5) * _APPLE_BAYER_SCHRITT
+        rgb = np.clip(np.rint(rgb + versatz[..., None]), 0, 255).astype(np.uint8)
+    elif verfahren != "aus":
+        raise PixelkornFehler(
+            "Apple II Hi-Res erlaubt nur Bayer-Dithering.",
+            "Apple II hi-res only allows Bayer dithering.",
+        )
+    rgb = np.pad(rgb, ((0, 0), (0, rest), (0, 0)))
+    sichtbar = np.pad(bild[..., 3] > 0, ((0, 0), (0, rest)))
+    index = apple_anzeige(apple_bytes(rgb, sichtbar, farben))[:, :w]
+    return np.concatenate([farben[index], bild[..., 3:4]], axis=-1)
+
+
+def apple_verstoss(bild: np.ndarray, farben: np.ndarray) -> tuple[int, int] | None:
+    """Eine Stelle (y, x), an der das Bild die Hi-Res-Regel nicht einhält – die erste in
+    Lesereihenfolge, an der die beste Anzeige abweicht; ``None``, wenn es sie einhält.
+    Durchsichtige Pixel zählen mit, denn die Hardware zeigt auch sie."""
+    _pruefe_bild(bild)
+    _pruefe_palette(farben)
+    h, w = bild.shape[:2]
+    rest = -w % APPLE_PUNKTE
+    apple_pruefen(w + rest, farben)
+    rgb = bild[..., :3]
+    gepolstert = np.pad(rgb, ((0, 0), (0, rest), (0, 0)))
+    zaehlt = np.pad(np.ones((h, w), bool), ((0, 0), (0, rest)))
+    anzeige = farben[apple_anzeige(apple_bytes(gepolstert, zaehlt, farben))[:, :w]]
+    falsch = (anzeige != rgb).any(-1)
+    if not falsch.any():
+        return None
+    y, x = divmod(int(np.argmax(falsch)), bild.shape[1])
+    return y, x
+
+
+# ---------------------------------------------------------------------------
 # Schritt 2b: Rastererkennung für Pseudo-Pixel-Bilder
 #
 # Nachbau des Verfahrens aus spritefusion-pixel-snapper (MIT, Copyright (c) 2025
@@ -2287,7 +2504,9 @@ MAX_PROFILDATEI = 256 * 1024
 MAX_PROFIL_MODI = 64
 MAX_KENNUNG = 255
 MAX_FARBRAUM = 4096
-MAX_PIXELFORM = 16
+MAX_PIXELFORM = 64
+# Für die 4:3-Näherung eingebauter Profile; größere Zahlen änderten deren Pixelform.
+_MAX_FORM_4_3 = 16
 MAX_NAME = 100
 # Die Herkunft nennt Quellen; die eingebauten Profile brauchen über 400 Zeichen.
 MAX_HERKUNFT = 600
@@ -2312,6 +2531,8 @@ class Modus:
     ``kacheln``: Unterpaletten je Kachel (nur mit ``farbraum`` oder ``bits``).
     ``ham``: Hold-and-Modify mit 6 oder 8 Bitplanes (nur mit ``bits``, gleiche Tiefe je
     Kanal); ``gleichzeitig`` zählt dann die Grundfarben. Nur für eingebaute Profile.
+    ``apple_hires``: Apple II Hi-Res (nur mit ``palette`` aus den sechs Anzeigefarben,
+    Breite durch 7 teilbar). Nur für eingebaute Profile.
     """
 
     name: str
@@ -2327,6 +2548,7 @@ class Modus:
     zellen: Zellen | None = None
     kacheln: Kacheln | None = None
     ham: int = 0
+    apple_hires: bool = False
 
     def __post_init__(self) -> None:
         def fehler(de: str, en: str) -> PixelkornFehler:
@@ -2371,7 +2593,22 @@ class Modus:
                 raise fehler(
                     "Hold-and-Modify gilt nur mit bits.", "hold-and-modify only applies with bits."
                 )
+            if self.apple_hires:
+                if self.zellen is not None:
+                    raise fehler(
+                        "Apple II Hi-Res verträgt keine Zellregel.",
+                        "Apple II hi-res allows no cell rule.",
+                    )
+                try:
+                    apple_pruefen(self.breite, self.palette)
+                except PixelkornFehler as grund:
+                    raise fehler(str(grund), grund.englisch) from grund
             return
+        if self.apple_hires:
+            raise fehler(
+                "Apple II Hi-Res gilt nur mit einer festen Palette (palette).",
+                "Apple II hi-res only applies with a fixed palette (palette).",
+            )
         if self.zellen is not None:
             raise fehler(
                 "Zellregeln gelten nur mit einer festen Palette (palette).",
@@ -2444,10 +2681,13 @@ class Modus:
         return self.name if sprache == "de" else self.name_en
 
     def regel(self, sprache: str = "de") -> str | None:
-        """Die Farbregel des Modus in Worten (Zellen, Kacheln, HAM) oder ``None``."""
+        """Die Farbregel des Modus in Worten (Zellen, Kacheln, HAM, Apple II) oder
+        ``None``."""
         objekt = self.zellen or self.kacheln
         if objekt is not None:
             return objekt.beschreibung(sprache)
+        if self.apple_hires:
+            return apple_beschreibung(sprache)
         if self.ham:
             return ham_beschreibung(self.ham, self.gleichzeitig, sprache)
         return None
@@ -2506,6 +2746,42 @@ def _alle_farben(bits: Sequence[int]) -> np.ndarray:
     r, g, b = (_stufen(n) for n in bits)
     gitter = np.stack(np.meshgrid(r, g, b, indexing="ij"), axis=-1)
     return gitter.reshape(-1, 3)
+
+
+def apple_farben() -> np.ndarray:
+    """Die sechs Hi-Res-Farben des Apple II: schwarz, violett, grün, blau, orange, weiß.
+
+    Werte aus Apples IIgs Technical Note #63, Tabelle 1 (Purple $D2D, Light Green $1D0,
+    Medium Blue $22F, Orange $F60). Es sind die Lo-Res-Farben 3, 12, 6 und 9: Ein
+    Hi-Res-Punkt ist so breit wie zwei der vier Bits eines Lo-Res-Musters und erzeugt
+    dasselbe Signal. 4 Bit je Kanal, ×17 auf 0–255 gestreckt.
+    """
+    werte = (0x000, 0xD2D, 0x1D0, 0x22F, 0xF60, 0xFFF)
+    return np.array([[(w >> s & 0xF) * 17 for s in (8, 4, 0)] for w in werte], np.uint8)
+
+
+ATARI_SAETTIGUNG = 0.15
+
+
+def atari_farben(saettigung: float = ATARI_SAETTIGUNG) -> np.ndarray:
+    """128 Farben des Atari 2600 (NTSC) als Näherung, Reihenfolge Farbton · 8 + Helligkeit.
+
+    Nach dem Stella Programmer's Guide: Farbton 0 hat keine Farbe, 1 liegt in Phase mit
+    dem Farbburst, 2 bis 15 verschieben die Phase gleichmäßig bis fast 360° (hier je
+    24°). Eine verzögerte Phase dreht den Farbwinkel in der UV-Ebene zurück; der Burst
+    liegt bei 180°. Helligkeit in 8 gleichen Stufen von schwarz bis weiß, Sättigung
+    geschätzt – beides ist nicht gemessen. YUV → RGB nach BT.601.
+    """
+    farben = []
+    for ton in range(16):
+        winkel = np.radians(180 - (ton - 1) * 24)
+        u, v = (
+            (0.0, 0.0) if ton == 0 else (saettigung * np.cos(winkel), saettigung * np.sin(winkel))
+        )
+        for hell in range(8):
+            y = hell / 7
+            farben.append((y + 1.140 * v, y - 0.395 * u - 0.581 * v, y + 2.032 * u))
+    return np.clip(np.rint(np.array(farben) * 255), 0, 255).astype(np.uint8)
 
 
 def rgbi_farben(braun: bool = True) -> np.ndarray:
@@ -2683,9 +2959,9 @@ def stufen_farben(stufen: Sequence[int]) -> np.ndarray:
 
 def pixelform_4_3(breite: int, hoehe: int) -> tuple[int, int]:
     """Pixelform, wenn ``breite × hoehe`` eine 4:3-Bildfläche füllt; kleinste
-    ganzzahlige Näherung bis ``MAX_PIXELFORM``."""
+    ganzzahlige Näherung bis 16."""
     ziel = (4 / 3) / (breite / hoehe)
-    paare = [(a, b) for b in range(1, MAX_PIXELFORM + 1) for a in range(1, MAX_PIXELFORM + 1)]
+    paare = [(a, b) for b in range(1, _MAX_FORM_4_3 + 1) for a in range(1, _MAX_FORM_4_3 + 1)]
     return min(paare, key=lambda p: (round(abs(p[0] / p[1] / ziel - 1), 3), p[0] + p[1]))
 
 
@@ -3238,6 +3514,56 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
                 vor=("Kacheln 4 Bit, ", "4-bit tiles, "),
             ),
         ),
+        Profil(
+            "apple-ii",
+            "Apple II",
+            "Apple II",
+            "Hi-Res nach dem Apple II Reference Manual (1979): 280 × 192 Punkte, je 7 Punkte "
+            "teilen sich mit Bit 7 eine Farbgruppe, benachbarte Punkte sind weiß. Farben aus "
+            "Apples IIgs Technical Note #63. Farbsäume an Bytegrenzen sind nicht nachgebildet. "
+            "Pixelform 6 : 7 aus dem Punkttakt von 7,16 MHz.",
+            "Hi-res after the Apple II Reference Manual (1979): 280 × 192 dots, every 7 dots "
+            "share a colour group via bit 7, adjacent dots are white. Colours from Apple's "
+            "IIgs Technical Note #63. Colour fringes at byte borders are not modelled. Pixel "
+            "shape 6 : 7 from the 7.16 MHz dot clock.",
+            (
+                Modus(
+                    "280 × 192, Hi-Res",
+                    "280 × 192, hi-res",
+                    280,
+                    192,
+                    (6, 7),
+                    apple_farben(),
+                    apple_hires=True,
+                ),
+            ),
+        ),
+        Profil(
+            "atari-2600",
+            "Atari 2600 (NTSC)",
+            "Atari 2600 (NTSC)",
+            "Näherung: Playfield mit 40 Punkten je Zeile und 2 Farben je Zeile aus 128 "
+            "(Stella Programmer's Guide). Farbtöne gleichmäßig um den Farbkreis, Farbton 1 in "
+            "Phase mit dem Burst; Helligkeit und Sättigung sind nicht gemessen, sondern "
+            "gleichmäßig geschätzt. Ohne Sprites, ohne PAL und SECAM. Pixelform 48 : 7 aus "
+            "4 Farbtakten je Punkt.",
+            "Approximation: playfield with 40 dots per line and 2 colours per line out of 128 "
+            "(Stella Programmer's Guide). Hues spread evenly around the colour wheel, hue 1 "
+            "in phase with the burst; brightness and saturation are not measured but evenly "
+            "estimated. Without sprites, PAL and SECAM. Pixel shape 48 : 7 from 4 colour "
+            "clocks per dot.",
+            (
+                _fest(
+                    "40 × 192, 2 aus 128 Farben je Zeile",
+                    "40 × 192, 2 of 128 colours per line",
+                    40,
+                    192,
+                    atari_farben(),
+                    form=(48, 7),
+                    zellen=Zellen(40, 1, 2),
+                ),
+            ),
+        ),
         bits_profil(
             "pc-engine",
             "NEC PC Engine / TurboGrafx-16",
@@ -3544,11 +3870,18 @@ def _farben_als_daten(farben: np.ndarray) -> list[str]:
 def profil_als_daten(profil: Profil) -> dict:
     """JSON-Daten eines Profils im Format von ``profil_laden``.
 
-    Abgeleitete Farben (Amiga EHB, Shadow/Highlight) und Hold-and-Modify kennt das
+    Abgeleitete Farben (Amiga EHB, Shadow/Highlight), Hold-and-Modify und die Apple-II-
+    Hi-Res-Regel kennt das
     Dateiformat nicht; ein Profil mit ihnen wird abgelehnt, statt still ohne sie
     gespeichert zu werden – ``ohne_ableitungen`` liefert die Fassung ohne.
     """
     if hat_sonderregeln(profil):
+        if any(m.apple_hires for m in profil.modi):
+            raise PixelkornFehler(
+                f"{profil.name} nutzt die Hi-Res-Regel des Apple II, die eine Profildatei "
+                "nicht fassen kann.",
+                f"{profil.name_en} uses the Apple II hi-res rule that a profile file cannot hold.",
+            )
         raise PixelkornFehler(
             f"{profil.name} nutzt abgeleitete Farben oder Hold-and-Modify, die eine "
             "Profildatei nicht fassen kann.",
@@ -3608,13 +3941,15 @@ def kacheln_als_daten(kacheln: Kacheln) -> dict:
 
 
 def hat_sonderregeln(profil: Profil) -> bool:
-    """Ob ein Modus Regeln nutzt, die nur eingebaute Profile haben (Ableitungen, HAM)."""
-    return any(m.ableitungen or m.ham for m in profil.modi)
+    """Ob ein Modus Regeln nutzt, die nur eingebaute Profile haben (Ableitungen, HAM,
+    Apple II Hi-Res)."""
+    return any(m.ableitungen or m.ham or m.apple_hires for m in profil.modi)
 
 
 def ohne_ableitungen(profil: Profil) -> Profil:
-    """Dasselbe Profil ohne abgeleitete Farben und ohne Hold-and-Modify, etwa als
-    Vorlage für ein eigenes; ein HAM-Modus behält seine Grundfarben."""
+    """Dasselbe Profil ohne abgeleitete Farben, Hold-and-Modify und Apple-II-Regel,
+    etwa als Vorlage für ein eigenes; ein HAM-Modus behält seine Grundfarben, ein
+    Apple-II-Modus seine sechs Farben."""
     modi = tuple(
         Modus(
             m.name, m.name_en, m.breite, m.hoehe, m.pixelform, m.palette, m.farbraum, m.bits,
@@ -4753,8 +5088,11 @@ def verarbeiten(
         palette = kmeans_palette(klein, e.farben, e.seed)
     zellen = e.modus.zellen if e.modus is not None else None
     ham = e.modus.ham if e.modus is not None else 0
+    apple = e.modus is not None and e.modus.apple_hires
     if zellen is not None:
         klein = zellen_anwenden(klein, palette, zellen, e.dithering, e.dither_staerke)
+    elif apple:
+        klein = apple_anwenden(klein, palette, e.dithering, e.dither_staerke)
     elif ham:
         klein = ham_anwenden(klein, palette, ham, e.modus.bits[0], e.dithering, e.dither_staerke)
     elif kacheln is not None:
@@ -4787,8 +5125,9 @@ def verarbeiten(
             )
         uebrig = klein[..., :3][klein[..., 3] > 0]
         noch_da = (uebrig == np.asarray(hintergrund, np.uint8)).all(axis=1).any()
-        # Mit Zellen, Kacheln und HAM zeigen Nummern in die Palette; sie bleibt ganz.
-        if not noch_da and zellen is None and kacheln is None and not ham:
+        # Mit Zellen, Kacheln, HAM und Apple II zeigen Nummern in die Palette; sie
+        # bleibt ganz.
+        if not noch_da and zellen is None and kacheln is None and not ham and not apple:
             palette = palette[~(palette == np.asarray(hintergrund, np.uint8)).all(axis=1)]
     if umrissfarbe is not None:
         klein = umriss(klein, umrissfarbe, e.umriss_erweitern)
@@ -4808,12 +5147,20 @@ def verarbeiten(
         # Wie bei den Zellen: Pixel, die die Regel schon erreicht, bleiben stehen. Auch
         # durchsichtige Pixel zählen hier mit, denn die Hardware zeigt sie.
         klein = ham_anwenden(klein, palette, ham, e.modus.bits[0])
+    if apple and (nachgesetzt or hintergrund is not None):
+        # Wie bei HAM; auch durchsichtige Pixel zeigt die Hardware.
+        deckend = klein.copy()
+        deckend[..., 3] = 255
+        klein = np.concatenate([apple_anwenden(deckend, palette)[..., :3], klein[..., 3:4]], -1)
     if e.auf_inhalt_rand is not None:
+        # Apple II: zwei Bytes, damit Bytegrenzen und Spaltenlage (Farbe) bleiben.
         raster = (
             (zellen.breite, zellen.hoehe)
             if zellen is not None
             else (kacheln.breite, kacheln.hoehe)
             if kacheln is not None
+            else (2 * APPLE_PUNKTE, 1)
+            if apple
             else (1, 1)
         )
         klein = auf_inhalt_zuschneiden(klein, e.auf_inhalt_rand, raster, nur_senkrecht=bool(ham))

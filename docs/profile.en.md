@@ -29,6 +29,8 @@ if it had been made on that system.
 | `master-system` | Sega Master System | 256 × 192 with 32 of 64 colours, 2 palettes per 8 × 8 |
 | `game-gear` | Sega Game Gear | 160 × 144 with 32 of 4096 colours, 2 palettes per 8 × 8 |
 | `mega-drive` | Sega Mega Drive | 320 × 224 (NTSC), 320 × 240 (PAL) and 256 × 224 with 61 of 512 colours, 4 palettes per 8 × 8, each also with shadow/highlight |
+| `apple-ii` | Apple II | Hi-res 280 × 192 with 6 colours; per byte 7 dots and one bit for the colour group (violet/green or blue/orange), two neighbouring dots show white |
+| `atari-2600` | Atari 2600 (NTSC) | Playfield 40 × 192 with 2 of 128 colours per line (approximation) |
 | `pc-engine` | NEC PC Engine / TurboGrafx-16 | 256 × 224 and 512 × 240 with 241 of 512 colours, 16 palettes per 8 × 8 |
 | `snes` | Super Nintendo | 256 × 224 (NTSC) and 256 × 239 (PAL) with 256 of 32,768 colours; mode 1 with 121 colours, 8 palettes per 8 × 8 |
 | `game-boy-color` | Game Boy Color | 160 × 144 with 32 of 32,768 colours, 8 palettes per 8 × 8 |
@@ -270,7 +272,7 @@ By hand, a custom profile is a JSON file in UTF-8, at most 256 KB:
 | `modi` | 1 to 64 modes. |
 | `name` (mode) | Name of the mode, text or `{"de": …, "en": …}`; without it the mode is called “Mode N” (in German “Modus N”). |
 | `breite`, `hoehe` | Resolution, each 1 to 4096. |
-| `pixelform` | Width : height of a screen pixel, each 1 to 16; square if missing. |
+| `pixelform` | Width : height of a screen pixel, each 1 to 64; square if missing. |
 | `palette` | Fixed colours `#RRGGBB`, up to 256, all usable at once. |
 | `farbraum` | Colours the mode can show, `#RRGGBB`, up to 4096; plus `gleichzeitig`. |
 | `bits` | Colour depth per channel `[r, g, b]`, each 1 to 8; plus `gleichzeitig`. |

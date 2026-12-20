@@ -94,7 +94,8 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 5. Zellen-Löser (Stufe 2)
 6. Unterpaletten-Löser (Stufe 3)
 7. Sonderfälle, CRT-Vorschau, Voreinstellungen, Stapel, Sprite-Optionen
-8. Erste Veröffentlichung, erst wenn alle geplanten Etappen fertig sind – keine
+8. Systemformate: Ergebnisse im Dateiformat des jeweiligen Systems speichern
+9. Erste Veröffentlichung, erst wenn alle geplanten Etappen fertig sind – keine
    Zwischenstände
 
 ## Stand der Umsetzung
@@ -290,6 +291,27 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   unter Zoom 3 ein Hinweis), Karte „9 CRT“ mit drei Reglern und „CRT-Bild speichern …“. Die
   Werte stehen in `pixelkorn.json` (`crt`, `crt_werte`), nicht in Voreinstellungen und nicht
   im Verlauf.
+- **Apple II Hi-Res** (Etappe 7d): Regel `apple_hires`, nur eingebaut, nur mit fester Palette
+  aus 6 Farben (Reihenfolge Schwarz, Violett, Grün, Blau, Orange, Weiß; Farben aus Apple IIgs
+  Technical Note #63), Breite durch 7 teilbar. Anzeige nach dem Apple II Reference Manual
+  (1979): Bit 0 links, Bit 7 wählt die Gruppe; ein einzelner Punkt in gerader Spalte violett
+  bzw. blau, in ungerader grün bzw. orange, zwei Nachbarpunkte weiß, auch über Bytegrenzen;
+  Farbsäume an Bytegrenzen sind nicht nachgebildet. Löser: je Zeile dynamische Programmierung
+  über die 40 Bytes, Zustand = letzter Punkt davor und erster Punkt danach, bei Gleichstand der
+  kleinere Bytewert; durchsichtige Pixel kosten nichts, bleiben aber Teil der Anzeige. Nur
+  Bayer (Versatz um bis zu 64 Stufen), Fehlerverteilung wird abgelehnt. Andere Breiten rechts
+  mit freien Punkten aufgefüllt. Nach Filter, Hintergrund und Umriss ein zweiter Durchgang;
+  Zuschnitt auf Bytepaare (14 Pixel), damit die Spaltenlage bleibt. Pixelform 6 : 7 aus dem
+  Punkttakt 7,16 MHz gegen 6,136 MHz für quadratische Pixel.
+- **Atari 2600 (NTSC)** (Etappe 7d): Playfield 40 × 192 mit `zellen` 40 × 1, 2 Farben je
+  Zeile aus 128; Sprites nicht nachgebildet. Farben als Näherung: Farbton 0 grau, Farbton 1
+  in Phase mit dem Burst, 2–15 in Schritten von 24° (Stella Programmer's Guide), Helligkeit in
+  8 gleichen Stufen und Sättigung 0,15 geschätzt, YUV nach BT.601. Pixelform 48 : 7 (4
+  Farbtakte zu 3,58 MHz); dafür steigt `MAX_PIXELFORM` auf 64, die 4:3-Näherung bleibt bei
+  Zahlen bis 16. PAL und SECAM nicht belegt.
+- **CGA Composite** offen: Schaltplan der IBM-Karte (6361509) belegt Phasen und Gewichte am
+  Ausgang, die Lage der Pixel gegen den Burst ließ sich aus dem Zeitgeber nicht eindeutig
+  herleiten; ohne sie kein Profil.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.
