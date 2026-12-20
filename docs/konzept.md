@@ -312,6 +312,14 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
 - **CGA Composite** offen: Schaltplan der IBM-Karte (6361509) belegt Phasen und Gewichte am
   Ausgang, die Lage der Pixel gegen den Burst ließ sich aus dem Zeitgeber nicht eindeutig
   herleiten; ohne sie kein Profil.
+- **Systemformate** (Etappe 8): je Profil ein Dateiformat, nur eingebaute Profile, immer
+  das unvergrößerte Ergebnis (`systemformate`, `systemformat_daten`, `--format`). 8a:
+  IFF/ILBM (Amiga, auch EHB, HAM6, HAM8), PCX (CGA, Tandy, EGA, VGA, Hercules), Degas (ST,
+  ST mono, STE), MacPaint. Feste Paletten behalten die Reihenfolge des Systems; feste
+  Bildgrößen (Degas, MacPaint) oben links, Rest Farbe 0. 8b: C64 (Koala, Art Studio), MSX
+  SC2, Apple II, CPC, BBC; 8c: Konsolen als Kacheln, Palette und Kachelkarte. Kein Format
+  für PC-98, Lynx, Neo Geo, Atari 2600 und die Textmodi des TMS9918A. Einzelheiten und
+  Quellen in `docs/formate.md`.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

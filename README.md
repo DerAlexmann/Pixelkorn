@@ -30,6 +30,9 @@
   häufigste Eckfarbe, wahlweise nur vom Rand aus – und auf den Inhalt zuschneiden.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
+- **Systemformate**: das Ergebnis im Dateiformat des Systems, etwa IFF/ILBM mit HAM für den
+  Amiga, PCX für CGA bis VGA, Degas für den Atari ST und MacPaint (siehe
+  [docs/formate.md](docs/formate.md)).
 - **CRT-Vorschau**: das Ergebnis wie auf einem Röhrenbildschirm mit Scanlines, Leuchtmaske und
   Leuchten, auf Wunsch auch als Bild zum Vorzeigen gespeichert.
 - **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,
@@ -40,9 +43,9 @@
 
 Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) und Unterpaletten je Kachel (NES,
 Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color und Advance) hält
-Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga. Geplant sind weitere
-Sonderfälle wie Apple II Hi-Res, Atari 2600 und CGA Composite (siehe
-[docs/konzept.md](docs/konzept.md)).
+Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga, die Farbregel von Apple II
+Hi-Res und zwei Farben je Zeile beim Atari 2600. Geplant sind weitere Systemformate für
+C64, MSX, Apple II, CPC, BBC und die Konsolen (siehe [docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
@@ -86,6 +89,7 @@ py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --far
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
 py -3 pixelkern.py foto.jpg --profil cga:4 --bildschirm --crt --crt-maske lochmaske
+py -3 pixelkern.py foto.jpg --profil amiga-ocs:7 --format iff
 ```
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
@@ -102,6 +106,8 @@ vergrößert; `--crt-scanlines` und `--crt-leuchten` (0–100, Vorgabe 50 und 30
 `--crt-maske keine|streifen|lochmaske` stellen ihn ein. Mit `--indiziert` und `--nur-sheet`
 geht das nicht; ein Sprite-Sheet bleibt Pixel-Art in der normalen Vergrößerung.
 `--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
+`--format iff|pcx|degas|macpaint` speichert im Dateiformat des Systems (braucht `--profil`);
+ohne Angabe wählt eine bekannte Endung von `-o` das Format ([docs/formate.md](docs/formate.md)).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
 werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt

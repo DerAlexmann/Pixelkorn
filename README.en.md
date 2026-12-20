@@ -28,6 +28,9 @@
   colour, optionally only from the edge – and crop to the content.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
+- **System formats**: the result in the system's file format, such as IFF/ILBM with HAM for
+  the Amiga, PCX for CGA to VGA, Degas for the Atari ST and MacPaint (see
+  [docs/formate.en.md](docs/formate.en.md)).
 - **CRT preview**: the result as on a tube screen with scanlines, phosphor mask and glow,
   optionally also saved as an image to show off.
 - **Presets and batches**: all slider values as a JSON file, many images at once, optionally
@@ -38,9 +41,10 @@
 
 Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A) and subpalettes
 per tile (NES, Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color and
-Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga. Planned are further special
-cases such as Apple II hi-res, Atari 2600 and CGA composite (see
-[docs/konzept.md](docs/konzept.md), in German).
+Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga, the Apple II hi-res colour
+rule and two colours per line on the Atari 2600. Planned are further system formats for the
+C64, MSX, Apple II, CPC, BBC and the consoles (see [docs/konzept.md](docs/konzept.md), in
+German).
 
 ## System requirements
 
@@ -84,6 +88,7 @@ py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --far
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
 py -3 pixelkern.py foto.jpg --profil cga:4 --bildschirm --crt --crt-maske lochmaske
+py -3 pixelkern.py foto.jpg --profil amiga-ocs:7 --format iff
 ```
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save in the system pixel shape);
@@ -100,6 +105,8 @@ images in the tube look instead of as pixel art, scaled at least 3×; `--crt-sca
 (none, stripes, shadow mask) adjust it. It does not work with `--indiziert` or `--nur-sheet`;
 a sprite sheet stays pixel art at the normal scale. [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
 (preset), `--gemeinsame-palette` (shared palette) and `--sheet`.
+`--format iff|pcx|degas|macpaint` saves in the system's file format (needs `--profil`);
+without it a known extension of `-o` chooses the format ([docs/formate.en.md](docs/formate.en.md)).
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
 `--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as

@@ -2253,6 +2253,527 @@ def png_speichern(bild: np.ndarray, pfad: str | Path, indiziert: bool = False) -
 
 
 # ---------------------------------------------------------------------------
+# Systemformate: das Ergebnis im Dateiformat des Systems (Quellen in docs/formate.md)
+#
+# Jedes Format rechnet aus dem fertigen Bild und seiner Palette die Werte zurück, die
+# die Hardware speichert: Farbnummern, Bitebenen, HAM-Steuerbits, Palettenwörter.
+# Gespeichert wird immer das unvergrößerte Ergebnis. Durchsichtige Pixel kennt keines
+# der Formate; sie bekommen Farbnummer 0 (HAM: die gehaltene Farbe, die die Hardware
+# dort zeigt).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Systemformat:
+    kennung: str
+    name: str
+    name_en: str
+    endung: str
+
+    def anzeigename(self, sprache: str = "de") -> str:
+        return self.name if sprache == "de" else self.name_en
+
+
+_FORMATE = {
+    "iff": ("IFF/ILBM (Amiga)", "IFF/ILBM (Amiga)", ".iff"),
+    "pcx": ("PCX (PC Paintbrush)", "PCX (PC Paintbrush)", ".pcx"),
+    "degas": ("Degas (Atari ST)", "Degas (Atari ST)", ""),
+    "macpaint": ("MacPaint", "MacPaint", ".mac"),
+}
+SYSTEMFORMATE = tuple(_FORMATE)
+_SYSTEM_ENDUNGEN = (".iff", ".pcx", ".pi1", ".pi2", ".pi3", ".mac")
+_PROFIL_FORMATE = {
+    "amiga-ocs": "iff",
+    "amiga-aga": "iff",
+    "cga": "pcx",
+    "tandy": "pcx",
+    "ega": "pcx",
+    "vga": "pcx",
+    "hercules": "pcx",
+    "atari-st": "degas",
+    "atari-st-mono": "degas",
+    "atari-ste": "degas",
+    "mac": "macpaint",
+}
+# Degas: Auflösungswort 0, 1, 2 mit Bildschirmgröße und Zahl der Bitebenen.
+_DEGAS_AUFLOESUNGEN = ((320, 200, 4), (640, 200, 2), (640, 400, 1))
+DEGAS_GROESSE = 2 + 32 + 32000
+MACPAINT_BREITE, MACPAINT_HOEHE = 576, 720
+# CAMG (ILBM-Spezifikation und Display Database im AmigaOS-Wiki).
+_CAMG_HIRES = 0x8000
+_CAMG_SUPERHIRES = 0x0020
+_CAMG_HAM = 0x0800
+_CAMG_EHB = 0x0080
+# HAM-Steuerbits (Hardware Reference Manual, Tabelle 3-19): 0 Register, 1 Blau,
+# 2 Rot, 3 Grün; hier nach Kanal R, G, B.
+_HAM_STEUERUNG = np.array([2, 3, 1])
+
+HINWEIS_FORMAT_DURCHSICHTIG = (
+    "Das Format kennt keine Durchsichtigkeit; durchsichtige Pixel haben Farbnummer 0, "
+    "halbdurchsichtige werden deckend.",
+    "The format has no transparency; transparent pixels get colour number 0, "
+    "semi-transparent ones become opaque.",
+)
+HINWEIS_FORMAT_DURCHSICHTIG_HAM = (
+    "Das Format kennt keine Durchsichtigkeit; durchsichtige Pixel zeigen die gehaltene Farbe.",
+    "The format has no transparency; transparent pixels show the held colour.",
+)
+HINWEIS_FORMAT_KLEINER = (
+    "Das Ergebnis ist kleiner als der Bildschirm des Formats; es steht oben links, der "
+    "Rest hat Farbnummer 0.",
+    "The result is smaller than the format's screen; it sits top left, the rest has "
+    "colour number 0.",
+)
+
+
+def systemformate(profil: Profil | None, modus: Modus | None) -> tuple[Systemformat, ...]:
+    """Die Systemformate, in denen ein Ergebnis dieses Profils und Modus gespeichert
+    werden kann; leer ohne Profil."""
+    if profil is None or modus is None:
+        return ()
+    kennung = _PROFIL_FORMATE.get(profil.kennung)
+    if kennung is None:
+        return ()
+    name, name_en, endung = _FORMATE[kennung]
+    if kennung == "degas":
+        aufloesung = _degas_aufloesung(modus)
+        if aufloesung is None:
+            return ()
+        endung = f".pi{aufloesung + 1}"
+    return (Systemformat(kennung, name, name_en, endung),)
+
+
+def profil_zum_modus(modus: Modus | None) -> Profil | None:
+    """Das eingebaute Profil, zu dem genau dieser Modus gehört; ``None`` sonst."""
+    if modus is None:
+        return None
+    return next((p for p in EINGEBAUTE_PROFILE if any(m is modus for m in p.modi)), None)
+
+
+def systemformat_finden(profil: Profil | None, modus: Modus | None, angabe: str) -> Systemformat:
+    """Das Systemformat zu einer Kennung (``iff``) oder Endung (``.iff``)."""
+    angabe = angabe.strip().lower()
+    if not systemformate(profil, modus):
+        raise PixelkornFehler(
+            "Für dieses Profil und diesen Modus gibt es kein Systemformat; Systemformate gibt "
+            "es nur mit einem eingebauten Systemprofil.",
+            "There is no system format for this profile and mode; system formats need a "
+            "built-in system profile.",
+        )
+    for format_ in systemformate(profil, modus):
+        if angabe in (format_.kennung, format_.endung):
+            return format_
+    moeglich = ", ".join(f"{f.kennung} ({f.endung})" for f in systemformate(profil, modus))
+    raise PixelkornFehler(
+        f"Das Format „{angabe}“ passt nicht zu diesem Profil und Modus (möglich: {moeglich}).",
+        f"The format “{angabe}” does not fit this profile and mode (possible: {moeglich}).",
+    )
+
+
+def _rgb_schluessel(rgb: np.ndarray) -> np.ndarray:
+    rgb = rgb.astype(np.int64)
+    return (rgb[..., 0] << 16) | (rgb[..., 1] << 8) | rgb[..., 2]
+
+
+def _farbnummern(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
+    """Nummer der Palettenfarbe je Pixel (H × W); durchsichtige Pixel bekommen 0."""
+    schluessel = _rgb_schluessel(palette)
+    ordnung = np.argsort(schluessel, kind="stable")
+    sortiert = schluessel[ordnung]
+    pixel = _rgb_schluessel(bild[..., :3])
+    lage = np.minimum(np.searchsorted(sortiert, pixel), len(sortiert) - 1)
+    sichtbar = bild[..., 3] > 0
+    fremd = sichtbar & (sortiert[lage] != pixel)
+    if fremd.any():
+        y, x = np.argwhere(fremd)[0]
+        raise PixelkornFehler(
+            f"Die Farbe bei ({int(x)}, {int(y)}) fehlt in der Palette des Formats.",
+            f"The colour at ({int(x)}, {int(y)}) is missing from the format's palette.",
+        )
+    return np.where(sichtbar, ordnung[lage], 0)
+
+
+def _auf_flaeche(
+    nummern: np.ndarray, breite: int, hoehe: int, hinweise: list[tuple[str, str]] | None
+) -> np.ndarray:
+    """Die Nummern oben links auf eine Fläche fester Größe, der Rest Nummer 0."""
+    h, w = nummern.shape
+    if h > hoehe or w > breite:
+        raise PixelkornFehler(
+            f"Das Ergebnis ({w} × {h}) ist größer als der Bildschirm des Formats "
+            f"({breite} × {hoehe}).",
+            f"The result ({w} × {h}) is larger than the format's screen ({breite} × {hoehe}).",
+        )
+    if (h, w) != (hoehe, breite) and hinweise is not None:
+        hinweise.append(HINWEIS_FORMAT_KLEINER)
+    flaeche = np.zeros((hoehe, breite), np.int64)
+    flaeche[:h, :w] = nummern
+    return flaeche
+
+
+def _bitebenen(nummern: np.ndarray, ebenen: int) -> np.ndarray:
+    """Bitebenen (Ebene × Zeile × Byte), jede Zeile auf ganze 16-Bit-Wörter aufgefüllt;
+    Ebene 0 ist das niedrigste Bit, das höchste Bit eines Bytes der linke Pixel."""
+    h, w = nummern.shape
+    gepolstert = np.zeros((h, -(-w // 16) * 16), np.int64)
+    gepolstert[:, :w] = nummern
+    bits = (gepolstert[None] >> np.arange(ebenen)[:, None, None]) & 1
+    return np.packbits(bits.astype(np.uint8), axis=-1)
+
+
+def _packbits(zeile: bytes) -> bytes:
+    """ByteRun1 (IFF) bzw. PackBits (Mac, Degas): n = 0…127 heißt n + 1 Bytes wörtlich,
+    n = −1…−127 das nächste Byte −n + 1-mal."""
+    aus = bytearray()
+    i, n = 0, len(zeile)
+    while i < n:
+        lauf = 1
+        while i + lauf < n and lauf < 128 and zeile[i + lauf] == zeile[i]:
+            lauf += 1
+        if lauf >= 2:
+            aus += bytes(((257 - lauf) & 0xFF, zeile[i]))
+            i += lauf
+            continue
+        start = i
+        i += 1
+        while i < n and i - start < 128 and not (i + 1 < n and zeile[i] == zeile[i + 1]):
+            i += 1
+        aus.append(i - start - 1)
+        aus += zeile[start:i]
+    return bytes(aus)
+
+
+def _pcx_rle(zeile: bytes) -> bytes:
+    """PCX: Zähler mit gesetzten oberen zwei Bits (höchstens 63) vor dem Byte; ein
+    einzelnes Byte ab 0xC0 braucht ebenfalls einen Zähler."""
+    aus = bytearray()
+    i, n = 0, len(zeile)
+    while i < n:
+        lauf = 1
+        while i + lauf < n and lauf < 63 and zeile[i + lauf] == zeile[i]:
+            lauf += 1
+        if lauf > 1 or zeile[i] >= 0xC0:
+            aus.append(0xC0 | lauf)
+        aus.append(zeile[i])
+        i += lauf
+    return bytes(aus)
+
+
+def _iff_chunk(kennung: bytes, daten: bytes) -> bytes:
+    return kennung + struct.pack(">I", len(daten)) + daten + (b"\0" if len(daten) % 2 else b"")
+
+
+def _ham_kodieren(bild: np.ndarray, grund: np.ndarray, ham: int, bits: int) -> np.ndarray:
+    """Der Wert je Pixel aus 6 bzw. 8 Bitebenen: Steuerbits in den obersten zwei Ebenen
+    (HAM6 nach Hardware Reference Manual; HAM8 ebenso, gegengeprüft mit RECOIL)."""
+    daten = ham_daten_bits(ham)
+    ham_pruefen_regel(ham, bits, len(grund))
+    unten = bits - daten
+    sichtbar = bild[..., 3] > 0
+    # Unter durchsichtigen Pixeln zählt die Farbe nicht: Dort zeigt die Hardware die
+    # gehaltene Farbe, kodiert als Grundfarbe oder unveränderter Kanal.
+    stufen = _auf_stufen(np.where(sichtbar[..., None], bild[..., :3], 0), bits)
+    grund_stufen = _auf_stufen(grund, bits)
+    schluessel = _rgb_schluessel(grund_stufen)
+    ordnung = np.argsort(schluessel, kind="stable")
+    sortiert = schluessel[ordnung]
+    h, w = bild.shape[:2]
+    werte = np.zeros((h, w), np.int64)
+    zustand = np.repeat(grund_stufen[:1], h, axis=0)
+    zeilen = np.arange(h)
+    for x in range(w):
+        p = np.where(sichtbar[:, x, None], stufen[:, x], zustand)
+        k = _rgb_schluessel(p)
+        lage = np.minimum(np.searchsorted(sortiert, k), len(sortiert) - 1)
+        ist_grund = sortiert[lage] == k
+        anders = p != zustand
+        rest_gleich = (((p ^ zustand) & ((1 << unten) - 1)) == 0).all(1)
+        aenderbar = (anders.sum(1) <= 1) & rest_gleich
+        falsch = ~(ist_grund | aenderbar)
+        if falsch.any():
+            y = int(np.argmax(falsch))
+            raise PixelkornFehler(
+                f"Das Ergebnis hält die HAM-Regel bei ({x}, {y}) nicht ein.",
+                f"The result breaks the HAM rule at ({x}, {y}).",
+            )
+        # Ohne geänderten Kanal: Blau mit demselben Wert neu setzen.
+        kanal = np.where(anders.any(1), np.argmax(anders, 1), 2)
+        steuer = _HAM_STEUERUNG[kanal]
+        neu = p[zeilen, kanal] >> unten
+        nummer = ordnung[lage]
+        werte[:, x] = np.where(ist_grund, nummer, (steuer << daten) | neu)
+        zustand = p
+    return werte
+
+
+def _ehb_grundfarben(bild: np.ndarray, tabelle: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Extra Half-Brite: möglichst wenige Grundfarben, aus denen sich alle Bildfarben
+    ergeben (selbst oder halbiert), und der Wert je Pixel (Grundfarbe i: i, halbiert:
+    32 + i)."""
+    sichtbar = bild[..., 3] > 0
+    farben = np.unique(bild[..., :3][sichtbar], axis=0)
+    # Halbieren macht jede Farbe außer Schwarz dunkler: Von hell nach dunkel wird jede
+    # noch nicht erreichte Farbe Grundfarbe und erreicht ihre halbierte mit.
+    reihenfolge = np.argsort(-farben.astype(np.int64).sum(1), kind="stable")
+    grund: list[tuple[int, ...]] = []
+    erreicht: set[tuple[int, ...]] = set()
+    for farbe in farben[reihenfolge]:
+        eintrag = tuple(int(v) for v in farbe)
+        if eintrag in erreicht:
+            continue
+        grund.append(eintrag)
+        erreicht.add(eintrag)
+        erreicht.add(tuple(int(v) for v in tabelle[farbe]))
+    if len(grund) > 32:
+        raise PixelkornFehler(
+            f"Extra Half-Brite braucht hier {len(grund)} Grundfarben, möglich sind 32.",
+            f"Extra half-brite needs {len(grund)} base colours here, 32 are possible.",
+        )
+    grund_feld = np.zeros((32, 3), np.uint8)
+    if grund:
+        grund_feld[: len(grund)] = np.array(grund, np.uint8)
+    nummer: dict[tuple[int, ...], int] = {}
+    for i in range(len(grund) - 1, -1, -1):
+        nummer[tuple(int(v) for v in tabelle[grund_feld[i]])] = 32 + i
+    for i in range(len(grund) - 1, -1, -1):
+        nummer[grund[i]] = i
+    werte = np.zeros(bild.shape[:2], np.int64)
+    for farbe in farben:
+        eintrag = tuple(int(v) for v in farbe)
+        werte[sichtbar & (bild[..., :3] == farbe).all(-1)] = nummer[eintrag]
+    return grund_feld, werte
+
+
+def ilbm_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """IFF/ILBM (EA IFF 85, ILBM-Spezifikation): BMHD, CMAP, CAMG und ein mit ByteRun1
+    gepackter BODY; HAM6, HAM8 und Extra Half-Brite über CAMG."""
+    if modus.bits is None or len(set(modus.bits)) != 1:
+        raise PixelkornFehler(
+            "IFF/ILBM braucht einen Modus mit gleicher Tiefe je Kanal.",
+            "IFF/ILBM needs a mode with the same depth per channel.",
+        )
+    bits = modus.bits[0]
+    camg = 0
+    if modus.ham:
+        werte = _ham_kodieren(bild, palette, modus.ham, bits)
+        ebenen = modus.ham
+        cmap = palette
+        camg |= _CAMG_HAM
+    elif modus.ableitungen:
+        if len(modus.ableitungen) != 1 or bits != 4:
+            raise PixelkornFehler(
+                "Extra Half-Brite gibt es nur mit einer Ableitung und 4 Bit je Kanal.",
+                "Extra half-brite exists only with one derivation and 4 bits per channel.",
+            )
+        cmap, werte = _ehb_grundfarben(bild, modus.ableitungen[0])
+        ebenen = 6
+        camg |= _CAMG_EHB
+    else:
+        if not 1 <= len(palette) <= 256:
+            raise PixelkornFehler(
+                "IFF/ILBM fasst 1 bis 256 Palettenfarben.",
+                "IFF/ILBM holds 1 to 256 palette colours.",
+            )
+        werte = _farbnummern(bild, palette)
+        ebenen = max(1, (len(palette) - 1).bit_length())
+        cmap = palette
+    _auf_stufen(cmap, bits)
+    if modus.breite >= 1280:
+        camg |= _CAMG_HIRES | _CAMG_SUPERHIRES
+    elif modus.breite >= 640:
+        camg |= _CAMG_HIRES
+    eintraege = 1 << (ebenen - 2 if modus.ham else ebenen)
+    if modus.ableitungen:
+        eintraege = 32
+    voll = np.zeros((eintraege, 3), np.uint8)
+    voll[: len(cmap)] = cmap[:eintraege]
+    h, w = bild.shape[:2]
+    if not (1 <= w <= 0xFFFF and 1 <= h <= 0xFFFF):
+        raise PixelkornFehler(
+            "Das Bild ist zu groß für IFF/ILBM.", "The image is too large for IFF/ILBM."
+        )
+    x_form, y_form = modus.pixelform
+    bmhd = struct.pack(
+        ">HHhhBBBBHBBhh", w, h, 0, 0, ebenen, 0, 1, 0, 0, x_form, y_form, modus.breite, modus.hoehe
+    )
+    ebenen_daten = _bitebenen(werte, ebenen)
+    body = b"".join(
+        _packbits(ebenen_daten[e, y].tobytes()) for y in range(h) for e in range(ebenen)
+    )
+    inhalt = (
+        b"ILBM"
+        + _iff_chunk(b"BMHD", bmhd)
+        + _iff_chunk(b"CMAP", voll.tobytes())
+        + _iff_chunk(b"CAMG", struct.pack(">I", camg))
+        + _iff_chunk(b"BODY", body)
+    )
+    return _iff_chunk(b"FORM", inhalt)
+
+
+def pcx_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """PCX Version 5 (ZSoft Technical Reference Manual, Rev. 5): 2 Farben mit 1 Bit,
+    4 Farben mit 2 Bit, 16 Farben in 4 Bitebenen, 256 Farben mit 8 Bit und Palette am
+    Dateiende. Feste Paletten (CGA, Tandy, EGA, Hercules) behalten ihre Reihenfolge."""
+    farben = modus.palette if modus.palette is not None else palette
+    n = len(farben)
+    if not 1 <= n <= 256:
+        raise PixelkornFehler(
+            "PCX fasst 1 bis 256 Palettenfarben.", "PCX holds 1 to 256 palette colours."
+        )
+    werte = _farbnummern(bild, farben)
+    h, w = werte.shape
+    if not (1 <= w <= 0x10000 and 1 <= h <= 0x10000):
+        raise PixelkornFehler("Das Bild ist zu groß für PCX.", "The image is too large for PCX.")
+    if n <= 2:
+        tiefe, ebenen = 1, 1
+    elif n <= 4:
+        tiefe, ebenen = 2, 1
+    elif n <= 16:
+        tiefe, ebenen = 1, 4
+    else:
+        tiefe, ebenen = 8, 1
+    if tiefe == 8:
+        breite = w + (w % 2)
+        gepolstert = np.zeros((h, breite), np.uint8)
+        gepolstert[:, :w] = werte
+        zeilen = gepolstert[None]
+    elif tiefe == 2:
+        breite = -(-w // 8) * 8
+        gepolstert = np.zeros((h, breite), np.int64)
+        gepolstert[:, :w] = werte
+        bits = np.stack([(gepolstert >> 1) & 1, gepolstert & 1], -1).reshape(h, -1)
+        zeilen = np.packbits(bits.astype(np.uint8), axis=-1)[None]
+    else:
+        zeilen = _bitebenen(werte, ebenen)
+    pro_zeile = zeilen.shape[-1]
+    kopf_palette = np.zeros((16, 3), np.uint8)
+    kopf_palette[: min(n, 16)] = farben[:16]
+    kopf = (
+        struct.pack("<BBBBHHHHHH", 10, 5, 1, tiefe, 0, 0, w - 1, h - 1, 72, 72)
+        + kopf_palette.tobytes()
+        + struct.pack("<BBHHHH", 0, ebenen, pro_zeile, 1, 0, 0)
+    )
+    kopf += bytes(128 - len(kopf))
+    daten = b"".join(_pcx_rle(zeilen[e, y].tobytes()) for y in range(h) for e in range(ebenen))
+    if tiefe == 8:
+        voll = np.zeros((256, 3), np.uint8)
+        voll[:n] = farben
+        daten += b"\x0c" + voll.tobytes()
+    return kopf + daten
+
+
+def _degas_aufloesung(modus: Modus) -> int | None:
+    for nummer, (breite, hoehe, _) in enumerate(_DEGAS_AUFLOESUNGEN):
+        if (modus.breite, modus.hoehe) == (breite, hoehe):
+            return nummer
+    return None
+
+
+def _st_farbwort(farbe: np.ndarray, bits: int) -> int:
+    """Palettenwort des ST (0RRR0GGG0BBB) bzw. STE: beim STE liegt das neue niedrigste
+    Bit über den drei alten (Atari, „Introduction to the STE“)."""
+    stufen = _auf_stufen(farbe[None], bits)[0]
+    if bits == 4:
+        stufen = ((stufen & 1) << 3) | (stufen >> 1)
+    return int((stufen[0] << 8) | (stufen[1] << 4) | stufen[2])
+
+
+def degas_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Degas PI1/PI2/PI3: Auflösungswort, 16 Palettenwörter, 32 000 Bytes
+    Bildschirmspeicher (je 16 Pixel ein Wort je Bitebene)."""
+    aufloesung = _degas_aufloesung(modus)
+    if aufloesung is None:
+        raise PixelkornFehler(
+            "Degas gibt es nur für 320 × 200, 640 × 200 und 640 × 400.",
+            "Degas exists only for 320 × 200, 640 × 200 and 640 × 400.",
+        )
+    breite, hoehe, ebenen = _DEGAS_AUFLOESUNGEN[aufloesung]
+    bits = modus.bits[0] if modus.bits is not None else 3
+    if aufloesung == 2:
+        # Monochrom: ein gesetztes Bit ist schwarz, Farbe 0 weiß.
+        farben = np.array([[255, 255, 255], [0, 0, 0]], np.uint8)
+    elif modus.palette is not None:
+        farben = modus.palette
+    else:
+        farben = palette
+    if not 1 <= len(farben) <= 1 << ebenen:
+        raise PixelkornFehler(
+            f"Diese Auflösung zeigt höchstens {1 << ebenen} Farben.",
+            f"This resolution shows at most {1 << ebenen} colours.",
+        )
+    werte = _auf_flaeche(_farbnummern(bild, farben), breite, hoehe, hinweise)
+    ebenen_daten = _bitebenen(werte, ebenen)
+    worte = ebenen_daten.reshape(ebenen, hoehe, breite // 16, 2).transpose(1, 2, 0, 3)
+    woerter = [_st_farbwort(f, bits) for f in farben] + [0] * (16 - len(farben))
+    return struct.pack(">H16H", aufloesung, *woerter) + worte.tobytes()
+
+
+def macpaint_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """MacPaint (Apple Technical Note PT24): 512 Bytes Kopf, dann 720 Zeilen zu
+    576 Punkten, jede einzeln mit PackBits gepackt; ein gesetztes Bit ist schwarz."""
+    farben = np.array([[255, 255, 255], [0, 0, 0]], np.uint8)
+    werte = _auf_flaeche(_farbnummern(bild, farben), MACPAINT_BREITE, MACPAINT_HOEHE, hinweise)
+    zeilen = np.packbits(werte.astype(np.uint8), axis=1)
+    return bytes(512) + b"".join(_packbits(z.tobytes()) for z in zeilen)
+
+
+_SCHREIBER = {"iff": ilbm_daten, "pcx": pcx_daten, "degas": degas_daten, "macpaint": macpaint_daten}
+
+
+def systemformat_daten(
+    kennung: str,
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Das Ergebnis (unvergrößert) mit seiner Palette als Datei im Systemformat."""
+    _pruefe_bild(bild)
+    palette = np.asarray(palette, np.uint8).reshape(-1, 3)
+    if kennung not in _SCHREIBER:
+        raise PixelkornFehler(
+            f"Unbekanntes Systemformat „{kennung}“.", f"Unknown system format “{kennung}”."
+        )
+    if hinweise is not None and (bild[..., 3] < 255).any():
+        hinweise.append(
+            HINWEIS_FORMAT_DURCHSICHTIG_HAM if modus.ham else HINWEIS_FORMAT_DURCHSICHTIG
+        )
+    return _SCHREIBER[kennung](bild, palette, modus, hinweise)
+
+
+def systemformat_speichern(
+    kennung: str,
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    pfad: str | Path,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> None:
+    daten = systemformat_daten(kennung, bild, palette, modus, hinweise)
+    sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))
+
+
+# ---------------------------------------------------------------------------
 # Palettendateien: .gpl, .hex, .pal (JASC lesen/schreiben, RIFF lesen), .ase
 # ---------------------------------------------------------------------------
 
@@ -5536,6 +6057,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--indiziert", action="store_true", help="als indiziertes PNG speichern")
     p.add_argument(
+        "--format",
+        type=str.lower,
+        choices=("png", *SYSTEMFORMATE),
+        help="im Format des Systems speichern (braucht --profil); ohne Angabe entscheidet "
+        "die Endung von --ausgabe",
+    )
+    p.add_argument(
         "--palette-speichern",
         type=Path,
         metavar="DATEI",
@@ -5793,6 +6321,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--crt wirkt nur auf Einzelbilder, nicht mit --nur-sheet")
     if args.crt and args.indiziert:
         parser.error("--crt geht nicht mit --indiziert: Der Röhrenlook hat viele Farbstufen")
+    format_angabe = args.format
+    if (
+        format_angabe is None
+        and args.ausgabe is not None
+        and not args.ausgabe.is_dir()
+        and args.ausgabe.suffix.lower() in _SYSTEM_ENDUNGEN
+    ):
+        format_angabe = args.ausgabe.suffix.lower()
+    if format_angabe == "png":
+        format_angabe = None
+        if (
+            args.ausgabe is not None
+            and not args.ausgabe.is_dir()
+            and args.ausgabe.suffix.lower() in _SYSTEM_ENDUNGEN
+        ):
+            print(
+                f"Hinweis: --format png speichert ein PNG, auch unter der Endung "
+                f"{args.ausgabe.suffix}.",
+                file=sys.stderr,
+            )
+    if format_angabe is not None:
+        for angabe, name in (
+            ("crt", "--crt"),
+            ("indiziert", "--indiziert"),
+            ("bildschirm", "--bildschirm"),
+            ("nur_sheet", "--nur-sheet"),
+        ):
+            if getattr(args, angabe):
+                parser.error(f"{name} geht nicht mit einem Systemformat")
+        if "skalieren" in gegeben and args.skalieren != 1:
+            parser.error("--skalieren geht nicht mit einem Systemformat: Es speichert 1 : 1")
 
     try:
         einstellungen, werte, feste, hinweis = _angaben_einstellungen(args, gegeben)
@@ -5823,6 +6382,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
     bildschirm = bildschirm and modus is not None
+    systemformat = None
+    if format_angabe is not None:
+        try:
+            systemformat = systemformat_finden(profil_zum_modus(modus), modus, format_angabe)
+        except PixelkornFehler as fehler:
+            print(f"Fehler: {fehler}", file=sys.stderr)
+            return 1
+        if (
+            args.ausgabe is not None
+            and not args.ausgabe.is_dir()
+            and args.ausgabe.suffix.lower() != systemformat.endung
+        ):
+            print(
+                f"Hinweis: Gespeichert wird mit der Endung {systemformat.endung} statt "
+                f"„{args.ausgabe.suffix or '(keine)'}“.",
+                file=sys.stderr,
+            )
+        if indiziert or bildschirm or skalieren != 1:
+            print(
+                "Hinweis: Ein Systemformat speichert 1 : 1 mit den Farbnummern des Systems; "
+                "Vergrößerung, Pixelform und indiziertes PNG der Voreinstellung gelten nicht.",
+                file=sys.stderr,
+            )
+            indiziert, bildschirm, skalieren = False, False, 1
     if args.gemeinsame_palette and (modus is not None or einstellungen.palette is not None):
         parser.error("--gemeinsame-palette geht nur mit freier Farbzahl")
     if (
@@ -5882,7 +6465,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
             ziel = None
             if not args.nur_sheet:
-                if args.crt:
+                if systemformat is not None:
+                    gross = None
+                elif args.crt:
                     gross = crt_bild(
                         ergebnis,
                         *crt_faktor,
@@ -5892,10 +6477,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 else:
                     gross = vergroessern(ergebnis, *faktoren)
-                ziel = _reserviert_speichern(
-                    _zielpfad(eingabe, args.ausgabe),
-                    lambda pfad, bild=gross: png_speichern(bild, pfad, indiziert),
-                )
+                if systemformat is None:
+                    ziel = _reserviert_speichern(
+                        _zielpfad(eingabe, args.ausgabe),
+                        lambda pfad, bild=gross: png_speichern(bild, pfad, indiziert),
+                    )
+                else:
+                    format_hinweise: list[tuple[str, str]] = []
+                    ziel = _reserviert_speichern(
+                        _zielpfad(eingabe, args.ausgabe).with_suffix(systemformat.endung),
+                        lambda pfad, bild=ergebnis, farben=palette, h=format_hinweise: (
+                            systemformat_speichern(
+                                systemformat.kennung, bild, farben, modus, pfad, h
+                            )
+                        ),
+                    )
+                    for text, _englisch in format_hinweise:
+                        print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
         except (PixelkornFehler, OSError) as fehler:
             print(f"Fehler bei {eingabe}: {fehler}", file=sys.stderr)
             fehlgeschlagen += 1
