@@ -37,6 +37,12 @@ share, back up or delete it like any other file.
   preset from someone else.
 - `profil`: the id of a built-in profile or of an own one from the folder `profile`.
 
+In the interface the top card picks a preset and sets all controls to its values; Undo reverts
+that. "Save …" asks for a name and stores the current values – if the name exists, Pixelkorn asks
+before replacing it. The file name is derived from the name. "Delete …" removes the file of the
+selected preset after a confirmation. If the palette is missing while a system profile sets the colours, Pixelkorn says so after
+applying and leaves it out. Faulty files are reported at startup.
+
 On the command line `--voreinstellung FILE` reads the values. Further options take precedence:
 
 ```powershell

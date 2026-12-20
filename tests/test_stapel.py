@@ -727,3 +727,125 @@ def test_cli_raster_angabe_behaelt_profil_der_voreinstellung(tmp_path):
     vor = str(_voreinstellung(tmp_path, profil="cga", profil_modus=1, raster_modus="einpassen"))
     e = _angaben(["x.png", "--voreinstellung", vor, "--breite", "16"])
     assert e.modus is pk.profil_finden("cga:1")[1] and e.ziel_breite == 16
+
+
+# ----------------------------------------------------- Oberfläche: Voreinstellungen
+
+
+def _ablegen(ui_modul, ordner, name, **werte):
+    return ui_modul.voreinstellung_ablegen(name, _vor(**werte).werte, ordner, [])
+
+
+def test_voreinstellungen_sammeln_sortiert_und_meldet(ui_modul, tmp_path):
+    ordner = tmp_path / "voreinstellungen"
+    assert ui_modul.voreinstellungen_sammeln(ordner) == ([], [])
+    _ablegen(ui_modul, ordner, "beta").rename(ordner / "0.json")  # Dateiname ≠ Reihenfolge
+    _ablegen(ui_modul, ordner, "Alpha")
+    (ordner / "kaputt.json").write_text("{", encoding="utf-8")
+    (ordner / "notiz.txt").write_text("x", encoding="utf-8")
+    (ordner / "ordner.json").mkdir()
+    liste, fehler = ui_modul.voreinstellungen_sammeln(ordner)
+    assert [v.name for _d, v in liste] == ["Alpha", "beta"]
+    assert [d.name for d, _v in liste] == ["alpha.json", "0.json"]
+    assert len(fehler) == 1 and "kaputt.json" in fehler[0].text("de")
+
+
+def test_voreinstellungen_ordner_nicht_lesbar(ui_modul, tmp_path, monkeypatch):
+    def verweigert(_pfad):
+        raise PermissionError("Zugriff verweigert")
+
+    monkeypatch.setattr(ui_modul.os, "scandir", verweigert)
+    liste, fehler = ui_modul.voreinstellungen_sammeln(tmp_path)
+    assert liste == [] and "Zugriff verweigert" in fehler[0].text("de")
+
+
+def test_voreinstellungen_ordner_voll(ui_modul, tmp_path, monkeypatch):
+    ordner = tmp_path / "v"
+    _ablegen(ui_modul, ordner, "a")
+    _ablegen(ui_modul, ordner, "b")
+    monkeypatch.setattr(ui_modul, "MAX_ORDNER_EINTRAEGE", 1)
+    liste, fehler = ui_modul.voreinstellungen_sammeln(ordner)
+    assert len(liste) == 1 and "mehr als 1 Einträge" in fehler[0].text("de")
+    with pytest.raises(pk.PixelkornFehler, match="mehr als 1"):
+        ui_modul.voreinstellung_ablegen("c", {}, ordner, liste)
+
+
+def test_voreinstellung_ablegen_waehlt_freien_namen(ui_modul, tmp_path):
+    ordner = tmp_path / "v"
+    erste = _ablegen(ui_modul, ordner, "  Mein Stil  ", farben="8")
+    assert erste.name == "mein-stil.json"
+    assert pk.voreinstellung_laden(erste).name == "Mein Stil"
+    vorhanden = ui_modul.voreinstellungen_sammeln(ordner)[0]
+    (ordner / "anderer.json").write_bytes(erste.read_bytes())
+    zweite = ui_modul.voreinstellung_ablegen("Mein-Stil!", {}, ordner, vorhanden)
+    assert zweite.name == "mein-stil-2.json"
+
+
+def test_voreinstellung_ablegen_ueberschreibt_keine_fremde_datei(ui_modul, tmp_path):
+    ordner = tmp_path / "v"
+    ordner.mkdir()
+    (ordner / "probe.json").write_text("{", encoding="utf-8")  # kaputt, also nicht gelesen
+    (ordner / "probe-2.JSON").write_text("{}", encoding="utf-8")
+    vorhanden = ui_modul.voreinstellungen_sammeln(ordner)[0]
+    assert ui_modul.voreinstellung_ablegen("Probe", {}, ordner, vorhanden).name == "probe-3.json"
+    assert (ordner / "probe.json").read_text(encoding="utf-8") == "{"
+
+
+def test_voreinstellung_ablegen_ersetzt_gleichen_namen(ui_modul, tmp_path):
+    ordner = tmp_path / "v"
+    pfad = _ablegen(ui_modul, ordner, "Stil", farben="8")
+    vorhanden = ui_modul.voreinstellungen_sammeln(ordner)[0]
+    assert ui_modul.voreinstellung_datei(" stil ", vorhanden) == pfad
+    assert ui_modul.voreinstellung_datei("anders", vorhanden) is None
+    neu = ui_modul.voreinstellung_ablegen("STIL", {"farben": "32"}, ordner, vorhanden)
+    assert neu == pfad and len(list(ordner.iterdir())) == 1
+    gelesen = pk.voreinstellung_laden(pfad)
+    assert (gelesen.name, gelesen.werte["farben"]) == ("STIL", "32")
+
+
+def test_voreinstellung_ablegen_fehler(ui_modul, tmp_path, monkeypatch):
+    ordner = tmp_path / "v"
+    with pytest.raises(pk.PixelkornFehler, match="Name der Voreinstellung fehlt"):
+        ui_modul.voreinstellung_ablegen("   ", {}, ordner, [])
+    with pytest.raises(pk.PixelkornFehler, match="farben"):
+        ui_modul.voreinstellung_ablegen("a", {"farben": 7}, ordner, [])
+    assert not ordner.exists()
+    _ablegen(ui_modul, ordner, "a")
+    monkeypatch.setattr(ui_modul, "MAX_VOREINSTELLUNGEN", 1)
+    vorhanden = ui_modul.voreinstellungen_sammeln(ordner)[0]
+    with pytest.raises(pk.PixelkornFehler, match="schon 1 Voreinstellungen"):
+        ui_modul.voreinstellung_ablegen("b", {}, ordner, vorhanden)
+    ui_modul.voreinstellung_ablegen("A", {}, ordner, vorhanden)  # Ersetzen geht weiter
+
+
+def test_voreinstellung_auspacken_laedt_palette_relativ(ui_modul, tmp_path):
+    palette = pk.Palette(np.array([[1, 2, 3], [4, 5, 6]]), [], "Probe")
+    pk.palette_speichern(palette, tmp_path / "probe.gpl")
+    vor = _vor(farben_modus="palette", palette_pfad="probe.gpl")
+    werte, geladen, hinweis = ui_modul.voreinstellung_auspacken(vor, tmp_path / "v.json")
+    assert hinweis is None
+    assert np.array_equal(geladen.farben, palette.farben)
+    assert werte["palette_pfad"] == str(tmp_path / "probe.gpl")
+    assert vor.werte["palette_pfad"] == "probe.gpl"  # die Voreinstellung bleibt unverändert
+    ohne = ui_modul.voreinstellung_auspacken(_vor(), tmp_path / "v.json")
+    assert ohne == (_vor().werte, None, None)
+
+
+@pytest.mark.parametrize(
+    ("werte", "fehler"),
+    [
+        ({"farben_modus": "palette"}, True),
+        ({"farben_modus": "anzahl"}, False),
+        ({"farben_modus": "palette", "profil": "cga"}, False),
+    ],
+)
+def test_voreinstellung_auspacken_fehlende_palette(ui_modul, tmp_path, werte, fehler):
+    vor = _vor(palette_pfad="fehlt.gpl", **werte)
+    if fehler:
+        with pytest.raises(pk.PixelkornFehler, match="„Test“: Die Palette ließ sich nicht laden"):
+            ui_modul.voreinstellung_auspacken(vor, tmp_path / "v.json")
+        return
+    ausgepackt, palette, hinweis = ui_modul.voreinstellung_auspacken(vor, tmp_path / "v.json")
+    assert palette is None and ausgepackt["palette_pfad"] == ""
+    assert "Palette der Voreinstellung ließ sich nicht laden" in hinweis.text("de")
+    assert "fehlt.gpl" in hinweis.text("de") and "could not be loaded" in hinweis.text("en")

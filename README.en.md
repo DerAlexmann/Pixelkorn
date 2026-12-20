@@ -105,6 +105,10 @@ The window tests need a display and are skipped without one. Setting the environ
 
 - **Load an image**: drop it onto the window, open it with Ctrl+O or paste it from the clipboard
   with Ctrl+V.
+- **Preset**: the top card sets all controls to a saved preset; "Save …" stores the current
+  values under a name, "Delete …" removes the selected one after a confirmation. Applying can be
+  undone, the crop stays. The files live in the `voreinstellungen` folder next to
+  `pixelkorn.json` (`docs/stapel.en.md`).
 - **Adjust**: the cards on the left follow the processing chain. After every change Pixelkorn
   recalculates in the background; the window stays responsive.
 - **System profile**: the card below "Source" picks a system and its mode. Pixelkorn then fits

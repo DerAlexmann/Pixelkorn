@@ -5,6 +5,7 @@ Ohne Bildschirm werden diese Tests übersprungen; mit PIXELKORN_UI_PFLICHT=1
 """
 
 import itertools
+import json
 import logging
 import sys
 import time
@@ -3252,3 +3253,135 @@ def test_kachelregel_im_dialog(app, ui, monkeypatch, tmp_path):
     _dialog_bedienen(ui, monkeypatch, bedienen)
     app.profil_neu()
     assert app._aktuelles_profil().modi[0].kacheln == pk.Kacheln(16, 16, 4, 5, 1)
+
+
+def test_voreinstellung_speichern_anwenden_loeschen(
+    app, ui, schnell, nachfragen, tmp_path, monkeypatch, vorlage_pfad
+):
+    namen = ["Probe", "probe", "Probe", None, "Neu", "Neu"]
+    monkeypatch.setattr(ui.App, "_name_fragen", lambda *_a: namen.pop(0))
+    app._voreinstellung_gewaehlt(0)  # leere Liste: ohne Wirkung
+    assert app.vor_label.cget("text") == app.t("vor_ohne")
+    assert not _knopf_an(app.vor_loeschen_knopf)
+    app.vars["farben"].set("8")
+    app.voreinstellung_speichern()
+    ordner = tmp_path / ui.VOREINSTELLUNG_ORDNER
+    datei = ordner / "probe.json"
+    assert pk.voreinstellung_laden(datei).werte["farben"] == "8"
+    assert app.vor_wahl.get() == "Probe" and _knopf_an(app.vor_loeschen_knopf)
+    assert app.vor_label.cget("text") == "„Probe“ gespeichert."
+
+    # Gleicher Name in anderer Schreibweise: erst fragen; Abbrechen speichert nichts.
+    app.vars["farben"].set("32")
+    nachfragen["antwort"] = None
+    app.voreinstellung_speichern()
+    assert nachfragen["fragen"][-1][2] == ["ersetzen"]
+    assert pk.voreinstellung_laden(datei).werte["farben"] == "8"
+    nachfragen["antwort"] = "ersetzen"
+    app.vars["farben"].set("16")
+    app.voreinstellung_speichern()
+    assert pk.voreinstellung_laden(datei).werte["farben"] == "16"
+    assert [d.name for d in (tmp_path / ui.VOREINSTELLUNG_ORDNER).iterdir()] == ["probe.json"]
+    app.vars["farben"].set("32")
+
+    def waehlen(name):
+        app._voreinstellungen_neu()
+        app._voreinstellung_gewaehlt([v.name for _d, v in app.voreinstellungen].index(name))
+
+    laden_und_warten(app, vorlage_pfad)
+    app._zuschnitt_aendern((0, 0, 16, 16))
+    _gemerkt(app)
+    waehlen("Probe")
+    assert app.vars["farben"].get() == "16" and app.zuschnitt == (0, 0, 16, 16)
+    assert app.vor_label.cget("text") == "„Probe“ angewendet."
+    app._voreinstellung_gewaehlt(len(app.voreinstellungen))  # außerhalb: ohne Wirkung
+    assert app.vor_wahl.get() == "Probe"
+    _gemerkt(app)
+    app.rueckgaengig()
+    assert app.vars["farben"].get() == "32" and app.zuschnitt == (0, 0, 16, 16)
+
+    daten = {"format": 1, "name": "Tippfehler", "werte": {"farben": "4", "saetigung": 5}}
+    (ordner / "tipp.json").write_text(json.dumps(daten), encoding="utf-8")
+    waehlen("Tippfehler")
+    assert app.vars["farben"].get() == "4"
+    assert "unbekannte Werte ignoriert: saetigung" in app.vor_label.cget("text")
+
+    ohne = {"farben_modus": "palette", "palette_pfad": "fehlt.gpl", "farben": "2"}
+    daten = {"format": 1, "name": "Ohne Palette", "werte": ohne}
+    (ordner / "ohne.json").write_text(json.dumps(daten), encoding="utf-8")
+    waehlen("Ohne Palette")
+    assert app.vars["farben"].get() == "4" and app.vor_wahl.get() == "Tippfehler"
+    assert "Die Palette ließ sich nicht laden" in app.statuszeile.cget("text")
+
+    # Bestimmt ein Profil die Farben, fehlt die Palette nur mit Hinweis.
+    mit_profil = dict(ohne, profil="cga")
+    daten = {"format": 1, "name": "Mit Profil", "werte": mit_profil}
+    (ordner / "profil.json").write_text(json.dumps(daten), encoding="utf-8")
+    waehlen("Mit Profil")
+    assert app.vars["profil"].get() == "cga" and app.vars["palette_pfad"].get() == ""
+    meldung = app.vor_label.cget("text")
+    assert meldung.startswith("„Mit Profil“ angewendet. Die Palette der Voreinstellung")
+    assert "fehlt.gpl" in meldung
+
+    farben = pk.Palette(np.array([[1, 2, 3], [200, 100, 50]]), [], "Zwei")
+    pk.palette_speichern(farben, ordner / "zwei.gpl")
+    zwei = {"farben_modus": "palette", "palette_pfad": "zwei.gpl"}
+    daten = {"format": 1, "name": "Zwei", "werte": zwei}
+    (ordner / "zwei.json").write_text(json.dumps(daten), encoding="utf-8")
+    waehlen("Zwei")
+    assert np.array_equal(app.palette.farben, farben.farben)
+    assert app.vars["palette_pfad"].get() == str(ordner / "zwei.gpl")
+    (ordner / "zwei.gpl").unlink()
+
+    app.voreinstellung_speichern()  # Abbrechen in der Namensfrage
+    assert len(list(ordner.glob("*.json"))) == 5
+
+    # Schreibfehler: Meldung, nichts gespeichert, Auswahl und Meldung bleiben.
+    def scheitert(*_a, **_k):
+        raise PermissionError("gesperrt")
+
+    with monkeypatch.context() as m:
+        m.setattr(ui, "voreinstellung_ablegen", scheitert)
+        app.voreinstellung_speichern()
+    assert "gesperrt" in app.statuszeile.cget("text")
+    assert app.vor_wahl.get() == "Zwei" and "Neu" not in [v.name for _d, v in app.voreinstellungen]
+
+    # Scheitert das Neueinlesen, gibt es keine Erfolgsmeldung.
+    with monkeypatch.context() as m:
+        kaputt = pk.PixelkornFehler("Ordner weg", "folder gone")
+        m.setattr(ui, "voreinstellungen_sammeln", lambda _o: ([], [kaputt]))
+        app.voreinstellung_speichern()
+    assert (ordner / "neu.json").exists()
+    assert app.vor_label.cget("text") == app.t("vor_ohne")
+    assert "Ordner weg" in app.statuszeile.cget("text")
+
+    waehlen("Probe")
+    nachfragen["antwort"] = None
+    app.voreinstellung_loeschen()
+    assert datei.exists() and app.vor_wahl.get() == "Probe"
+    with monkeypatch.context() as m:
+        m.setattr(type(datei), "unlink", scheitert)
+        nachfragen["antwort"] = "loeschen"
+        app.voreinstellung_loeschen()
+    assert datei.exists() and "gesperrt" in app.statuszeile.cget("text")
+    assert app.vor_wahl.get() == "Probe"
+    nachfragen["antwort"] = "loeschen"
+    app.voreinstellung_loeschen()
+    assert not datei.exists() and "Probe" not in [v.name for _d, v in app.voreinstellungen]
+    assert app.vor_wahl.get() == "" and not _knopf_an(app.vor_loeschen_knopf)
+    assert app.vor_label.cget("text") == "„Probe“ gelöscht."
+    app.sprache = "en"
+    app._voreinstellungen_zeigen()
+    assert app.vor_label.cget("text") == "“Probe” deleted."
+
+
+@pytest.fixture
+def kaputte_voreinstellung(ui, tmp_path):
+    ordner = tmp_path / ui.VOREINSTELLUNG_ORDNER
+    ordner.mkdir()
+    (ordner / "kaputt.json").write_text("{", encoding="utf-8")
+
+
+def test_kaputte_voreinstellung_beim_start(kaputte_voreinstellung, app):
+    assert "kaputt.json" in app.statuszeile.cget("text")
+    assert app.voreinstellungen == [] and app.vor_wahl.instate(["disabled"])

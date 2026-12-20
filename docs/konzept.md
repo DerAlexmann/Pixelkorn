@@ -246,7 +246,11 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   höchstens 8192 px je Seite, Koordinaten als JSON daneben (gleiche Nummer wie das PNG,
   doppelte Bildnamen werden eindeutig). Höchstens 1000 Eingaben je Stapel. Netzwerkpfade als
   Palettenpfad lehnt die Voreinstellung ab, unbekannte Schlüssel ergeben einen Hinweis.
-  Offen: Oberfläche (Auswahlliste, Stapel-Dialog); Ordner `profile` der gepackten EXE prüfen.
+  Oberfläche: oberste Karte „Voreinstellung“ mit Auswahlliste, „Speichern …“ (Name, Rückfrage
+  vor dem Ersetzen) und „Löschen …“ (Rückfrage); Anwenden ist ein Schritt im Verlauf, der
+  Zuschnitt bleibt; höchstens 100 Voreinstellungen, Ordner `voreinstellungen` neben
+  `pixelkorn.json`. Fehlt die Palette, ist das nur ein Fehler, wenn sie die Farben bestimmt.
+  Offen: Stapel-Dialog; Ordner `profile` und `voreinstellungen` der gepackten EXE prüfen.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

@@ -37,6 +37,13 @@ Du kannst sie weitergeben, sichern oder löschen wie jede andere Datei.
   Voreinstellung aus fremder Hand.
 - `profil`: die Kennung eines eingebauten Profils oder eines eigenen aus dem Ordner `profile`.
 
+In der Oberfläche wählt die oberste Karte eine Voreinstellung und setzt alle Regler auf ihre
+Werte; Rückgängig nimmt das zurück. „Speichern …“ fragt nach einem Namen und legt die aktuellen
+Werte ab – gibt es den Namen schon, fragt Pixelkorn vor dem Ersetzen. Der Dateiname entsteht aus
+dem Namen. „Löschen …“ entfernt die Datei der gewählten Voreinstellung nach einer Rückfrage.
+Fehlt die Palette, während ein Systemprofil die Farben bestimmt, nennt Pixelkorn das
+nach dem Anwenden und übernimmt sie nicht. Fehlerhafte Dateien nennt Pixelkorn beim Start.
+
 In der Kommandozeile liest `--voreinstellung DATEI` die Werte. Weitere Angaben haben Vorrang:
 
 ```powershell

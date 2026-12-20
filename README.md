@@ -105,6 +105,10 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
 
 - **Bild laden**: ins Fenster ziehen, mit Strg+O öffnen oder mit Strg+V aus der Zwischenablage
   einfügen.
+- **Voreinstellung**: Die oberste Karte setzt alle Regler auf eine gespeicherte Voreinstellung;
+  „Speichern …“ legt die aktuellen Werte unter einem Namen ab, „Löschen …“ entfernt die gewählte
+  nach einer Rückfrage. Das Anwenden lässt sich rückgängig machen, der Zuschnitt bleibt. Die
+  Dateien liegen im Ordner `voreinstellungen` neben `pixelkorn.json` (`docs/stapel.md`).
 - **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
   Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
 - **Systemprofil**: Die Karte unter „Vorlage“ wählt ein System und seinen Modus. Pixelkorn

@@ -266,6 +266,68 @@ TEXTE: dict[str, tuple[str, str]] = {
     "thema_light": ("Hell", "Light"),
     "thema_dark": ("Dunkel", "Dark"),
     "karte_datei": ("Vorlage", "Source"),
+    "karte_voreinstellung": ("Voreinstellung", "Preset"),
+    "vor_wahl": ("Gespeicherte Voreinstellungen", "Saved presets"),
+    "tipp_vor_wahl": (
+        "Setzt alle Regler auf die Werte der gewählten Voreinstellung. Ein Zuschnitt bleibt, "
+        "wie er ist; Rückgängig nimmt das Anwenden zurück.",
+        "Sets all controls to the values of the selected preset. A crop stays as it is; "
+        "Undo reverts applying it.",
+    ),
+    "vor_speichern": ("Speichern …", "Save …"),
+    "tipp_vor_speichern": (
+        "Speichert die aktuellen Reglerwerte unter einem Namen im Ordner „voreinstellungen“. "
+        "Die Kommandozeile liest die Datei mit --voreinstellung.",
+        "Saves the current control values under a name in the “voreinstellungen” folder. "
+        "The command line reads the file with --voreinstellung.",
+    ),
+    "vor_loeschen": ("Löschen …", "Delete …"),
+    "tipp_vor_loeschen": (
+        "Löscht die Datei der gewählten Voreinstellung nach einer Rückfrage.",
+        "Deletes the file of the selected preset after a confirmation.",
+    ),
+    "vor_ohne": ("Noch keine Voreinstellung gespeichert.", "No preset saved yet."),
+    "vor_angewendet": ("„{name}“ angewendet.", "“{name}” applied."),
+    "vor_palette_fehlt": (
+        "Die Palette der Voreinstellung ließ sich nicht laden und wird nicht übernommen ({grund}).",
+        "The preset's palette could not be loaded and is not applied ({grund}).",
+    ),
+    "vor_gespeichert": ("„{name}“ gespeichert.", "“{name}” saved."),
+    "vor_geloescht": ("„{name}“ gelöscht.", "“{name}” deleted."),
+    "vor_speichern_titel": ("Voreinstellung speichern", "Save preset"),
+    "vor_speichern_frage": ("Name der Voreinstellung:", "Name of the preset:"),
+    "vor_antwort_speichern": ("Speichern", "Save"),
+    "vor_ersetzen_titel": ("Voreinstellung ersetzen", "Replace preset"),
+    "vor_ersetzen": (
+        "Eine Voreinstellung „{name}“ gibt es schon. Ersetzen?",
+        "A preset “{name}” already exists. Replace it?",
+    ),
+    "vor_antwort_ersetzen": ("Ersetzen", "Replace"),
+    "vor_loeschen_titel": ("Voreinstellung löschen", "Delete preset"),
+    "vor_loeschen_frage": (
+        "„{name}“ löschen? Die Datei {datei} wird entfernt.",
+        "Delete “{name}”? The file {datei} will be removed.",
+    ),
+    "vor_antwort_loeschen": ("Löschen", "Delete"),
+    "vor_fehler_ordner": (
+        "Der Ordner „{ordner}“ für Voreinstellungen ließ sich nicht lesen ({grund}).",
+        "The folder “{ordner}” for presets could not be read ({grund}).",
+    ),
+    "vor_fehler_ordner_voll": (
+        "Im Ordner „voreinstellungen“ liegen mehr als {anzahl} Einträge; nicht alle werden "
+        "gelesen, und gespeichert wird erst, wenn es weniger sind.",
+        "The “voreinstellungen” folder holds more than {anzahl} entries; not all are read, "
+        "and nothing is saved until it holds fewer.",
+    ),
+    "vor_fehler_zu_viele": (
+        "Es gibt schon {anzahl} Voreinstellungen; zum Speichern bitte eine löschen.",
+        "There are already {anzahl} presets; please delete one to save.",
+    ),
+    "vor_fehler_name": ("Der Name der Voreinstellung fehlt.", "The preset name is missing."),
+    "vor_fehler_palette": (
+        "Voreinstellung „{name}“: Die Palette ließ sich nicht laden ({grund}).",
+        "Preset “{name}”: the palette could not be loaded ({grund}).",
+    ),
     "oeffnen": ("Öffnen …", "Open …"),
     "einfuegen": ("Einfügen", "Paste"),
     "keine_vorlage": ("Noch keine Vorlage geladen.", "No source loaded yet."),
@@ -1319,6 +1381,105 @@ def profil_datei(ordner: Path, kennung: str) -> Path:
 def profil_loeschen(ordner: Path, kennung: str) -> None:
     """Löscht die Datei eines eigenen Profils. Ist sie schon fort, gilt das Ziel als erreicht."""
     profil_datei(ordner, kennung).unlink(missing_ok=True)
+
+
+VOREINSTELLUNG_ORDNER = "voreinstellungen"
+MAX_VOREINSTELLUNGEN = 100
+
+Voreinstellungen = list[tuple[Path, pk.Voreinstellung]]
+
+
+def voreinstellungen_sammeln(ordner: Path) -> tuple[Voreinstellungen, list[pk.PixelkornFehler]]:
+    """Die Voreinstellungen des Ordners, nach Namen sortiert. Fehlerhafte Dateien fehlen in
+    der Liste; ihre Fehler kommen mit zurück, damit sie sichtbar werden."""
+    fehler: list[pk.PixelkornFehler] = []
+    try:
+        eintraege, voll = _eintraege_lesen(ordner)
+    except FileNotFoundError:
+        return [], fehler
+    except OSError as grund:
+        log.error("Ordner für Voreinstellungen %s nicht lesbar: %s", ordner, grund)
+        return [], [_zweisprachig("vor_fehler_ordner", ordner=pk.lesbar(ordner.name), grund=grund)]
+    if voll:
+        fehler.append(_zweisprachig("vor_fehler_ordner_voll", anzahl=MAX_ORDNER_EINTRAEGE))
+    liste: Voreinstellungen = []
+    for datei in sorted(eintraege, key=lambda d: d.name.lower()):
+        if datei.suffix.lower() != ".json" or not datei.is_file():
+            continue
+        try:
+            liste.append((datei, pk.voreinstellung_laden(datei)))
+        except pk.PixelkornFehler as grund:
+            fehler.append(grund)
+    liste.sort(key=lambda paar: paar[1].name.casefold())
+    return liste, fehler
+
+
+def voreinstellung_datei(name: str, vorhandene: Voreinstellungen) -> Path | None:
+    """Die Datei der Voreinstellung dieses Namens; Groß und Klein zählen nicht."""
+    gesucht = name.strip().casefold()
+    return next((datei for datei, v in vorhandene if v.name.casefold() == gesucht), None)
+
+
+def voreinstellung_ablegen(
+    name: str, werte: dict, ordner: Path, vorhandene: Voreinstellungen
+) -> Path:
+    """Speichert die Werte unter dem Namen. Gibt es den Namen schon, wird dessen Datei
+    ersetzt; sonst entsteht eine neue Datei unter einem freien Dateinamen."""
+    name = name.strip()
+    if not name:
+        raise _zweisprachig("vor_fehler_name")
+    pfad = voreinstellung_datei(name, vorhandene)
+    if pfad is None:
+        if len(vorhandene) >= MAX_VOREINSTELLUNGEN:
+            raise _zweisprachig("vor_fehler_zu_viele", anzahl=MAX_VOREINSTELLUNGEN)
+        try:
+            eintraege, voll = _eintraege_lesen(ordner)
+        except FileNotFoundError:
+            eintraege, voll = [], False
+        if voll:
+            # Ungelesene Einträge könnten belegte Namen sein; geschrieben wird dann nichts.
+            raise _zweisprachig("vor_fehler_ordner_voll", anzahl=MAX_ORDNER_EINTRAEGE)
+        belegt = {d.stem for d in eintraege if d.suffix.lower() == ".json"}
+        pfad = ordner / f"{pk.kennung_aus_name(name, belegt)}.json"
+    voreinstellung = pk.Voreinstellung(name, werte)
+    # Erst prüfen, dann den Ordner anlegen: Ein unbrauchbarer Wert hinterlässt nichts.
+    pk.voreinstellung_aus_daten({"format": pk.VOREINSTELLUNG_FORMAT, "name": name, "werte": werte})
+    ordner.mkdir(parents=True, exist_ok=True)
+    pk.voreinstellung_speichern(voreinstellung, pfad)
+    return pfad
+
+
+def voreinstellung_auspacken(
+    voreinstellung: pk.Voreinstellung, datei: Path
+) -> tuple[dict, pk.Palette | None, pk.PixelkornFehler | None]:
+    """Werte, Palette und ein Hinweis zum Anwenden. Ein relativer Palettenpfad gilt ab der
+    Datei. Fehlt die Palette, ist das nur ein Fehler, wenn sie die Farben bestimmen soll;
+    sonst bleibt sie weg, und der Hinweis sagt warum."""
+    werte = dict(voreinstellung.werte)
+    pfad = pk.voreinstellung_palette(voreinstellung, datei)
+    if pfad is None:
+        return werte, None, None
+    try:
+        palette = pk.palette_laden(pfad)
+    except pk.PixelkornFehler as grund:
+        if werte["farben_modus"] == "palette" and not werte["profil"]:
+            name = voreinstellung.name
+            raise pk.PixelkornFehler(
+                *(text(s, "vor_fehler_palette", name=name, grund=grund.text(s)) for s in SPRACHEN)
+            ) from grund
+        log.warning("Palette %s der Voreinstellung %s nicht geladen: %s", pfad, datei, grund)
+        werte["palette_pfad"] = ""
+        hinweis = pk.PixelkornFehler(
+            *(text(s, "vor_palette_fehlt", grund=grund.text(s)) for s in SPRACHEN)
+        )
+        return werte, None, hinweis
+    werte["palette_pfad"] = str(pfad)
+    return werte, palette, None
+
+
+def fehler_buendeln(fehler: list[pk.PixelkornFehler]) -> pk.PixelkornFehler:
+    """Mehrere Meldungen als eine: Die Statuszeile fasst nur eine, keine soll verschwinden."""
+    return pk.PixelkornFehler(*(" · ".join(f.text(s) for f in fehler) for s in SPRACHEN))
 
 
 werte_bereinigen = pk.werte_bereinigen
@@ -2757,6 +2918,12 @@ class App:
         root.report_callback_exception = lambda _typ, wert, _tb: self.fehler_zeigen(wert)
         self._palette_wiederherstellen()
         self.profile, profilfehler = profile_sammeln(app_ordner() / PROFIL_ORDNER)
+        self.voreinstellungen, vorfehler = voreinstellungen_sammeln(
+            app_ordner() / VOREINSTELLUNG_ORDNER
+        )
+        # Die zuletzt angewendete oder gespeicherte Voreinstellung und die Meldung dazu.
+        self._vor_name: str | None = None
+        self._vor_meldung: tuple[str, str] | None = None
         self._verlauf = Verlauf(self._stand())
         self._verlauf_id: str | None = None
         # Was zuletzt gespeichert wurde – oder beim Laden da war: Daran misst die
@@ -2764,12 +2931,11 @@ class App:
         self._gespeichert = self._verlauf.aktuell
         self._maus_unten = False
         self._aufbauen()
-        startfehler = [f for f in [*profilfehler, self._palette_fehler] if f is not None]
+        startfehler = [
+            f for f in [*profilfehler, *vorfehler, self._palette_fehler] if f is not None
+        ]
         if startfehler:
-            # Die Statuszeile fasst nur eine Meldung; keine soll hinter einer anderen verschwinden.
-            self.fehler_zeigen(
-                pk.PixelkornFehler(*(" · ".join(f.text(s) for f in startfehler) for s in SPRACHEN))
-            )
+            self.fehler_zeigen(fehler_buendeln(startfehler))
         for name, var in self.vars.items():
             var.trace_add("write", lambda *_a, n=name: self._wert_geaendert(n))
         self._per_tastatur = True
@@ -3054,6 +3220,7 @@ class App:
         leinwand.bind("<Configure>", lambda e: leinwand.itemconfigure(fenster, width=e.width))
         self._rollspalte = leinwand
 
+        self._karte_voreinstellung(karten)
         self._karte_datei(karten)
         self._karte_profil(karten)
         self._karte_vorbereiten(karten)
@@ -3321,6 +3488,26 @@ class App:
         )
         self.zuschnitt_weg_knopf.pack(side="left", padx=(8, 0))
         self._zuschnitt_knoepfe()
+
+    def _karte_voreinstellung(self, eltern) -> None:
+        innen = self._karte(eltern, "karte_voreinstellung")
+        f = self.farben
+        self.vor_wahl = self._wahlzeile(innen, "vor_wahl", self._voreinstellung_gewaehlt)
+        knoepfe = self._zeile(innen)
+        self._knopf(knoepfe, "vor_speichern", self.voreinstellung_speichern).pack(side="left")
+        self.vor_loeschen_knopf = self._knopf(knoepfe, "vor_loeschen", self.voreinstellung_loeschen)
+        self.vor_loeschen_knopf.pack(side="left", padx=(8, 0))
+        self.vor_label = tk.Label(
+            innen,
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["MUTED"],
+            anchor="w",
+            justify="left",
+            wraplength=self._px(290),
+        )
+        self.vor_label.pack(fill="x", pady=(6, 0))
+        self._voreinstellungen_zeigen()
 
     def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> ttk.Scale:
         f = self.farben
@@ -4031,6 +4218,120 @@ class App:
         self._stand_setzen(dict(VORGABEN), None)
         self._verlauf_festhalten(sofort=True)
 
+    # ------------------------------------------------------------- Voreinstellungen
+    def _voreinstellungen_zeigen(self) -> None:
+        if not hasattr(self, "vor_wahl") or not self.vor_wahl.winfo_exists():
+            return
+        namen = [v.name for _datei, v in self.voreinstellungen]
+        self.vor_wahl.configure(values=namen)
+        if self._vor_name is not None and voreinstellung_datei(
+            self._vor_name, self.voreinstellungen
+        ):
+            self.vor_wahl.set(self._vor_name)
+        else:
+            self._vor_name = None
+            self.vor_wahl.set("")
+        self.vor_wahl.state(["!disabled" if namen else "disabled"])
+        self.vor_loeschen_knopf.configure(state="normal" if self._vor_name else "disabled")
+        if self._vor_meldung is not None:
+            inhalt = self._vor_meldung[0 if self.sprache == "de" else 1]
+        else:
+            inhalt = "" if namen else self.t("vor_ohne")
+        self.vor_label.configure(text=inhalt)
+
+    def _voreinstellungen_neu(self) -> bool:
+        """Liest den Ordner neu; False, wenn dabei etwas schiefging (dann gemeldet)."""
+        self.voreinstellungen, fehler = voreinstellungen_sammeln(
+            app_ordner() / VOREINSTELLUNG_ORDNER
+        )
+        if fehler:
+            self.fehler_zeigen(fehler_buendeln(fehler))
+        return not fehler
+
+    def _vor_melden(self, schluessel: str, name: str) -> None:
+        self._vor_meldung = (text("de", schluessel, name=name), text("en", schluessel, name=name))
+
+    def _voreinstellung_gewaehlt(self, index: int) -> None:
+        if not 0 <= index < len(self.voreinstellungen):
+            return
+        datei, voreinstellung = self.voreinstellungen[index]
+        try:
+            werte, palette, palettenhinweis = voreinstellung_auspacken(voreinstellung, datei)
+        except pk.PixelkornFehler as fehler:
+            self._voreinstellungen_zeigen()  # die Liste zeigt wieder die vorige Wahl
+            self.fehler_zeigen(fehler)
+            return
+        # Ein Schritt im Verlauf, wie Zurücksetzen: Rückgängig nimmt das Anwenden zurück.
+        self._verlauf_festhalten(sofort=True)
+        self._stand_setzen(werte, palette)
+        self._verlauf_festhalten(sofort=True)
+        self._vor_name = voreinstellung.name
+        self._vor_melden("vor_angewendet", voreinstellung.name)
+        hinweise = [pk.unbekannt_text(voreinstellung)]
+        if palettenhinweis is not None:
+            hinweise.append((palettenhinweis.text("de"), palettenhinweis.text("en")))
+        for hinweis in filter(None, hinweise):
+            self._vor_meldung = tuple(
+                f"{a} {b}" for a, b in zip(self._vor_meldung, hinweis, strict=True)
+            )
+        self._voreinstellungen_zeigen()
+
+    def voreinstellung_speichern(self) -> None:
+        name = self._name_fragen(
+            self.t("vor_speichern_titel"), self.t("vor_speichern_frage"), self._vor_name or ""
+        )
+        if name is None:
+            return
+        if voreinstellung_datei(name, self.voreinstellungen) is not None and (
+            self._fragen(
+                self.t("vor_ersetzen_titel"),
+                self.t("vor_ersetzen", name=name),
+                [("ersetzen", "vor_antwort_ersetzen")],
+            )
+            != "ersetzen"
+        ):
+            return
+        try:
+            voreinstellung_ablegen(
+                name, self.werte(), app_ordner() / VOREINSTELLUNG_ORDNER, self.voreinstellungen
+            )
+        except (pk.PixelkornFehler, OSError) as fehler:
+            self.fehler_zeigen(fehler)
+            return
+        self._vor_name = name
+        # Ohne frische Liste stünde die Erfolgsmeldung neben einer leeren Auswahl.
+        if self._voreinstellungen_neu():
+            self._vor_melden("vor_gespeichert", name)
+        else:
+            self._vor_meldung = None
+        self._voreinstellungen_zeigen()
+
+    def voreinstellung_loeschen(self) -> None:
+        name = self._vor_name
+        datei = None if name is None else voreinstellung_datei(name, self.voreinstellungen)
+        if datei is None:
+            return
+        if (
+            self._fragen(
+                self.t("vor_loeschen_titel"),
+                self.t("vor_loeschen_frage", name=name, datei=pk.lesbar(datei.name)),
+                [("loeschen", "vor_antwort_loeschen")],
+            )
+            != "loeschen"
+        ):
+            return
+        try:
+            datei.unlink(missing_ok=True)
+        except OSError as fehler:
+            self.fehler_zeigen(fehler)
+            return
+        self._vor_name = None
+        if self._voreinstellungen_neu():
+            self._vor_melden("vor_geloescht", name)
+        else:
+            self._vor_meldung = None
+        self._voreinstellungen_zeigen()
+
     # ------------------------------------------------------------- Nachfragen
     def _ungespeichert(self) -> bool:
         # Nach einem Zuschnitt fehlt das Ergebnis kurz (oder ganz, wenn die Rechnung
@@ -4107,15 +4408,77 @@ class App:
             knoepfe.append(knopf)
         fenster.bind("<Escape>", lambda _e: waehlen(None))
         fenster.protocol("WM_DELETE_WINDOW", lambda: waehlen(None))
+        self._modal_zeigen(fenster)
+        knoepfe[0].focus_set()
+        self.root.wait_window(fenster)
+        return gewaehlt[0]
+
+    def _modal_zeigen(self, fenster: tk.Toplevel) -> None:
         fenster.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - fenster.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - fenster.winfo_reqheight()) // 3
         fenster.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         fenster.deiconify()
         fenster.grab_set()
-        knoepfe[0].focus_set()
+
+    def _name_fragen(self, titel: str, inhalt: str, vorschlag: str) -> str | None:
+        """Modale Frage nach einem Namen im Hausstil; None bei Abbrechen, Esc oder Schließen."""
+        f = self.farben
+        fenster = tk.Toplevel(self.root, bg=f["CARD"], padx=self._px(16), pady=self._px(12))
+        fenster.withdraw()
+        fenster.title(titel)
+        fenster.transient(self.root)
+        fenster.resizable(False, False)
+        self._frage_fenster = fenster
+        try:
+            return self._name_fragen_zeigen(fenster, inhalt, vorschlag)
+        finally:
+            self._frage_fenster = None
+            if fenster.winfo_exists():
+                fenster.destroy()
+
+    def _name_fragen_zeigen(self, fenster: tk.Toplevel, inhalt: str, vorschlag: str) -> str | None:
+        f = self.farben
+        ergebnis: list[str | None] = [None]
+        name = tk.StringVar(fenster, value=vorschlag)
+
+        def fertig(wert: str | None) -> None:
+            ergebnis[0] = wert
+            fenster.destroy()
+
+        tk.Label(
+            fenster, text=inhalt, font=FONT_SMALL, bg=f["CARD"], fg=f["TEXT"], anchor="w"
+        ).pack(fill="x", pady=(0, self._px(4)))
+        feld = ttk.Entry(fenster, textvariable=name, width=36, font=FONT_SMALL)
+        feld.pack(fill="x", pady=(0, self._px(12)))
+        zeile = tk.Frame(fenster, bg=f["CARD"])
+        zeile.pack(anchor="e")
+        ok = self._knopf(
+            zeile,
+            "vor_antwort_speichern",
+            lambda: fertig(name.get().strip()),
+            "primary",
+            tipp=False,
+        )
+        ok.pack(side="left")
+        self._knopf(zeile, "antwort_abbrechen", lambda: fertig(None), tipp=False).pack(
+            side="left", padx=(8, 0)
+        )
+
+        def pruefen(*_a) -> None:
+            # Ein leerer Name lässt sich nicht speichern; der Knopf zeigt das gleich.
+            ok.configure(state="normal" if name.get().strip() else "disabled")
+
+        name.trace_add("write", pruefen)
+        pruefen()
+        feld.bind("<Return>", lambda _e: ok.invoke())
+        fenster.bind("<Escape>", lambda _e: fertig(None))
+        fenster.protocol("WM_DELETE_WINDOW", lambda: fertig(None))
+        self._modal_zeigen(fenster)
+        feld.focus_set()
+        feld.select_range(0, "end")
         self.root.wait_window(fenster)
-        return gewaehlt[0]
+        return ergebnis[0]
 
     def leeren(self) -> None:
         if self.vorlage is None:
