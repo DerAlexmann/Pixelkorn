@@ -2,6 +2,7 @@
 
 import json
 import logging
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -849,3 +850,417 @@ def test_voreinstellung_auspacken_fehlende_palette(ui_modul, tmp_path, werte, fe
     assert palette is None and ausgepackt["palette_pfad"] == ""
     assert "Palette der Voreinstellung ließ sich nicht laden" in hinweis.text("de")
     assert "fehlt.gpl" in hinweis.text("de") and "could not be loaded" in hinweis.text("en")
+
+
+# ----------------------------------------------------------------- Stapel in der Oberfläche
+
+
+def _auftrag(ui_modul, eingaben, ordner, **felder):
+    felder.setdefault("einstellungen", pk.Einstellungen(block=1))
+    return ui_modul.StapelAuftrag(list(eingaben), ordner, **felder)
+
+
+def test_stapel_speichert_jedes_bild_und_meldet(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    schritte = []
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], ziel), lambda *s: schritte.append(s)
+    )
+    assert [p.name for p in bericht.gespeichert] == ["rot_pixelkorn.png", "gruen_pixelkorn.png"]
+    assert bericht.fehler == [] and bericht.sheet is None and not bericht.abgebrochen
+    assert schritte == [("bild", 1, 2), ("bild", 2, 2)]
+    assert pk.bild_laden(ziel / "gruen_pixelkorn.png").shape == (4, 2, 4)
+
+
+def test_stapel_laesst_vorhandene_dateien_stehen(ui_modul, tmp_path):
+    rot, _ = _zwei_bilder(tmp_path)
+    vorhanden = tmp_path / "rot_pixelkorn.png"
+    vorhanden.write_bytes(b"alt")
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot], tmp_path))
+    assert vorhanden.read_bytes() == b"alt"
+    assert [p.name for p in bericht.gespeichert] == ["rot_pixelkorn_2.png"]
+
+
+def test_stapel_kaputte_datei_betrifft_nur_sich(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    kaputt = tmp_path / "kaputt.png"
+    kaputt.write_bytes(b"kein Bild")
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot, kaputt, gruen], tmp_path))
+    assert len(bericht.gespeichert) == 2
+    assert [name for name, _ in bericht.fehler] == ["kaputt.png"]
+    assert isinstance(bericht.fehler[0][1], pk.PixelkornFehler)
+
+
+def test_stapel_unerwarteter_fehler_wird_protokolliert(ui_modul, tmp_path, monkeypatch, caplog):
+    rot, gruen = _zwei_bilder(tmp_path)
+    echt = pk.verarbeiten
+
+    def verarbeiten(bild, e, erkannt=None):
+        if bild[0, 0, 0] > 200:  # das rote Bild
+            raise RuntimeError("Fehler im Kern")
+        return echt(bild, e, erkannt)
+
+    monkeypatch.setattr(pk, "verarbeiten", verarbeiten)
+    with caplog.at_level(logging.ERROR, logger="pixelkorn"):
+        bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot, gruen], tmp_path))
+    assert [p.name for p in bericht.gespeichert] == ["gruen_pixelkorn.png"]
+    assert [name for name, _ in bericht.fehler] == ["rot.png"]
+    assert "rot.png" in caplog.text
+    assert "pixelkorn_fehler.log" in ui_modul.fehler_meldung(bericht.fehler[0][1], "de")
+
+
+def test_stapel_abbrechen_vor_dem_naechsten_bild(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    signal = ui_modul.threading.Event()
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], tmp_path, ausgabe="beides"),
+        lambda *_s: signal.set(),
+        signal,
+    )
+    assert bericht.abgebrochen and len(bericht.gespeichert) == 1 and bericht.sheet is None
+    assert not (tmp_path / ui_modul.STAPEL_SHEET_NAME).exists()
+
+
+def test_stapel_abbrechen_waehrend_der_palette(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    signal = ui_modul.threading.Event()
+    schritte = []
+
+    def melden(*schritt):
+        schritte.append(schritt)
+        signal.set()
+
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], tmp_path, gemeinsam=True), melden, signal
+    )
+    assert bericht.abgebrochen and bericht.gespeichert == []
+    assert schritte == [("palette", 1, 2)]
+
+
+def test_stapel_gemeinsame_palette(ui_modul, tmp_path):
+    pfade = []
+    for name, hell, dunkel in (
+        ("eins", (250, 10, 10), (120, 0, 0)),
+        ("zwei", (10, 10, 250), (0, 0, 120)),
+    ):
+        bild = np.zeros((2, 2, 4), np.uint8)
+        bild[...] = rgba(*hell)
+        bild[1] = rgba(*dunkel)
+        pfade.append(tmp_path / f"{name}.png")
+        pk.png_speichern(bild, pfade[-1])
+    kaputt = tmp_path / "kaputt.png"
+    kaputt.write_bytes(b"x")
+
+    def farben(gemeinsam, ordner):
+        ordner.mkdir()
+        schritte = []
+        auftrag = _auftrag(
+            ui_modul,
+            [*pfade, kaputt],
+            ordner,
+            einstellungen=pk.Einstellungen(block=1, farben=2),
+            gemeinsam=gemeinsam,
+        )
+        bericht = ui_modul.stapel_ausfuehren(auftrag, lambda *s: schritte.append(s))
+        assert [name for name, _ in bericht.fehler] == ["kaputt.png"]
+        alle = {
+            tuple(f)
+            for p in bericht.gespeichert
+            for f in pk.bild_laden(p)[..., :3].reshape(-1, 3).tolist()
+        }
+        return alle, schritte
+
+    einzeln, _ = farben(False, tmp_path / "einzeln")
+    gemeinsam, schritte = farben(True, tmp_path / "gemeinsam")
+    assert len(einzeln) == 4 and len(gemeinsam) == 2
+    # Die kaputte Datei fällt schon bei der Palette heraus und wird nur einmal gemeldet.
+    assert schritte[:3] == [("palette", 1, 3), ("palette", 2, 3), ("palette", 3, 3)]
+    assert schritte[3:] == [("bild", 1, 2), ("bild", 2, 2)]
+
+
+def test_stapel_gemeinsame_palette_scheitert_sauber(ui_modul, tmp_path, monkeypatch):
+    rot, _ = _zwei_bilder(tmp_path)
+
+    def scheitert(*_a):
+        raise pk.PixelkornFehler("kaputt", "broken")
+
+    monkeypatch.setattr(pk, "gemeinsame_palette", scheitert)
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot], tmp_path, gemeinsam=True))
+    assert bericht.gespeichert == [] and [name for name, _ in bericht.fehler] == [""]
+
+
+def test_stapel_sprite_sheet_mit_einzelbildern(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    (tmp_path / "b").mkdir()
+    zweites_rot = tmp_path / "b" / "rot.png"
+    pk.png_speichern(flaeche(2, 2, (250, 10, 10)), zweites_rot)
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    auftrag = _auftrag(
+        ui_modul, [rot, gruen, zweites_rot], ziel, ausgabe="beides", spalten=2, abstand=1
+    )
+    schritte = []
+    bericht = ui_modul.stapel_ausfuehren(auftrag, lambda *s: schritte.append(s))
+    assert bericht.sheet == ziel / "sprite-sheet.png" and schritte[-1] == ("sheet", 3, 3)
+    assert len(bericht.gespeichert) == 3
+    daten = json.loads((ziel / "sprite-sheet.json").read_text(encoding="utf-8"))
+    assert [b["name"] for b in daten["bilder"]] == ["rot", "gruen", "rot_2"]
+    assert pk.bild_laden(bericht.sheet).shape[:2] == (4 + 1 + 4, 4 + 1 + 4)
+
+
+def test_stapel_nur_sprite_sheet(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    (ziel / "sprite-sheet.json").write_text("fremd", encoding="utf-8")
+    auftrag = _auftrag(
+        ui_modul, [rot, gruen], ziel, ausgabe="sheet", faktoren=(2, 3), indiziert=True
+    )
+    bericht = ui_modul.stapel_ausfuehren(auftrag)
+    assert bericht.gespeichert == [] and bericht.sheet == ziel / "sprite-sheet_2.png"
+    assert (ziel / "sprite-sheet_2.json").exists()
+    assert (ziel / "sprite-sheet.json").read_text(encoding="utf-8") == "fremd"
+    with Image.open(bericht.sheet) as bild:
+        assert bild.mode == "P" and bild.size == (2 * 4 * 2, 4 * 3)
+
+
+def test_stapel_einzelbilder_vergroessert_und_indiziert(ui_modul, tmp_path):
+    rot, _ = _zwei_bilder(tmp_path)
+    auftrag = _auftrag(ui_modul, [rot], tmp_path, faktoren=(2, 3), indiziert=True)
+    bericht = ui_modul.stapel_ausfuehren(auftrag)
+    with Image.open(bericht.gespeichert[0]) as bild:
+        assert bild.mode == "P" and bild.size == (8, 12)
+
+
+def test_stapel_sheet_zu_gross_behaelt_einzelbilder(ui_modul, tmp_path, monkeypatch):
+    rot, gruen = _zwei_bilder(tmp_path)
+    monkeypatch.setattr(pk, "MAX_SHEET_SEITE", 5)
+    auftrag = _auftrag(ui_modul, [rot, gruen], tmp_path, ausgabe="beides")
+    bericht = ui_modul.stapel_ausfuehren(auftrag)
+    assert len(bericht.gespeichert) == 2 and bericht.sheet is None
+    assert [name for name, _ in bericht.fehler] == [ui_modul.STAPEL_SHEET_NAME]
+    assert not (tmp_path / "sprite-sheet.png").exists()
+
+
+def test_stapel_koordinaten_nicht_speicherbar(ui_modul, tmp_path, monkeypatch):
+    rot, _ = _zwei_bilder(tmp_path)
+
+    def scheitert(_daten, _pfad):
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(pk, "sheet_json_speichern", scheitert)
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot], tmp_path, ausgabe="sheet"))
+    assert bericht.sheet is None
+    fehler = bericht.fehler[0][1]
+    assert isinstance(fehler, pk.PixelkornFehler) and isinstance(fehler.__cause__, OSError)
+    # Die Meldung nennt das stehen gebliebene Sheet und den Grund.
+    assert "sprite-sheet.png" in fehler.text("de") and "Platte voll" in fehler.text("de")
+    # Das geschriebene Sheet bleibt, die leere Reservierung der Koordinaten nicht.
+    assert (tmp_path / "sprite-sheet.png").exists()
+    assert not (tmp_path / "sprite-sheet.json").exists()
+
+
+def test_stapel_aufnehmen(ui_modul, tmp_path, monkeypatch):
+    rot, gruen = _zwei_bilder(tmp_path)
+    text = tmp_path / "notiz.txt"
+    text.write_text("x", encoding="utf-8")
+    ordner = tmp_path / "ordner.png"
+    ordner.mkdir()
+    gross = tmp_path / "ROT.PNG"
+    liste, keine, zu_viele = ui_modul.stapel_aufnehmen([rot], [gross, gruen, text, ordner, rot])
+    # Windows unterscheidet Groß- und Kleinschreibung nicht: ROT.PNG ist rot.png.
+    assert liste == [rot, gruen] and keine == 2 and zu_viele == 0
+    monkeypatch.setattr(pk, "MAX_STAPEL", 1)
+    liste, keine, zu_viele = ui_modul.stapel_aufnehmen([], [rot, gruen])
+    assert liste == [rot] and zu_viele == 1
+
+
+def test_fehler_meldung(ui_modul):
+    assert ui_modul.fehler_meldung(pk.PixelkornFehler("de", "en"), "en") == "en"
+    assert ui_modul.fehler_meldung(OSError("Platte voll"), "de") == "Platte voll"
+    assert "pixelkorn_fehler.log" in ui_modul.fehler_meldung(ValueError("x"), "de")
+
+
+def _vier_farben(tmp_path):
+    """Zwei Bilder mit je zwei Farben: frei gerechnet vier Farben, gemeinsam zwei."""
+    pfade = []
+    for name, hell, dunkel in (
+        ("eins", (250, 10, 10), (120, 0, 0)),
+        ("zwei", (10, 10, 250), (0, 0, 120)),
+    ):
+        bild = np.zeros((2, 2, 4), np.uint8)
+        bild[...] = rgba(*hell)
+        bild[1] = rgba(*dunkel)
+        pfade.append(tmp_path / f"{name}.png")
+        pk.png_speichern(bild, pfade[-1])
+    return pfade
+
+
+def test_stapel_zielordner_fehlt_je_bild_ein_fehler(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot, gruen], tmp_path / "weg"))
+    assert bericht.gespeichert == [] and not bericht.abgebrochen
+    assert [name for name, _ in bericht.fehler] == ["rot.png", "gruen.png"]
+    assert all(isinstance(f, OSError) for _, f in bericht.fehler)
+
+
+def test_stapel_einzelbild_nicht_speicherbar_raeumt_auf(ui_modul, tmp_path, monkeypatch):
+    rot, _ = _zwei_bilder(tmp_path)
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    platzhalter = ui_modul.Platzhalter()
+    gemerkt = []
+
+    def scheitert(_bild, pfad, _indiziert=False):
+        gemerkt.append(platzhalter.alle())
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(pk, "png_speichern", scheitert)
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [rot], ziel), platzhalter=platzhalter)
+    assert [name for name, _ in bericht.fehler] == ["rot.png"]
+    # Während des Speicherns ist der Platzhalter vermerkt, danach nicht mehr – und weg.
+    assert gemerkt == [[ziel / "rot_pixelkorn.png"]]
+    assert platzhalter.alle() == [] and list(ziel.iterdir()) == []
+
+
+def test_stapel_platzhalter_nach_erfolg_leer(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    platzhalter = ui_modul.Platzhalter()
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], tmp_path, ausgabe="beides"), platzhalter=platzhalter
+    )
+    assert len(bericht.gespeichert) == 2 and bericht.sheet is not None
+    assert platzhalter.alle() == []
+
+
+def test_platzhalter_merken_und_vergessen(ui_modul, tmp_path):
+    p = ui_modul.Platzhalter()
+    a, b = tmp_path / "a", tmp_path / "b"
+    p.merken(b, a)
+    assert p.alle() == [a, b]
+    p.vergessen(a)
+    assert p.alle() == [b]
+
+
+def test_stapel_sheet_png_nicht_speicherbar(ui_modul, tmp_path, monkeypatch):
+    rot, _ = _zwei_bilder(tmp_path)
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    echt = pk.png_speichern
+
+    def scheitert(bild, pfad, indiziert=False):
+        if pfad.name.startswith("sprite-sheet"):
+            raise OSError("Platte voll")
+        echt(bild, pfad, indiziert)
+
+    monkeypatch.setattr(pk, "png_speichern", scheitert)
+    platzhalter = ui_modul.Platzhalter()
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot], ziel, ausgabe="beides"), platzhalter=platzhalter
+    )
+    assert bericht.sheet is None and isinstance(bericht.fehler[0][1], OSError)
+    assert [p.name for p in ziel.iterdir()] == ["rot_pixelkorn.png"]
+    assert platzhalter.alle() == []
+
+
+def test_stapel_gemeinsam_alle_unlesbar(ui_modul, tmp_path, monkeypatch):
+    kaputt = tmp_path / "kaputt.png"
+    kaputt.write_bytes(b"x")
+    aufrufe = []
+    monkeypatch.setattr(pk, "gemeinsame_palette", lambda *a, **k: aufrufe.append(a))
+    auftrag = _auftrag(
+        ui_modul, [kaputt], tmp_path, einstellungen=pk.Einstellungen(block=1, farben=2),
+        gemeinsam=True,
+    )  # fmt: skip
+    bericht = ui_modul.stapel_ausfuehren(auftrag)
+    assert [name for name, _ in bericht.fehler] == ["kaputt.png"]
+    assert bericht.gespeichert == [] and aufrufe == []
+
+
+def test_stapel_gemeinsame_palette_im_sheet(ui_modul, tmp_path):
+    pfade = _vier_farben(tmp_path)
+    einstellungen = pk.Einstellungen(block=1, farben=2)
+
+    def farben(gemeinsam, ordner):
+        ordner.mkdir()
+        auftrag = _auftrag(
+            ui_modul, pfade, ordner, einstellungen=einstellungen, gemeinsam=gemeinsam,
+            ausgabe="sheet",
+        )  # fmt: skip
+        bericht = ui_modul.stapel_ausfuehren(auftrag)
+        sheet = pk.bild_laden(bericht.sheet)
+        sichtbar = sheet[..., 3] > 0
+        return {tuple(f) for f in sheet[sichtbar][:, :3].tolist()}
+
+    assert len(farben(False, tmp_path / "frei")) == 4
+    assert len(farben(True, tmp_path / "gemeinsam")) == 2
+    # Die Palette gilt nur für diesen Lauf; der Auftrag bleibt unverändert.
+    assert einstellungen.palette is None
+
+
+def test_stapel_sheet_ohne_gueltige_bilder(ui_modul, tmp_path):
+    kaputt = tmp_path / "kaputt.png"
+    kaputt.write_bytes(b"x")
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    bericht = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [kaputt], ziel, ausgabe="sheet"))
+    assert bericht.sheet is None and [name for name, _ in bericht.fehler] == ["kaputt.png"]
+    assert list(ziel.iterdir()) == []
+    leer = ui_modul.stapel_ausfuehren(_auftrag(ui_modul, [], ziel, ausgabe="beides"))
+    assert leer == ui_modul.StapelBericht()
+
+
+def test_stapel_abbruch_nach_dem_letzten_bild_baut_das_sheet(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    signal = ui_modul.threading.Event()
+
+    def melden(art, nr, n):
+        if art == "bild" and nr == n:
+            signal.set()
+
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], tmp_path, ausgabe="sheet"), melden, signal
+    )
+    assert bericht.sheet is not None and not bericht.abgebrochen
+
+
+def test_stapel_abbruch_vor_dem_start(ui_modul, tmp_path):
+    rot, gruen = _zwei_bilder(tmp_path)
+    signal = ui_modul.threading.Event()
+    signal.set()
+    schritte = []
+    bericht = ui_modul.stapel_ausfuehren(
+        _auftrag(ui_modul, [rot, gruen], tmp_path, ausgabe="beides"),
+        lambda *s: schritte.append(s),
+        signal,
+    )
+    assert bericht.abgebrochen and bericht.gespeichert == [] and bericht.sheet is None
+    assert schritte == []
+
+
+def test_stapel_aufnehmen_grenzfaelle(ui_modul, tmp_path, monkeypatch):
+    rot, gruen = _zwei_bilder(tmp_path)
+    foto = tmp_path / "FOTO.JPG"
+    Image.fromarray(flaeche(2, 2, (1, 2, 3))[..., :3]).save(foto, "JPEG")
+    assert ui_modul.stapel_aufnehmen([], [rot, rot]) == ([rot], 0, 0)
+    assert ui_modul.stapel_aufnehmen([], [tmp_path / "fehlt.png"]) == ([], 1, 0)
+    assert ui_modul.stapel_aufnehmen([rot], [foto]) == ([rot, foto], 0, 0)
+    monkeypatch.setattr(pk, "MAX_STAPEL", 2)
+    # Genau am Limit; ein Doppelter bei vollem Stapel zählt nicht als „zu viele“.
+    assert ui_modul.stapel_aufnehmen([], [rot, gruen]) == ([rot, gruen], 0, 0)
+    assert ui_modul.stapel_aufnehmen([rot, gruen], [rot]) == ([rot, gruen], 0, 0)
+
+
+def test_stapel_aufnehmen_unerreichbarer_pfad(ui_modul, tmp_path, monkeypatch):
+    rot, gruen = _zwei_bilder(tmp_path)
+    echt = Path.is_file
+
+    def is_file(self):
+        if self.name == "rot.png":
+            raise OSError("Netzlaufwerk weg")
+        return echt(self)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    assert ui_modul.stapel_aufnehmen([], [rot, gruen]) == ([gruen], 1, 0)

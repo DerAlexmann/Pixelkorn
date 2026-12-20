@@ -4938,8 +4938,12 @@ def _vorlage(eingabe: Path, zuschnitt: tuple[int, int, int, int] | None) -> np.n
     return vorlage if zuschnitt is None else zuschneiden(vorlage, *zuschnitt)
 
 
+def zielname(eingabe: Path) -> str:
+    return f"{eingabe.stem}_pixelkorn.png"
+
+
 def _zielpfad(eingabe: Path, ausgabe: Path | None) -> Path:
-    name = f"{eingabe.stem}_pixelkorn.png"
+    name = zielname(eingabe)
     if ausgabe is None:
         return eingabe.with_name(name)
     if ausgabe.is_dir():
@@ -5075,7 +5079,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fehlgeschlagen += 1
             continue
         if args.sheet is not None:
-            fuer_sheet.append((_eindeutig(eingabe.stem, {n for n, _ in fuer_sheet}), ergebnis))
+            fuer_sheet.append((eindeutig(eingabe.stem, {n for n, _ in fuer_sheet}), ergebnis))
         groesse = f"{ergebnis.shape[1]} x {ergebnis.shape[0]}"
         if einstellungen.automatisch:
             groesse += f", Raster ca. {vorlage.shape[1] / ergebnis.shape[1]:.1f} px"
@@ -5106,7 +5110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 1 if fehlgeschlagen else 0
 
 
-def _eindeutig(name: str, vergeben: set[str]) -> str:
+def eindeutig(name: str, vergeben: set[str]) -> str:
     """Gleich benannte Vorlagen aus verschiedenen Ordnern werden x, x_2, x_3 …"""
     if name not in vergeben:
         return name
@@ -5116,7 +5120,7 @@ def _eindeutig(name: str, vergeben: set[str]) -> str:
     return f"{name}_{nummer}"
 
 
-def _paar_reservieren(pfad: Path) -> tuple[Path, Path]:
+def paar_reservieren(pfad: Path) -> tuple[Path, Path]:
     """Reserviert ``name.png`` und ``name.json`` mit derselben Nummer, damit die
     Koordinaten erkennbar zum Sheet gehören."""
     for nummer in range(1, MAX_NUMMER + 1):
@@ -5152,7 +5156,7 @@ def _sheet_speichern(
         sheet, rahmen = sheet_bauen(
             [bild for _, bild in teile], args.sheet_spalten, args.sheet_abstand, faktoren
         )
-        ziel, koordinaten = _paar_reservieren(args.sheet)
+        ziel, koordinaten = paar_reservieren(args.sheet)
     except (PixelkornFehler, OSError) as fehler:
         print(f"Sprite-Sheet nicht gespeichert ({args.sheet}): {fehler}", file=sys.stderr)
         return False

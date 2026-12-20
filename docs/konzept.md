@@ -250,7 +250,11 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   vor dem Ersetzen) und „Löschen …“ (Rückfrage); Anwenden ist ein Schritt im Verlauf, der
   Zuschnitt bleibt; höchstens 100 Voreinstellungen, Ordner `voreinstellungen` neben
   `pixelkorn.json`. Fehlt die Palette, ist das nur ein Fehler, wenn sie die Farben bestimmt.
-  Offen: Stapel-Dialog; Ordner `profile` und `voreinstellungen` der gepackten EXE prüfen.
+  Stapel-Dialog: eigenes, nicht modales Fenster aus der Karte „Vorlage“ (Liste, Ziehen,
+  Zielordner, Ausgabe Einzelbilder/Sheet/beides, Spalten, Abstand, gemeinsame Palette nur bei
+  freier Farbanzahl ohne Profil); rechnet im Hintergrund-Thread, Abbrechen vor dem nächsten
+  Bild, Fehlerliste je Datei. Offen: Ordner `profile` und `voreinstellungen` der gepackten EXE
+  prüfen.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

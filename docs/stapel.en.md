@@ -58,6 +58,16 @@ Pixelkorn processes several inputs one after the other with the same values. Exi
 stay, taken names get `_2`, `_3` and so on. A file that fails does not stop the batch; the exit
 code is then 1. At most 1000 files per batch.
 
+In the interface, "Batch …" in the "Source" card opens a window of its own. Images get into the
+list via "Add …" or by dropping them onto the window; duplicates and non-images stay out. The
+controls set at the start apply, without the crop; the main window stays usable. The results
+are named as on the command line, `NAME_pixelkorn.png`, the sprite sheet `sprite-sheet.png` with
+`sprite-sheet.json` in the target folder. "Cancel" (or Esc) ends the batch after the current
+image; what is saved stays, no sprite sheet is made then. Closing Pixelkorn during a batch
+asks first; the batch then likewise ends after the current image. At the end the window lists
+every failed file with its reason. If only the coordinates file fails, the sprite sheet stays
+and the message names it.
+
 ### Shared palette
 
 By default every image gets its own palette. `--gemeinsame-palette` computes one palette over

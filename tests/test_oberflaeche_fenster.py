@@ -3385,3 +3385,168 @@ def kaputte_voreinstellung(ui, tmp_path):
 def test_kaputte_voreinstellung_beim_start(kaputte_voreinstellung, app):
     assert "kaputt.json" in app.statuszeile.cget("text")
     assert app.voreinstellungen == [] and app.vor_wahl.instate(["disabled"])
+
+
+# ----------------------------------------------------------------- Stapel
+
+
+def test_stapel_dialog(app, ui, tmp_path, monkeypatch):
+    # Der Dialog bleibt unsichtbar; gerechnet wird ohne eigenen Faden.
+    monkeypatch.setattr(ui.StapelDialog, "zeigen", lambda _d: None)
+    app.stapel_oeffnen()
+    d = app.stapel_dialog
+    d.fenster.deiconify = lambda: None
+    app.stapel_oeffnen()
+    assert app.stapel_dialog is d
+    status = lambda: d.status_label.cget("text")  # noqa: E731
+
+    assert d.liste_label.cget("text") == "Noch keine Bilder – „Hinzufügen …“ wählen."
+    assert not _knopf_an(d.entfernen_knopf) and not _knopf_an(d.leeren_knopf)
+    d.start()
+    assert status() == "Bitte erst Bilder hinzufügen." and not d.laeuft
+
+    quelle = tmp_path / "quelle"
+    quelle.mkdir()
+    namen = ("rot.png", "gruen.png", "kaputt.png", "notiz.txt")
+    rot, gruen, kaputt, notiz = (quelle / n for n in namen)
+    pk.png_speichern(np.full((4, 4, 4), 255, np.uint8), rot)
+    pk.png_speichern(np.full((2, 4, 4), 200, np.uint8), gruen)
+    kaputt.write_bytes(b"kein Bild")
+    notiz.write_text("x", encoding="utf-8")
+    d.hinzufuegen([notiz])
+    assert status() == "Keine Bilddatei dabei." and d.eingaben == []
+    d.hinzufuegen([rot, kaputt, gruen])
+    assert d.liste.get(0, "end") == (str(rot), str(kaputt), str(gruen))
+    assert d.liste_label.cget("text") == "3 Bilder" and _knopf_an(d.leeren_knopf)
+    d.liste.selection_set(1)
+    d.entfernen()
+    assert d.eingaben == [rot, gruen]
+    app._ereignisse.put(("stapel_ablage", d, [str(kaputt)]))
+    warten(app.root, lambda: len(d.eingaben) == 3)
+    blau = quelle / "blau.png"
+    pk.png_speichern(np.full((2, 2, 4), 100, np.uint8), blau)
+    grenze = pk.MAX_STAPEL
+    monkeypatch.setattr(pk, "MAX_STAPEL", 3)
+    d.hinzufuegen([blau])
+    assert status() == "Höchstens 3 Bilder je Stapel; 1 wurden nicht aufgenommen."
+    assert len(d.eingaben) == 3
+    monkeypatch.setattr(pk, "MAX_STAPEL", grenze)
+    # Bilder neben Nicht-Bildern: keine Meldung über fehlende Bilddateien.
+    d._melden("")
+    d.hinzufuegen([notiz, rot])
+    assert status() == "" and len(d.eingaben) == 3
+
+    d.vars["ordner"].set(str(tmp_path / "fehlt"))
+    d.start()
+    assert status().startswith("Der Zielordner fehlt") and not d.laeuft
+    ziel = tmp_path / "ziel"
+    ziel.mkdir()
+    d.vars["ordner"].set(str(ziel))
+
+    assert all(f.instate(["disabled"]) for f in d.sheet_felder)
+    d.vars["ausgabe"].set("beides")
+    assert not any(f.instate(["disabled"]) for f in d.sheet_felder)
+    d.vars["spalten"].set("0")
+    d.start()
+    assert status() == f"Spalten: bitte eine ganze Zahl von 1 bis {pk.MAX_SHEET_SPALTEN}."
+    for falsch in ("abc", str(pk.MAX_SHEET_SPALTEN + 1)):
+        d.vars["spalten"].set(falsch)
+        d._melden("")
+        d.start()
+        assert status().startswith("Spalten: bitte eine ganze Zahl") and not d.laeuft
+    # Nur Einzelbilder: Die Sheet-Felder zählen nicht und blockieren den Start nicht.
+    d.vars["ausgabe"].set("einzeln")
+    assert d.auftrag().ausgabe == "einzeln"
+    d.vars["ausgabe"].set("beides")
+    d.vars["spalten"].set("2")
+    d.vars["abstand"].set(str(pk.MAX_SHEET_ABSTAND + 1))
+    d.start()
+    assert status() == f"Abstand (px): bitte eine ganze Zahl von 0 bis {pk.MAX_SHEET_ABSTAND}."
+    d.vars["abstand"].set("0")
+
+    assert not d.gemeinsam_haken.instate(["disabled"])
+    d.vars["gemeinsam"].set("1")
+    app.vars["farben_modus"].set("palette")
+    d._zustand()
+    assert d.gemeinsam_haken.instate(["disabled"]) and d.vars["gemeinsam"].get() == "0"
+    app.vars["farben_modus"].set("anzahl")
+    d._zustand()
+
+    # Vergrößerung, Pixelform des Systems und indiziertes PNG wie beim Speichern.
+    app.vars["skalieren"].set("3")
+    app.vars["indiziert"].set(True)
+    auftrag = d.auftrag()
+    assert auftrag.faktoren == (3, 3) and auftrag.indiziert and auftrag.ausgabe == "beides"
+    assert (auftrag.spalten, auftrag.abstand, auftrag.gemeinsam) == (2, 0, False)
+    app._profil_gewaehlt(_profil_index(app, "cga"))
+    app.vars["bildschirm"].set(True)
+    assert d.auftrag().faktoren == pk.bildschirm_faktoren((5, 6), 3) != (3, 3)
+    app._profil_gewaehlt(0)
+    assert d.auftrag().faktoren == (3, 3)
+    app.vars["bildschirm"].set(False)
+    app.vars["skalieren"].set("1")
+    app.vars["indiziert"].set(False)
+
+    # Läuft der Stapel, sperrt der Dialog die Eingaben; Schließen bricht ab.
+    arbeiten = []
+    d.starten = arbeiten.append
+    d.start()
+    assert d.laeuft and not _knopf_an(d.start_knopf) and not _knopf_an(d.hinzufuegen_knopf)
+    assert d.schliessen_knopf.cget("text") == "Abbrechen"
+    # Entf, Leeren und abgelegte Dateien ändern die laufende Liste nicht.
+    d.liste.selection_set(0)
+    d.entfernen()
+    d.leeren()
+    app._ereignis(("stapel_ablage", d, [str(blau)]))
+    assert len(d.eingaben) == 3 and d.liste.size() == 3
+    d.schliessen()
+    assert d.fenster.winfo_exists() and status() == "Bricht nach dem laufenden Bild ab …"
+    d.ereignis("schritt", ("bild", 1, 3))
+    assert status() == "Bricht nach dem laufenden Bild ab …"
+    arbeiten[0]()
+    warten(app.root, lambda: not d.laeuft)
+    assert status() == "Abgebrochen: 0 gespeichert, 0 gescheitert, der Rest nicht bearbeitet."
+    assert list(ziel.iterdir()) == [] and d.schliessen_knopf.cget("text") == "Schließen"
+
+    d.starten = lambda arbeit: arbeit()
+    d.start()
+    warten(app.root, lambda: not d.laeuft)
+    assert status() == "Fertig: 2 gespeichert, 1 gescheitert. Sprite-Sheet: sprite-sheet.png."
+    assert sorted(p.name for p in ziel.iterdir()) == [
+        "gruen_pixelkorn.png",
+        "rot_pixelkorn.png",
+        "sprite-sheet.json",
+        "sprite-sheet.png",
+    ]
+    fehler = d.fehler_liste.get("1.0", "end")
+    assert fehler.startswith("Gescheitert:\nkaputt.png: ") and d.fehler_liste.winfo_manager()
+    assert app.config["stapel_ordner"] == str(ziel)
+    d._fehler_zeigen([("", OSError("ohne Namen")), ("a.png", OSError("mit Namen"))])
+    assert d.fehler_liste.get("1.0", "end") == "Gescheitert:\nohne Namen\na.png: mit Namen\n"
+
+    def kein_faden(_arbeit):
+        raise RuntimeError("kein Faden")
+
+    d.starten = kein_faden
+    d.start()
+    assert not d.laeuft and "pixelkorn_fehler.log" in status()
+
+    d.schliessen()
+    assert not d.fenster.winfo_exists() and app.stapel_dialog is None
+    d.ereignis("fertig", ui.StapelBericht())  # nach dem Schließen ohne Wirkung
+
+    # Hauptfenster schließen, während ein Stapel läuft: erst fragen, dann aufräumen.
+    app.stapel_oeffnen()
+    d = app.stapel_dialog
+    d.laeuft = True
+    platzhalter = ziel / "halb_pixelkorn.png"
+    platzhalter.write_bytes(b"")
+    d.platzhalter.merken(platzhalter)
+    fragen = []
+    monkeypatch.setattr(app, "_fragen", lambda *a: fragen.append(a) or None)
+    app.schliessen()
+    assert len(fragen) == 1 and fragen[0][0] == "Stapel abbrechen?"
+    assert app.root.winfo_exists() and not d.abbrechen_signal.is_set()
+    monkeypatch.setattr(app, "_fragen", lambda *a: "stapel_abbrechen")
+    app.schliessen()
+    assert d.abbrechen_signal.is_set() and not platzhalter.exists()

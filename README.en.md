@@ -109,6 +109,10 @@ The window tests need a display and are skipped without one. Setting the environ
   values under a name, "Delete …" removes the selected one after a confirmation. Applying can be
   undone, the crop stays. The files live in the `voreinstellungen` folder next to
   `pixelkorn.json` (`docs/stapel.en.md`).
+- **Batch**: "Batch …" in the "Source" card converts many images with the current controls –
+  choose images or drop them onto the batch window, choose a target folder, start. Optionally
+  with a shared palette and a sprite sheet; the window shows progress, a cancel button and a
+  list of the files that failed.
 - **Adjust**: the cards on the left follow the processing chain. After every change Pixelkorn
   recalculates in the background; the window stays responsive.
 - **System profile**: the card below "Source" picks a system and its mode. Pixelkorn then fits

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import atexit
 import copy
+import dataclasses
 import hashlib
 import json
 import locale
@@ -266,6 +267,133 @@ TEXTE: dict[str, tuple[str, str]] = {
     "thema_light": ("Hell", "Light"),
     "thema_dark": ("Dunkel", "Dark"),
     "karte_datei": ("Vorlage", "Source"),
+    "stapel": ("Stapel …", "Batch …"),
+    "tipp_stapel": (
+        "Wandelt viele Bilder auf einmal mit den aktuellen Einstellungen um.",
+        "Converts many images at once with the current settings.",
+    ),
+    "st_titel": ("Stapel", "Batch"),
+    "st_dateien": ("Bilder", "Images"),
+    "st_leer": (
+        "Noch keine Bilder – „Hinzufügen …“ wählen oder Bilder auf dieses Fenster ziehen.",
+        "No images yet – choose “Add …” or drag images onto this window.",
+    ),
+    "st_leer_ohne_ablage": (
+        "Noch keine Bilder – „Hinzufügen …“ wählen.",
+        "No images yet – choose “Add …”.",
+    ),
+    "st_anzahl": ("{anzahl} Bilder", "{anzahl} images"),
+    "st_hinzufuegen": ("Hinzufügen …", "Add …"),
+    "tipp_st_hinzufuegen": (
+        "Bilder für den Stapel auswählen; mehrere auf einmal gehen.",
+        "Select images for the batch; several at once are possible.",
+    ),
+    "st_entfernen": ("Entfernen", "Remove"),
+    "tipp_st_entfernen": (
+        "Nimmt die markierten Bilder aus dem Stapel; die Dateien bleiben.",
+        "Takes the selected images out of the batch; the files stay.",
+    ),
+    "st_leeren": ("Alle entfernen", "Remove all"),
+    "tipp_st_leeren": (
+        "Leert die Liste; die Dateien bleiben.",
+        "Clears the list; the files stay.",
+    ),
+    "st_ordner": ("Zielordner", "Target folder"),
+    "st_ordner_waehlen": ("Wählen …", "Choose …"),
+    "tipp_st_ordner_waehlen": (
+        "Ordner, in den die Ergebnisse kommen.",
+        "Folder the results go into.",
+    ),
+    "st_gemeinsam": ("Gemeinsame Palette", "Shared palette"),
+    "tipp_st_gemeinsam": (
+        "Rechnet eine Palette über alle Bilder, damit sie dieselben Farben bekommen. "
+        "Nur mit freier Farbanzahl ohne Systemprofil.",
+        "Computes one palette across all images so they get the same colours. "
+        "Only with a free colour count and no system profile.",
+    ),
+    "st_ausgabe": ("Speichern als", "Save as"),
+    "st_einzeln": ("Einzelbilder", "Single images"),
+    "st_beides": ("Einzelbilder und Sprite-Sheet", "Single images and sprite sheet"),
+    "st_nur_sheet": ("Nur Sprite-Sheet", "Sprite sheet only"),
+    "tipp_st_ausgabe": (
+        "Das Sprite-Sheet legt alle Ergebnisse in ein Bild und schreibt die Koordinaten "
+        "als JSON-Datei daneben.",
+        "The sprite sheet puts all results into one image and writes the coordinates "
+        "next to it as a JSON file.",
+    ),
+    "st_spalten": ("Spalten", "Columns"),
+    "tipp_st_spalten": (
+        "Wie viele Bilder nebeneinander im Sprite-Sheet stehen.",
+        "How many images sit side by side in the sprite sheet.",
+    ),
+    "st_abstand": ("Abstand (px)", "Spacing (px)"),
+    "tipp_st_abstand": (
+        "Durchsichtiger Abstand zwischen den Bildern im Sprite-Sheet.",
+        "Transparent spacing between the images in the sprite sheet.",
+    ),
+    "st_hinweis": (
+        "Es gelten die aktuellen Einstellungen, ohne Zuschnitt. Vorhandene Dateien bleiben "
+        "stehen, belegte Namen bekommen eine Nummer.",
+        "The current settings apply, without the crop. Existing files stay, "
+        "taken names get a number.",
+    ),
+    "st_starten": ("Starten", "Start"),
+    "st_abbrechen": ("Abbrechen", "Cancel"),
+    "st_schliessen": ("Schließen", "Close"),
+    "st_palette_laeuft": (
+        "Gemeinsame Palette: Bild {nr} von {gesamt} …",
+        "Shared palette: image {nr} of {gesamt} …",
+    ),
+    "st_laeuft": ("Bild {nr} von {gesamt} …", "Image {nr} of {gesamt} …"),
+    "st_sheet_laeuft": ("Sprite-Sheet …", "Sprite sheet …"),
+    "st_bricht_ab": (
+        "Bricht nach dem laufenden Bild ab …",
+        "Stopping after the current image …",
+    ),
+    "st_fertig": (
+        "Fertig: {gespeichert} gespeichert, {fehler} gescheitert.",
+        "Done: {gespeichert} saved, {fehler} failed.",
+    ),
+    "st_abgebrochen": (
+        "Abgebrochen: {gespeichert} gespeichert, {fehler} gescheitert, der Rest nicht bearbeitet.",
+        "Cancelled: {gespeichert} saved, {fehler} failed, the rest not processed.",
+    ),
+    "st_fehler_koordinaten": (
+        "Sprite-Sheet {datei} gespeichert, die Koordinaten nicht: {grund}",
+        "Sprite sheet {datei} saved, the coordinates not: {grund}",
+    ),
+    "frage_stapel_titel": ("Stapel abbrechen?", "Cancel batch?"),
+    "frage_stapel": (
+        "Der Stapel läuft noch. Abbrechen und schließen? Das laufende Bild wird noch fertig, "
+        "schon Gespeichertes bleibt.",
+        "The batch is still running. Cancel and close? The current image is finished, "
+        "what is saved stays.",
+    ),
+    "antwort_stapel_abbrechen": ("Abbrechen und schließen", "Cancel and close"),
+    "st_sheet_fertig": ("Sprite-Sheet: {datei}.", "Sprite sheet: {datei}."),
+    "st_gescheitert": ("Gescheitert", "Failed"),
+    "st_palette_name": ("Gemeinsame Palette", "Shared palette"),
+    "st_fehler_keine": ("Bitte erst Bilder hinzufügen.", "Please add images first."),
+    "st_fehler_ordner": (
+        "Der Zielordner fehlt oder ist kein Ordner: {ordner}",
+        "The target folder is missing or not a folder: {ordner}",
+    ),
+    "st_fehler_zu_viele": (
+        "Höchstens {anzahl} Bilder je Stapel; {weg} wurden nicht aufgenommen.",
+        "At most {anzahl} images per batch; {weg} were not added.",
+    ),
+    "st_fehler_keine_bilder": (
+        "Keine Bilddatei dabei.",
+        "No image file among them.",
+    ),
+    "st_fehler_gemeinsam": (
+        "Die gemeinsame Palette geht nur mit freier Farbanzahl ohne Systemprofil.",
+        "The shared palette needs a free colour count and no system profile.",
+    ),
+    "st_fehler_zahl": (
+        "{feld}: bitte eine ganze Zahl von {unten} bis {oben}.",
+        "{feld}: please a whole number from {unten} to {oben}.",
+    ),
     "karte_voreinstellung": ("Voreinstellung", "Preset"),
     "vor_wahl": ("Gespeicherte Voreinstellungen", "Saved presets"),
     "tipp_vor_wahl": (
@@ -1480,6 +1608,239 @@ def voreinstellung_auspacken(
 def fehler_buendeln(fehler: list[pk.PixelkornFehler]) -> pk.PixelkornFehler:
     """Mehrere Meldungen als eine: Die Statuszeile fasst nur eine, keine soll verschwinden."""
     return pk.PixelkornFehler(*(" · ".join(f.text(s) for f in fehler) for s in SPRACHEN))
+
+
+# ---------------------------------------------------------------------------
+# Stapel: viele Bilder mit denselben Einstellungen
+# ---------------------------------------------------------------------------
+
+STAPEL_SHEET_NAME = "sprite-sheet.png"
+STAPEL_AUSGABEN = ("einzeln", "beides", "sheet")
+
+
+@dataclass
+class StapelAuftrag:
+    eingaben: list[Path]
+    ordner: Path
+    einstellungen: pk.Einstellungen
+    faktoren: tuple[int, int] = (1, 1)
+    indiziert: bool = False
+    gemeinsam: bool = False
+    ausgabe: str = "einzeln"
+    spalten: int = 8
+    abstand: int = 0
+
+
+class Platzhalter:
+    """Reservierte, noch leere Zieldateien des laufenden Stapels – threadsicher, damit
+    das Schließen sie aufräumen kann, wenn der Stapel nicht mehr fertig wird."""
+
+    def __init__(self) -> None:
+        self._sperre = threading.Lock()
+        self._pfade: set[Path] = set()
+
+    def merken(self, *pfade: Path) -> None:
+        with self._sperre:
+            self._pfade.update(pfade)
+
+    def vergessen(self, *pfade: Path) -> None:
+        with self._sperre:
+            self._pfade.difference_update(pfade)
+
+    def alle(self) -> list[Path]:
+        with self._sperre:
+            return sorted(self._pfade)
+
+
+@dataclass
+class StapelBericht:
+    gespeichert: list[Path] = field(default_factory=list)
+    # (Dateiname oder leer, Fehler) – leer, wenn der Fehler keine einzelne Datei betrifft.
+    fehler: list[tuple[str, Exception]] = field(default_factory=list)
+    sheet: Path | None = None
+    abgebrochen: bool = False
+
+
+def fehler_meldung(fehler: Exception, sprache: str) -> str:
+    """Meldung für den Anwender; Unerwartetes verweist auf das Protokoll."""
+    if isinstance(fehler, pk.PixelkornFehler):
+        return fehler.text(sprache)
+    if isinstance(fehler, OSError):
+        return str(fehler)
+    return text(sprache, "fehler_unerwartet", datei=app_ordner() / LOG_NAME)
+
+
+def sheet_ablegen(
+    teile: Sequence[tuple[str, np.ndarray]],
+    ordner: Path,
+    spalten: int,
+    abstand: int,
+    faktoren: tuple[int, int],
+    indiziert: bool,
+    platzhalter: Platzhalter | None = None,
+) -> Path:
+    """Sprite-Sheet und Koordinaten mit derselben Nummer in ``ordner``.
+
+    Scheitern nur die Koordinaten, bleibt das Sheet wie in der Kommandozeile stehen;
+    die Meldung nennt es."""
+    platzhalter = platzhalter or Platzhalter()
+    sheet, rahmen = pk.sheet_bauen([b for _, b in teile], spalten, abstand, faktoren)
+    ziel, koordinaten = pk.paar_reservieren(ordner / STAPEL_SHEET_NAME)
+    platzhalter.merken(ziel, koordinaten)
+    try:
+        try:
+            pk.png_speichern(sheet, ziel, indiziert)
+        except BaseException:
+            pk.reservierung_freigeben(ziel)
+            pk.reservierung_freigeben(koordinaten)
+            raise
+        groesse = (sheet.shape[1], sheet.shape[0])
+        daten = pk.sheet_daten(ziel.name, groesse, [n for n, _ in teile], rahmen)
+        try:
+            pk.sheet_json_speichern(daten, koordinaten)
+        except (pk.PixelkornFehler, OSError) as fehler:
+            pk.reservierung_freigeben(koordinaten)
+            datei = pk.lesbar(ziel.name)
+            raise pk.PixelkornFehler(
+                *(
+                    text(s, "st_fehler_koordinaten", datei=datei, grund=fehler_meldung(fehler, s))
+                    for s in SPRACHEN
+                )
+            ) from fehler
+        except BaseException:
+            pk.reservierung_freigeben(koordinaten)
+            raise
+    finally:
+        platzhalter.vergessen(ziel, koordinaten)
+    return ziel
+
+
+def stapel_ausfuehren(
+    auftrag: StapelAuftrag,
+    melden: Callable[[str, int, int], None] = lambda _s, _n, _g: None,
+    abbrechen: threading.Event | None = None,
+    platzhalter: Platzhalter | None = None,
+) -> StapelBericht:
+    """Rechnet und speichert jedes Bild; läuft im Hintergrund-Thread.
+
+    Ein Fehler betrifft nur seine Datei. ``abbrechen`` wirkt vor dem nächsten Bild,
+    schon Gespeichertes bleibt; das Sprite-Sheet entsteht nur bei vollem Durchlauf.
+    """
+    bericht = StapelBericht()
+    abbrechen = abbrechen or threading.Event()
+    platzhalter = platzhalter or Platzhalter()
+    e = auftrag.einstellungen
+    eingaben = list(auftrag.eingaben)
+
+    def versuchen(name: str, arbeit: Callable[[], object]) -> object | None:
+        try:
+            return arbeit()
+        except (pk.PixelkornFehler, OSError) as fehler:
+            bericht.fehler.append((name, fehler))
+        except Exception as fehler:  # noqa: BLE001 – ein Bild soll den Stapel nicht beenden
+            log.exception("Stapel: %s gescheitert", name)
+            bericht.fehler.append((name, fehler))
+        return None
+
+    if auftrag.gemeinsam:
+        kleine, lesbare = [], []
+        for nr, eingabe in enumerate(eingaben, 1):
+            if abbrechen.is_set():
+                bericht.abgebrochen = True
+                return bericht
+            melden("palette", nr, len(eingaben))
+            klein = versuchen(eingabe.name, lambda p=eingabe: pk.verkleinert(pk.bild_laden(p), e))
+            if klein is not None:
+                kleine.append(klein)
+                lesbare.append(eingabe)
+        if not kleine:
+            return bericht
+        palette = versuchen("", lambda: pk.gemeinsame_palette(kleine, e.farben, e.seed))
+        del kleine
+        if palette is None:
+            return bericht
+        e = dataclasses.replace(e, palette=palette)
+        eingaben = lesbare
+    einzeln = auftrag.ausgabe != "sheet"
+    sheet = auftrag.ausgabe != "einzeln"
+    teile: list[tuple[str, np.ndarray]] = []
+
+    def bearbeiten(eingabe: Path) -> np.ndarray:
+        ergebnis, _palette = pk.verarbeiten(pk.bild_laden(eingabe), e)
+        if einzeln:
+            gross = pk.vergroessern(ergebnis, *auftrag.faktoren)
+            ziel = pk.pfad_reservieren(auftrag.ordner / pk.zielname(eingabe))
+            platzhalter.merken(ziel)
+            try:
+                pk.png_speichern(gross, ziel, auftrag.indiziert)
+            except BaseException:
+                pk.reservierung_freigeben(ziel)
+                raise
+            finally:
+                platzhalter.vergessen(ziel)
+            bericht.gespeichert.append(ziel)
+        return ergebnis
+
+    for nr, eingabe in enumerate(eingaben, 1):
+        if abbrechen.is_set():
+            bericht.abgebrochen = True
+            return bericht
+        melden("bild", nr, len(eingaben))
+        ergebnis = versuchen(eingabe.name, lambda p=eingabe: bearbeiten(p))
+        if ergebnis is not None and sheet:
+            teile.append((pk.eindeutig(eingabe.stem, {n for n, _ in teile}), ergebnis))
+    if teile:
+        melden("sheet", len(eingaben), len(eingaben))
+        bericht.sheet = versuchen(
+            STAPEL_SHEET_NAME,
+            lambda: sheet_ablegen(
+                teile,
+                auftrag.ordner,
+                auftrag.spalten,
+                auftrag.abstand,
+                auftrag.faktoren,
+                auftrag.indiziert,
+                platzhalter,
+            ),
+        )
+    return bericht
+
+
+def stapel_aufnehmen(
+    vorhanden: Sequence[Path], neue: Sequence[Path]
+) -> tuple[list[Path], int, int]:
+    """Fügt Bilddateien an, ohne Doppelte und bis ``pk.MAX_STAPEL``.
+
+    Liefert die Liste, die Zahl der übergangenen Nicht-Bilder und der zu vielen."""
+
+    def schluessel(pfad: Path) -> str:
+        return os.path.normcase(str(pfad.resolve()))
+
+    liste = list(vorhanden)
+    bekannt = set()
+    for pfad in liste:
+        try:
+            bekannt.add(schluessel(pfad))
+        except OSError:
+            bekannt.add(os.path.normcase(str(pfad)))
+    keine_bilder = zu_viele = 0
+    for pfad in neue:
+        try:
+            # Ein nicht erreichbarer Pfad (Netzlaufwerk weg) zählt wie ein Nicht-Bild.
+            if pfad.suffix.lower() not in BILDENDUNGEN or not pfad.is_file():
+                raise OSError
+            neu = schluessel(pfad)
+        except OSError:
+            keine_bilder += 1
+            continue
+        if neu in bekannt:
+            continue
+        if len(liste) >= pk.MAX_STAPEL:
+            zu_viele += 1
+            continue
+        bekannt.add(neu)
+        liste.append(pfad)
+    return liste, keine_bilder, zu_viele
 
 
 werte_bereinigen = pk.werte_bereinigen
@@ -2837,6 +3198,432 @@ class ProfilDialog:
         return self.ergebnis
 
 
+class StapelDialog:
+    """Fenster für den Stapel: Bilder, Zielordner, Ausgabe; rechnet im Hintergrund.
+    Nicht modal – die Einstellungen gelten so, wie sie beim Start sind."""
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self.eingaben: list[Path] = []
+        self.laeuft = False
+        self.abbrechen_signal = threading.Event()
+        self.bericht: StapelBericht | None = None
+        self.platzhalter = Platzhalter()
+        self.ablage: DateiAblage | None = None
+        # Im Test läuft die Arbeit gleich hier statt in einem eigenen Faden.
+        self.starten: Callable[[Callable[[], None]], None] = self._faden_starten
+        f = app.farben
+        self.fenster = tk.Toplevel(app.root, bg=f["CARD"], padx=app._px(16), pady=app._px(12))
+        self.fenster.withdraw()
+        self.fenster.title(app.t("st_titel"))
+        self.fenster.transient(app.root)
+        ordner = app.config.get("stapel_ordner") or app.config.get("ordner") or str(Path.home())
+        self.vars = {
+            "ordner": tk.StringVar(self.fenster, ordner),
+            "gemeinsam": tk.StringVar(self.fenster, "0"),
+            "ausgabe": tk.StringVar(self.fenster, "einzeln"),
+            "spalten": tk.StringVar(self.fenster, "8"),
+            "abstand": tk.StringVar(self.fenster, "0"),
+        }
+        self._bauen()
+        self.vars["ausgabe"].trace_add("write", lambda *_a: self._zustand())
+        self.fenster.protocol("WM_DELETE_WINDOW", self.schliessen)
+        self.fenster.bind("<Escape>", lambda _e: self.schliessen())
+        self.fenster.bind("<FocusIn>", lambda _e: self._zustand(), add="+")
+        self._liste_zeigen()
+        self._zustand()
+
+    # ---------------------------------------------------------- Aufbau
+    def _label(self, eltern, schluessel: str, farbe: str = "TEXT") -> tk.Label:
+        f = self.app.farben
+        return tk.Label(
+            eltern,
+            text=self.app.t(schluessel),
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f[farbe],
+            anchor="w",
+            justify="left",
+        )
+
+    def _bauen(self) -> None:
+        app, f, fenster = self.app, self.app.farben, self.fenster
+        self._label(fenster, "st_dateien").pack(anchor="w")
+        rahmen = tk.Frame(fenster, bg=f["CARD"])
+        rahmen.pack(fill="both", expand=True, pady=(2, 4))
+        self.liste = tk.Listbox(
+            rahmen,
+            height=8,
+            width=56,
+            selectmode="extended",
+            exportselection=False,
+            font=FONT_SMALL,
+            bg=f["FIELD_BG"],
+            fg=f["TEXT"],
+            selectbackground=f["ACCENT"],
+            selectforeground=f["ON_ACCENT"],
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+            highlightcolor=f["ACCENT"],
+            relief="flat",
+        )
+        rollen = ttk.Scrollbar(rahmen, orient="vertical", command=self.liste.yview)
+        self.liste.configure(yscrollcommand=rollen.set)
+        self.liste.pack(side="left", fill="both", expand=True)
+        rollen.pack(side="left", fill="y")
+        self.liste.bind("<Delete>", lambda _e: self.entfernen())
+        self.liste_label = self._label(fenster, "st_leer", "MUTED")
+        self.liste_label.pack(fill="x")
+        knoepfe = tk.Frame(fenster, bg=f["CARD"])
+        knoepfe.pack(fill="x", pady=(4, 8))
+        self.hinzufuegen_knopf = app._knopf(knoepfe, "st_hinzufuegen", self.hinzufuegen_waehlen)
+        self.hinzufuegen_knopf.pack(side="left")
+        self.entfernen_knopf = app._knopf(knoepfe, "st_entfernen", self.entfernen)
+        self.entfernen_knopf.pack(side="left", padx=(8, 0))
+        self.leeren_knopf = app._knopf(knoepfe, "st_leeren", self.leeren)
+        self.leeren_knopf.pack(side="left", padx=(8, 0))
+
+        raster = tk.Frame(fenster, bg=f["CARD"])
+        raster.pack(fill="x")
+        self._label(raster, "st_ordner").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=2)
+        self.ordner_feld = ttk.Entry(
+            raster, textvariable=self.vars["ordner"], width=44, font=FONT_SMALL
+        )
+        self.ordner_feld.grid(row=0, column=1, sticky="we", pady=2)
+        self.ordner_knopf = app._knopf(raster, "st_ordner_waehlen", self.ordner_waehlen)
+        self.ordner_knopf.grid(row=0, column=2, padx=(8, 0), pady=2)
+        self._label(raster, "st_ausgabe").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=2)
+        self.ausgabe_wahl = ttk.Combobox(
+            raster,
+            state="readonly",
+            width=30,
+            font=FONT_SMALL,
+            values=[app.t(f"st_{n}") for n in ("einzeln", "beides", "nur_sheet")],
+        )
+        self.ausgabe_wahl.current(0)
+        self.ausgabe_wahl.grid(row=1, column=1, sticky="w", pady=2)
+        self.ausgabe_wahl.bind(
+            "<<ComboboxSelected>>",
+            lambda _e: self.vars["ausgabe"].set(STAPEL_AUSGABEN[self.ausgabe_wahl.current()]),
+        )
+        app._tipp("st_ausgabe", self.ausgabe_wahl)
+        sheet = tk.Frame(raster, bg=f["CARD"])
+        sheet.grid(row=2, column=1, sticky="w", pady=2)
+        self.sheet_felder = []
+        for name, oben in (("spalten", pk.MAX_SHEET_SPALTEN), ("abstand", pk.MAX_SHEET_ABSTAND)):
+            self._label(sheet, f"st_{name}").pack(side="left", padx=(0, 4))
+            feld = ttk.Spinbox(
+                sheet,
+                from_=0 if name == "abstand" else 1,
+                to=oben,
+                textvariable=self.vars[name],
+                width=6,
+                font=FONT_SMALL,
+            )
+            feld.pack(side="left", padx=(0, 12))
+            app._tipp(f"st_{name}", feld)
+            self.sheet_felder.append(feld)
+        raster.columnconfigure(1, weight=1)
+        self.gemeinsam_haken = ttk.Checkbutton(
+            fenster,
+            text=app.t("st_gemeinsam"),
+            variable=self.vars["gemeinsam"],
+            onvalue="1",
+            offvalue="0",
+        )
+        self.gemeinsam_haken.pack(anchor="w", pady=(6, 0))
+        app._tipp("st_gemeinsam", self.gemeinsam_haken)
+        hinweis = self._label(fenster, "st_hinweis", "MUTED")
+        hinweis.configure(wraplength=app._px(440))
+        hinweis.pack(fill="x", pady=(6, 0))
+
+        self.fortschritt = ttk.Progressbar(fenster, mode="determinate", maximum=1)
+        self.fortschritt.pack(fill="x", pady=(10, 2))
+        self.status_label = self._label(fenster, "st_leer_ohne_ablage")
+        self.status_label.configure(text="", wraplength=app._px(440))
+        self.status_label.pack(fill="x")
+        self.fehler_liste = tk.Text(
+            fenster,
+            height=0,
+            width=56,
+            font=FONT_SMALL,
+            bg=f["FIELD_BG"],
+            fg=f["TEXT"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=f["BORDER"],
+            wrap="word",
+        )
+        self.fehler_liste.configure(state="disabled")
+
+        unten = tk.Frame(fenster, bg=f["CARD"])
+        unten.pack(fill="x", pady=(12, 0))
+        self.schliessen_knopf = app._knopf(unten, "st_schliessen", self.schliessen, tipp=False)
+        self.schliessen_knopf.pack(side="right")
+        self.start_knopf = app._knopf(unten, "st_starten", self.start, "primary", tipp=False)
+        self.start_knopf.pack(side="right", padx=(0, 8))
+
+    def zeigen(self) -> None:
+        fenster = self.fenster
+        fenster.update_idletasks()
+        root = self.app.root
+        x = root.winfo_rootx() + (root.winfo_width() - fenster.winfo_reqwidth()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - fenster.winfo_reqheight()) // 3
+        fenster.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        fenster.deiconify()
+        fenster.lift()
+        self.hinzufuegen_knopf.focus_set()
+        if self.app.ablage is not None:
+            try:
+                fenster.update_idletasks()
+                self.ablage = DateiAblage(
+                    int(fenster.wm_frame(), 16),
+                    lambda p: self.app._ereignisse.put(("stapel_ablage", self, p)),
+                )
+            except Exception:  # noqa: BLE001 – ohne Ablage bleibt „Hinzufügen …“
+                log.exception("Drag & Drop im Stapel nicht verfügbar")
+        self._liste_zeigen()
+
+    # ---------------------------------------------------------- Liste
+    def _liste_zeigen(self) -> None:
+        self.liste.delete(0, "end")
+        for pfad in self.eingaben:
+            self.liste.insert("end", pk.lesbar(str(pfad)))
+        if self.eingaben:
+            inhalt = self.app.t("st_anzahl", anzahl=len(self.eingaben))
+        else:
+            inhalt = self.app.t("st_leer" if self.ablage is not None else "st_leer_ohne_ablage")
+        self.liste_label.configure(text=inhalt)
+        self._zustand()
+
+    def hinzufuegen(self, pfade: Sequence[Path]) -> None:
+        self.eingaben, keine_bilder, zu_viele = stapel_aufnehmen(self.eingaben, pfade)
+        self._liste_zeigen()
+        if zu_viele:
+            self._melden(self.app.t("st_fehler_zu_viele", anzahl=pk.MAX_STAPEL, weg=zu_viele))
+        elif keine_bilder and len(pfade) == keine_bilder:
+            self._melden(self.app.t("st_fehler_keine_bilder"))
+
+    def hinzufuegen_waehlen(self) -> None:
+        muster = " ".join(f"*{e}" for e in BILDENDUNGEN)
+        pfade = filedialog.askopenfilenames(
+            parent=self.fenster,
+            initialdir=self.app.config.get("ordner") or None,
+            filetypes=[
+                (self.app.t("dateityp_bilder"), muster),
+                (self.app.t("dateityp_alle"), "*.*"),
+            ],
+        )
+        if pfade:
+            self.app.config["ordner"] = str(Path(pfade[0]).parent)
+            self.hinzufuegen([Path(p) for p in pfade])
+
+    def entfernen(self) -> None:
+        if self.laeuft:
+            return
+        weg = set(self.liste.curselection())
+        self.eingaben = [p for i, p in enumerate(self.eingaben) if i not in weg]
+        self._liste_zeigen()
+
+    def leeren(self) -> None:
+        if self.laeuft:
+            return
+        self.eingaben = []
+        self._liste_zeigen()
+
+    def ordner_waehlen(self) -> None:
+        ordner = filedialog.askdirectory(
+            parent=self.fenster, initialdir=self.vars["ordner"].get() or None, mustexist=True
+        )
+        if ordner:
+            self.vars["ordner"].set(ordner)
+
+    # ---------------------------------------------------------- Zustand
+    def _gemeinsam_moeglich(self) -> bool:
+        werte = self.app.vars
+        return werte["farben_modus"].get() == "anzahl" and not werte["profil"].get()
+
+    def _zustand(self) -> None:
+        if not self.fenster.winfo_exists():
+            return
+        frei = "disabled" if self.laeuft else "normal"
+        for knopf in (self.hinzufuegen_knopf, self.ordner_knopf, self.start_knopf):
+            knopf.configure(state=frei)
+        for knopf in (self.entfernen_knopf, self.leeren_knopf):
+            knopf.configure(state="normal" if self.eingaben and not self.laeuft else "disabled")
+        self.ordner_feld.state(["disabled" if self.laeuft else "!disabled"])
+        self.ausgabe_wahl.state(["disabled" if self.laeuft else "!disabled"])
+        sheet_an = self.vars["ausgabe"].get() != "einzeln" and not self.laeuft
+        for feld in self.sheet_felder:
+            feld.state(["!disabled" if sheet_an else "disabled"])
+        moeglich = self._gemeinsam_moeglich()
+        if not moeglich:
+            self.vars["gemeinsam"].set("0")
+        self.gemeinsam_haken.state(["!disabled" if moeglich and not self.laeuft else "disabled"])
+        schluessel = "st_abbrechen" if self.laeuft else "st_schliessen"
+        self.schliessen_knopf.configure(text=self.app.t(schluessel))
+
+    def _melden(self, inhalt: str, fehler: bool = True) -> None:
+        f = self.app.farben
+        self.status_label.configure(text=inhalt, fg=f["DANGER" if fehler else "TEXT"])
+
+    def _zahl(self, name: str, unten: int, oben: int) -> int:
+        try:
+            zahl = int(self.vars[name].get().strip())
+        except ValueError:
+            zahl = None
+        if zahl is None or not unten <= zahl <= oben:
+            raise _zweisprachig("st_fehler_zahl", f"st_{name}", unten=unten, oben=oben)
+        return zahl
+
+    def auftrag(self) -> StapelAuftrag:
+        """Der Auftrag aus Liste, Dialog und den aktuellen Reglern; Fehler als PixelkornFehler."""
+        app = self.app
+        if not self.eingaben:
+            raise _zweisprachig("st_fehler_keine")
+        ordner = Path(self.vars["ordner"].get().strip())
+        if not str(ordner).strip() or not ordner.is_dir():
+            raise _zweisprachig("st_fehler_ordner", ordner=pk.lesbar(str(ordner)))
+        ausgabe = self.vars["ausgabe"].get()
+        spalten = abstand = 0
+        if ausgabe != "einzeln":
+            spalten = self._zahl("spalten", 1, pk.MAX_SHEET_SPALTEN)
+            abstand = self._zahl("abstand", 0, pk.MAX_SHEET_ABSTAND)
+        gemeinsam = self.vars["gemeinsam"].get() == "1"
+        if gemeinsam and not self._gemeinsam_moeglich():
+            raise _zweisprachig("st_fehler_gemeinsam")
+        werte = app.werte()
+        e = einstellungen_aus(werte, app.palette, app.profile)
+        faktor = _ganzzahl(werte, "skalieren", 1, 64, "skalieren")
+        faktoren = (faktor, faktor)
+        if werte["bildschirm"] and e.modus is not None:
+            faktoren = pk.bildschirm_faktoren(e.modus.pixelform, faktor)
+        return StapelAuftrag(
+            list(self.eingaben),
+            ordner,
+            e,
+            faktoren,
+            bool(werte["indiziert"]),
+            gemeinsam,
+            ausgabe,
+            spalten,
+            abstand,
+        )
+
+    # ---------------------------------------------------------- Ablauf
+    def start(self) -> None:
+        if self.laeuft:
+            return
+        try:
+            auftrag = self.auftrag()
+        except pk.PixelkornFehler as fehler:
+            self._melden(fehler.text(self.app.sprache))
+            return
+        self.app.config["stapel_ordner"] = str(auftrag.ordner)
+        self.laeuft = True
+        self.bericht = None
+        self.abbrechen_signal = threading.Event()
+        self.fortschritt.configure(maximum=len(auftrag.eingaben), value=0)
+        self._fehler_zeigen([])
+        self._melden("", fehler=False)
+        self._zustand()
+        signal = self.abbrechen_signal
+        platzhalter = self.platzhalter
+        ereignisse = self.app._ereignisse
+
+        def arbeit() -> None:
+            try:
+                bericht = stapel_ausfuehren(
+                    auftrag,
+                    lambda schritt, nr, gesamt: ereignisse.put(
+                        ("stapel", self, "schritt", (schritt, nr, gesamt))
+                    ),
+                    signal,
+                    platzhalter,
+                )
+            except Exception as fehler:  # noqa: BLE001 – sonst bliebe der Dialog „läuft“
+                log.exception("Stapel gescheitert")
+                bericht = StapelBericht(fehler=[("", fehler)])
+            ereignisse.put(("stapel", self, "fertig", bericht))
+
+        try:
+            self.starten(arbeit)
+        except Exception as fehler:  # noqa: BLE001 – Faden nicht startbar
+            log.exception("Stapel nicht gestartet")
+            self.laeuft = False
+            self._zustand()
+            self._melden(fehler_meldung(fehler, self.app.sprache))
+
+    def _faden_starten(self, arbeit: Callable[[], None]) -> None:
+        faden = threading.Thread(target=arbeit, daemon=True)
+        app = self.app
+        app._speicherfaeden = [t for t in app._speicherfaeden if t.is_alive()] + [faden]
+        faden.start()
+
+    def ereignis(self, art: str, daten: object) -> None:
+        if not self.fenster.winfo_exists():
+            return
+        if art == "schritt":
+            schritt, nr, gesamt = daten
+            if self.abbrechen_signal.is_set():
+                return
+            schluessel = {"palette": "st_palette_laeuft", "bild": "st_laeuft"}.get(
+                schritt, "st_sheet_laeuft"
+            )
+            self.fortschritt.configure(maximum=gesamt, value=nr - 1 if schritt != "sheet" else nr)
+            self._melden(self.app.t(schluessel, nr=nr, gesamt=gesamt), fehler=False)
+        elif art == "fertig":
+            self._fertig(daten)
+
+    def _fertig(self, bericht: StapelBericht) -> None:
+        self.laeuft = False
+        self.bericht = bericht
+        t = self.app.t
+        gespeichert = len(bericht.gespeichert)
+        if bericht.abgebrochen:
+            inhalt = t("st_abgebrochen", gespeichert=gespeichert, fehler=len(bericht.fehler))
+        else:
+            inhalt = t("st_fertig", gespeichert=gespeichert, fehler=len(bericht.fehler))
+            self.fortschritt.configure(value=self.fortschritt.cget("maximum"))
+        if bericht.sheet is not None:
+            inhalt += " " + t("st_sheet_fertig", datei=pk.lesbar(bericht.sheet.name))
+        self._melden(inhalt, fehler=bool(bericht.fehler))
+        self._fehler_zeigen(bericht.fehler)
+        self._zustand()
+
+    def _fehler_zeigen(self, fehler: Sequence[tuple[str, Exception]]) -> None:
+        sprache = self.app.sprache
+        zeilen = [
+            f"{pk.lesbar(name)}: {fehler_meldung(grund, sprache)}"
+            if name
+            else fehler_meldung(grund, sprache)
+            for name, grund in fehler
+        ]
+        liste = self.fehler_liste
+        liste.configure(state="normal")
+        liste.delete("1.0", "end")
+        if zeilen:
+            liste.insert("end", f"{self.app.t('st_gescheitert')}:\n" + "\n".join(zeilen))
+            liste.configure(height=min(len(zeilen) + 1, 8))
+            liste.pack(fill="x", pady=(6, 0), before=self.schliessen_knopf.master)
+        else:
+            liste.pack_forget()
+        liste.configure(state="disabled")
+
+    def schliessen(self) -> None:
+        if self.laeuft:
+            # Abbrechen statt schließen: Das laufende Bild wird fertig, dann endet der Stapel.
+            self.abbrechen_signal.set()
+            self._melden(self.app.t("st_bricht_ab"), fehler=False)
+            return
+        if self.ablage is not None:
+            self.ablage.loesen()
+            self.ablage = None
+        if self.app.stapel_dialog is self:
+            self.app.stapel_dialog = None
+        self.fenster.destroy()
+
+
 class App:
     """Hauptfenster. Sprache und Farbschema bauen die Widgets neu auf; die
     Werte stecken in tk-Variablen und überstehen das."""
@@ -2898,6 +3685,7 @@ class App:
         self._ablage_gescheitert = False
         self._palette_fehler: pk.PixelkornFehler | None = None
         self._speicherfaeden: list[threading.Thread] = []
+        self.stapel_dialog: StapelDialog | None = None
         self.status = ("leer", text(self.sprache, "status_leer"))
         self._entprellen_id: str | None = None
         self._ereignisse: queue.Queue = queue.Queue()
@@ -3469,6 +4257,7 @@ class App:
         self._knopf(knoepfe, "einfuegen", self.einfuegen).pack(side="left", padx=(8, 0))
         self.leeren_knopf = self._knopf(knoepfe, "leeren", self.leeren)
         self.leeren_knopf.pack(side="left", padx=(8, 0))
+        self._knopf(knoepfe, "stapel", self.stapel_oeffnen).pack(side="left", padx=(8, 0))
         f = self.farben
         self.vorlage_label = tk.Label(
             innen, font=FONT_SMALL, bg=f["CARD"], fg=f["MUTED"], anchor="w", justify="left"
@@ -4587,6 +5376,13 @@ class App:
                 self.laden(Path((bilder or ereignis[1])[0]))
             else:
                 self.fehler_zeigen(self._ablage_fehler())
+        elif art == "stapel":
+            _art, dialog, was, daten = ereignis
+            dialog.ereignis(was, daten)
+        elif art == "stapel_ablage":
+            _art, dialog, pfade = ereignis
+            if dialog.fenster.winfo_exists() and not dialog.laeuft:
+                dialog.hinzufuegen([Path(p) for p in pfade])
         elif art == "ergebnis":
             _art, generation, ok, inhalt = ereignis
             if generation != self.rechner.aktuell:
@@ -5552,19 +6348,50 @@ class App:
 
         self._speichern_im_hintergrund(arbeit)
 
+    def stapel_oeffnen(self) -> None:
+        dialog = self.stapel_dialog
+        if dialog is not None and dialog.fenster.winfo_exists():
+            dialog.fenster.deiconify()
+            dialog.fenster.lift()
+            dialog.fenster.focus_set()
+            return
+        self.stapel_dialog = StapelDialog(self)
+        self.stapel_dialog.zeigen()
+
     # ------------------------------------------------------------- Ende
     def schliessen(self) -> None:
+        stapel = self.stapel_dialog
         try:
             if not self._verwerfen_ok():
+                return
+            if (
+                stapel is not None
+                and stapel.laeuft
+                and (
+                    self._fragen(
+                        self.t("frage_stapel_titel"),
+                        self.t("frage_stapel"),
+                        [("stapel_abbrechen", "antwort_stapel_abbrechen")],
+                    )
+                    != "stapel_abbrechen"
+                )
+            ):
                 return
         except Exception:
             # Sonst ließe sich das Fenster nie mehr schließen.
             log.exception("Nachfrage vor dem Schließen gescheitert")
+        if stapel is not None:
+            stapel.abbrechen_signal.set()
         # Ein laufendes Speichern darf das Schließen nicht still abbrechen.
         for faden in self._speicherfaeden:
             faden.join(SPEICHERN_WARTEN_S)
             if faden.is_alive():
                 log.error("Speichern beim Schließen nicht beendet")
+        if stapel is not None:
+            # Wurde das letzte Bild nicht mehr fertig, soll kein leerer Platzhalter bleiben.
+            for pfad in stapel.platzhalter.alle():
+                pk.reservierung_freigeben(pfad)
+                log.error("Stapel beim Schließen nicht fertig: %s", pfad)
         self._geschlossen = True
         self.config.update(
             sprache=self.sprache,

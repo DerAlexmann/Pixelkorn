@@ -59,6 +59,17 @@ Mehrere Eingaben rechnet Pixelkorn nacheinander mit denselben Werten. Vorhandene
 bleiben stehen, belegte Namen bekommen `_2`, `_3` und so weiter. Eine Datei, die scheitert,
 hält den Stapel nicht an; der Rückgabewert ist dann 1. Höchstens 1000 Dateien je Stapel.
 
+In der Oberfläche öffnet „Stapel …“ in der Karte „Vorlage“ ein eigenes Fenster. Bilder kommen
+über „Hinzufügen …“ oder per Ziehen auf das Fenster in die Liste, doppelte und Nicht-Bilder
+bleiben draußen. Es gelten die Regler, die beim Start eingestellt sind, ohne Zuschnitt; das
+Hauptfenster bleibt bedienbar. Die Ergebnisse heißen wie in der Kommandozeile
+`NAME_pixelkorn.png`, das Sprite-Sheet `sprite-sheet.png` mit `sprite-sheet.json` im
+Zielordner. „Abbrechen“ (oder Esc) beendet den Stapel nach dem laufenden Bild; schon
+Gespeichertes bleibt, ein Sprite-Sheet entsteht dann nicht. Wer Pixelkorn während eines
+Stapels schließt, wird vorher gefragt; der Stapel endet dann ebenso nach dem laufenden Bild. Am
+Ende nennt das Fenster jede gescheiterte Datei mit Grund. Scheitert nur die Koordinatendatei,
+bleibt das Sprite-Sheet stehen, und die Meldung nennt es.
+
 ### Gemeinsame Palette
 
 Ohne weitere Angabe bekommt jedes Bild seine eigene Palette. `--gemeinsame-palette` rechnet

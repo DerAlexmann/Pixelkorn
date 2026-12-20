@@ -109,6 +109,10 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   „Speichern …“ legt die aktuellen Werte unter einem Namen ab, „Löschen …“ entfernt die gewählte
   nach einer Rückfrage. Das Anwenden lässt sich rückgängig machen, der Zuschnitt bleibt. Die
   Dateien liegen im Ordner `voreinstellungen` neben `pixelkorn.json` (`docs/stapel.md`).
+- **Stapel**: „Stapel …“ in der Karte „Vorlage“ wandelt viele Bilder mit den aktuellen Reglern um –
+  Bilder wählen oder ins Stapel-Fenster ziehen, Zielordner wählen, starten. Wahlweise mit
+  gemeinsamer Palette und Sprite-Sheet; Fortschritt, Abbrechen und eine Liste der gescheiterten
+  Dateien zeigt das Fenster.
 - **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
   Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
 - **Systemprofil**: Die Karte unter „Vorlage“ wählt ein System und seinen Modus. Pixelkorn
