@@ -28,6 +28,8 @@
   colour, optionally only from the edge – and crop to the content.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
+- **CRT preview**: the result as on a tube screen with scanlines, phosphor mask and glow,
+  optionally also saved as an image to show off.
 - **Presets and batches**: all slider values as a JSON file, many images at once, optionally
   with a shared palette and as a sprite sheet with coordinates (see
   [docs/stapel.en.md](docs/stapel.en.md)).
@@ -36,8 +38,9 @@
 
 Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A) and subpalettes
 per tile (NES, Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color and
-Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga. Planned are, among other things,
-a CRT preview and further special cases (see [docs/konzept.md](docs/konzept.md), in German).
+Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga. Planned are further special
+cases such as Apple II hi-res, Atari 2600 and CGA composite (see
+[docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 
@@ -80,6 +83,7 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
+py -3 pixelkern.py foto.jpg --profil cga:4 --bildschirm --crt --crt-maske lochmaske
 ```
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save in the system pixel shape);
@@ -90,7 +94,11 @@ the most frequent corner colour – as in the window, only areas touching the im
 `--ueberall` (everywhere) also removes the colour inside the motif, `--nur-rand` (edge only)
 restores the default against a preset. `--auf-inhalt RAND` (crop to content) cuts away the
 transparent border and keeps 0 to 16 pixels, `--auf-inhalt aus` turns off a preset's crop. If
-the background has no effect, a note appears on the error output. [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
+the background has no effect, a note appears on the error output. `--crt` saves the single
+images in the tube look instead of as pixel art, scaled at least 3×; `--crt-scanlines` and
+`--crt-leuchten` (glow; 0–100, default 50 and 30) and `--crt-maske keine|streifen|lochmaske`
+(none, stripes, shadow mask) adjust it. It does not work with `--indiziert` or `--nur-sheet`;
+a sprite sheet stays pixel art at the normal scale. [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
 (preset), `--gemeinsame-palette` (shared palette) and `--sheet`.
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
@@ -171,6 +179,13 @@ The window tests need a display and are skipped without one. Setting the environ
   outline, so the outline surrounds the sprite. “Crop to
   content” then removes the transparent border except for the set pixels; with colour limits per
   cell or tile the crop stays on their grid, with HAM it only cuts top and bottom.
+- **CRT**: The “CRT” box above the preview shows the result as on a tube screen, from 3× zoom.
+  The “CRT” card sets the scanlines (dark gaps between the picture lines; bright pixels fill
+  them more, like the wider beam of a real tube), the mask (stripes as on Trinitron, shadow mask
+  or none) and the glow around bright areas. Transparent areas appear black. “Save CRT image …”
+  stores the look as PNG, scaled as under “Scale”, at least 3×, and with “Pixel shape of the
+  system” also in that shape. “Save image” stays pixel art, and the CRT image does not count as
+  a saved result.
 - **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
   name. If the result has changed since it was last saved, Pixelkorn asks before a new image,
   before "Clear" and before closing: Save, Discard or Cancel.
@@ -190,7 +205,8 @@ the first unexpected error occurs.
 
 Pixelkorn works entirely locally and makes no network connections. Images are only read when you
 load them and only written where you save them. The settings file holds the control values,
-language, theme, window position, the preview settings (view, grid lines, colour list) and the path
+language, theme, window position, the preview settings (view, grid lines, colour list, CRT with
+its controls) and the path
 of the palette chosen last.
 
 ## Contributing

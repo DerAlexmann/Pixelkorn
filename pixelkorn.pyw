@@ -683,6 +683,20 @@ TEXTE: dict[str, tuple[str, str]] = {
     "skalieren": ("Vergrößern ×", "Scale ×"),
     "indiziert": ("Indiziertes PNG", "Indexed PNG"),
     "bild_speichern": ("Bild speichern …", "Save image …"),
+    "karte_crt": ("9  CRT", "9  CRT"),
+    "crt_karte_hinweis": (
+        "Wirkt in der Vorschau, wenn „CRT“ über der Vorschau eingeschaltet ist. "
+        "„Bild speichern“ bleibt unverändert Pixel-Art.",
+        "Applies to the preview when “CRT” above the preview is ticked. "
+        "“Save image” keeps saving plain pixel art.",
+    ),
+    "crt_scanlines": ("Scanlines", "Scanlines"),
+    "crt_maske": ("Maske", "Mask"),
+    "crt_maske_keine": ("keine", "none"),
+    "crt_maske_streifen": ("Streifen", "Stripes"),
+    "crt_maske_lochmaske": ("Lochmaske", "Shadow mask"),
+    "crt_leuchten": ("Leuchten", "Glow"),
+    "crt_speichern": ("CRT-Bild speichern …", "Save CRT image …"),
     "palette_speichern": ("Palette speichern …", "Save palette …"),
     # Tooltips: ganze Sätze für Laien, Kürzel in Klammern (Vorbild Silberkorn).
     "tipp_darstellung": (
@@ -890,6 +904,38 @@ TEXTE: dict[str, tuple[str, str]] = {
         "The file gets smaller, and many game tools and old systems expect exactly this. "
         "Only works up to 256 colours.",
     ),
+    "tipp_crt": (
+        "Zeigt das Ergebnis wie auf einem Röhrenbildschirm: dunkle Zeilen zwischen den "
+        "Bildzeilen (Scanlines), eine Leuchtmaske und ein weiches Leuchten. Erst ab Zoom "
+        "3× zu sehen. Die Regler stehen in der Karte „CRT“.",
+        "Shows the result as on a tube screen: dark lines between the picture lines "
+        "(scanlines), a phosphor mask and a soft glow. Visible from 3× zoom. The controls "
+        "are in the “CRT” card.",
+    ),
+    "tipp_crt_scanlines": (
+        "Wie dunkel die Lücken zwischen den Bildzeilen sind. Helle Pixel füllen die Lücke "
+        "stärker, wie der breitere Strahl einer echten Röhre. 0 % schaltet die Scanlines ab.",
+        "How dark the gaps between the picture lines are. Bright pixels fill the gap more, "
+        "like the wider beam of a real tube. 0 % turns scanlines off.",
+    ),
+    "tipp_crt_maske": (
+        "Das Muster der Leuchtpunkte: Streifen wie bei Trinitron-Röhren, Lochmaske mit "
+        "versetzten Farbtripeln wie bei den meisten Fernsehern, oder keine Maske.",
+        "The pattern of the phosphors: stripes as on Trinitron tubes, a shadow mask with "
+        "staggered colour triads as on most TV sets, or no mask.",
+    ),
+    "tipp_crt_leuchten": (
+        "Ein weicher Schein um helle Stellen, wie das Nachleuchten einer Röhre. Hellt das "
+        "Bild zugleich etwas auf. 0 % schaltet ihn ab.",
+        "A soft halo around bright areas, like the afterglow of a tube. Also brightens the "
+        "picture a little. 0 % turns it off.",
+    ),
+    "tipp_crt_speichern": (
+        "Speichert das Ergebnis im Röhrenlook als PNG, etwa zum Vorzeigen. Vergrößert wird "
+        "wie unter „Vergrößern“, mindestens 3×; „Pixelform des Systems“ gilt auch hier.",
+        "Saves the result in the tube look as PNG, for example to show it off. Scaled as set "
+        "under “Scale”, at least 3×; “Pixel shape of the system” applies here too.",
+    ),
     "tipp_bild_speichern": (
         "Das Ergebnis als PNG speichern (Strg+S). Die Vorlage wird nie überschrieben.",
         "Save the result as PNG (Ctrl+S). The source is never overwritten.",
@@ -1008,6 +1054,10 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "rasterlinien": ("Rasterlinien", "Grid lines"),
     "raster_ab": ("Rasterlinien ab {zoom}×", "grid lines from {zoom}×"),
+    "crt": ("CRT", "CRT"),
+    "crt_ab": ("CRT ab {zoom}×", "CRT from {zoom}×"),
+    "crt_fehlgeschlagen": ("CRT nicht möglich: {grund}", "CRT not possible: {grund}"),
+    "crt_speicher": ("zu wenig Arbeitsspeicher", "not enough memory"),
     "farbliste": ("Farbliste", "Colour list"),
     "farbliste_titel": ("{anzahl} Farben", "{anzahl} colours"),
     "farbliste_weitere": ("… und {anzahl} weitere", "… and {anzahl} more"),
@@ -1891,6 +1941,20 @@ def stapel_aufnehmen(
 
 
 werte_bereinigen = pk.werte_bereinigen
+
+
+def crt_werte_bereinigen(daten: object) -> dict[str, object]:
+    """CRT-Werte aus der Einstellungsdatei; Fehlendes und Unbrauchbares wird zur Vorgabe."""
+    werte = dict(pk.CRT_VORGABEN)
+    if not isinstance(daten, dict):
+        return werte
+    for name in ("scanlines", "leuchten"):
+        wert = daten.get(name)
+        if isinstance(wert, int) and not isinstance(wert, bool) and 0 <= wert <= 100:
+            werte[name] = wert
+    if daten.get("maske") in pk.CRT_MASKEN:
+        werte["maske"] = daten["maske"]
+    return werte
 
 
 def _ganzzahl(werte: dict, name: str, unten: int, oben: int, sprache_feld: str) -> int:
@@ -3700,6 +3764,16 @@ class App:
         self.ansicht = tk.StringVar(root, value=ansicht if ansicht in ANSICHTEN else ANSICHTEN[0])
         self.rasterlinien = tk.BooleanVar(root, value=self.config.get("rasterlinien") is True)
         self.farbliste_zeigen = tk.BooleanVar(root, value=self.config.get("farbliste") is not False)
+        # Nur eine Ansicht: nicht in den Werten, also weder in Voreinstellungen noch im Verlauf.
+        self.crt = tk.BooleanVar(root, value=self.config.get("crt") is True)
+        crt = crt_werte_bereinigen(self.config.get("crt_werte"))
+        self.crt_vars: dict[str, tk.Variable] = {
+            "crt_scanlines": tk.IntVar(root, value=crt["scanlines"]),
+            "crt_maske": tk.StringVar(root, value=crt["maske"]),
+            "crt_leuchten": tk.IntVar(root, value=crt["leuchten"]),
+        }
+        for var in self.crt_vars.values():
+            var.trace_add("write", lambda *_a: self.crt.get() and self._vorschau_spaeter())
         # Werkzeug, kein Zustand des Bildes: Es startet immer aus, damit ein Klick zum
         # Verschieben nicht unerwartet eine Farbe festhält.
         self.pipette = tk.BooleanVar(root, value=False)
@@ -4071,6 +4145,7 @@ class App:
         self._karte_aufraeumen(karten)
         self._karte_sprite(karten)
         self._karte_speichern(karten)
+        self._karte_crt(karten)
         # Bei Windows-Skalierung über 100 % wächst die Schrift, feste Pixel nicht:
         # Die Spalte richtet sich deshalb nach dem breitesten Inhalt.
         karten.update_idletasks()
@@ -4134,6 +4209,15 @@ class App:
         )
         haken.pack(side="right", padx=(12, 0))
         self._tipp("rasterlinien", haken)
+        self.crt_haken = ttk.Checkbutton(
+            leiste,
+            text=self.t("crt"),
+            variable=self.crt,
+            style="Leiste.TCheckbutton",
+            command=self._vorschau_zeichnen,
+        )
+        self.crt_haken.pack(side="right", padx=(12, 0))
+        self._tipp("crt", self.crt_haken)
         ansicht_namen = {name: self.t(f"ansicht_{name}") for name in ANSICHTEN}
         self.ansicht_wahl = ttk.Combobox(
             leiste, values=list(ansicht_namen.values()), state="readonly", width=15, font=FONT_SMALL
@@ -4351,13 +4435,21 @@ class App:
         self.vor_label.pack(fill="x", pady=(6, 0))
         self._voreinstellungen_zeigen()
 
-    def _schieber(self, eltern, name: str, unten: int, oben: int, einheit: str = "%") -> ttk.Scale:
+    def _schieber(
+        self,
+        eltern,
+        name: str,
+        unten: int,
+        oben: int,
+        einheit: str = "%",
+        var: tk.Variable | None = None,
+    ) -> ttk.Scale:
         f = self.farben
         zeile = self._zeile(eltern)
         titel = self._beschriftung(zeile, name)
         anzeige = tk.Label(zeile, font=FONT_MONO, bg=f["CARD"], fg=f["MUTED"], width=6, anchor="e")
         anzeige.pack(side="right")
-        var = self.vars[name]
+        var = self.vars[name] if var is None else var
 
         def zeigen(*_a):
             wert = self._ganz(var)
@@ -4762,6 +4854,47 @@ class App:
         self._knopf(zeile, "bild_speichern", self.bild_speichern, "primary").pack(side="left")
         self._knopf(zeile, "palette_speichern", self.palette_speichern).pack(
             side="left", padx=(8, 0)
+        )
+
+    def _karte_crt(self, eltern) -> None:
+        innen = self._karte(eltern, "karte_crt")
+        f = self.farben
+        tk.Label(
+            innen,
+            text=self.t("crt_karte_hinweis"),
+            font=FONT_SMALL,
+            bg=f["CARD"],
+            fg=f["MUTED"],
+            anchor="w",
+            justify="left",
+            wraplength=self._px(290),
+        ).pack(fill="x", pady=(0, 4))
+        self._schieber(innen, "crt_scanlines", 0, 100, var=self.crt_vars["crt_scanlines"])
+        zeile = self._zeile(innen)
+        self._tipp("crt_maske", self._beschriftung(zeile, "crt_maske"))
+        var = self.crt_vars["crt_maske"]
+        namen = {m: self.t(f"crt_maske_{m}") for m in pk.CRT_MASKEN}
+        maske_von = {name: m for m, name in namen.items()}
+        wahl = ttk.Combobox(
+            zeile, values=list(namen.values()), state="readonly", width=12, font=FONT_SMALL
+        )
+        wahl.set(namen.get(var.get(), ""))
+        wahl.pack(side="right")
+        self._tipp("crt_maske", wahl)
+        wahl.bind("<<ComboboxSelected>>", lambda _e: var.set(maske_von[wahl.get()]))
+        self.crt_maske_wahl = wahl
+        self._schieber(innen, "crt_leuchten", 0, 100, var=self.crt_vars["crt_leuchten"])
+        zeile = self._zeile(innen)
+        self._knopf(zeile, "crt_speichern", self.crt_bild_speichern).pack(side="left")
+
+    def _crt_werte(self) -> dict[str, object]:
+        v = self.crt_vars
+        return crt_werte_bereinigen(
+            {
+                "scanlines": self._ganz(v["crt_scanlines"]),
+                "maske": v["crt_maske"].get(),
+                "leuchten": self._ganz(v["crt_leuchten"]),
+            }
         )
 
     def _info_aufbauen(self, eltern: tk.Frame) -> None:
@@ -5716,9 +5849,29 @@ class App:
         # Ein erweiterter Umriss macht das Ergebnis je Seite 1 px größer; das Original
         # liegt dann um diesen Rand versetzt, damit beide Zelle für Zelle übereinander passen.
         rand = ((w - spalten) // 2, (h - zeilen) // 2)
-        ergebnis_foto = self._foto(
-            "ergebnis", self.ergebnis.bild, groesse, Image.Resampling.NEAREST
-        )
+        crt = None
+        if self.crt.get():
+            if faktor >= pk.CRT_MIN_FAKTOR:
+                crt = tuple(sorted(self._crt_werte().items()))
+            else:
+                hinweise.append(self.t("crt_ab", zoom=pk.CRT_MIN_FAKTOR))
+        try:
+            ergebnis_foto = self._foto(
+                "ergebnis", self.ergebnis.bild, groesse, Image.Resampling.NEAREST, crt
+            )
+        except (pk.PixelkornFehler, MemoryError) as fehler:
+            if crt is None:
+                raise
+            # Lieber die Pixel-Art ohne Röhrenlook zeigen als eine leere Vorschau.
+            grund = (
+                fehler.text(self.sprache)
+                if isinstance(fehler, pk.PixelkornFehler)
+                else self.t("crt_speicher")
+            )
+            hinweise.append(self.t("crt_fehlgeschlagen", grund=grund))
+            ergebnis_foto = self._foto(
+                "ergebnis", self.ergebnis.bild, groesse, Image.Resampling.NEAREST
+            )
         original_foto = self._foto(
             "original",
             self._vorschau_quelle,
@@ -5751,11 +5904,18 @@ class App:
             self._rasterlinien_zeichnen()
         return hinweise
 
-    def _foto(self, name: str, bild: np.ndarray, groesse, verfahren) -> ImageTk.PhotoImage:
-        schluessel = (name, groesse, self.thema)
+    def _foto(
+        self, name: str, bild: np.ndarray, groesse, verfahren, crt: tuple | None = None
+    ) -> ImageTk.PhotoImage:
+        """``crt``: die CRT-Werte als sortierte Paare; dann im Röhrenlook statt vergrößert."""
+        schluessel = (name, groesse, self.thema, crt)
         foto = self._fotos.get(name)
         if foto is None or getattr(foto, "pixelkorn_schluessel", None) != schluessel:
-            gross = Image.fromarray(bild, "RGBA").resize(groesse, verfahren)
+            if crt is not None:
+                faktor = groesse[0] // bild.shape[1], groesse[1] // bild.shape[0]
+                gross = Image.fromarray(pk.crt_bild(bild, *faktor, **dict(crt)), "RGBA")
+            else:
+                gross = Image.fromarray(bild, "RGBA").resize(groesse, verfahren)
             foto = ImageTk.PhotoImage(
                 Image.fromarray(auf_schachbrett(np.asarray(gross)), "RGB"), master=self.root
             )
@@ -6450,6 +6610,46 @@ class App:
         self._status_setzen("fertig", self.t("status_gespeichert", pfad=ziel))
         return True
 
+    def crt_bild_speichern(self) -> None:
+        """Speichert das Ergebnis im Röhrenlook; zählt nicht als gespeicherte Pixel-Art."""
+        if self.ergebnis is None:
+            self.fehler_zeigen(
+                pk.PixelkornFehler(
+                    text("de", "fehler_kein_ergebnis"), text("en", "fehler_kein_ergebnis")
+                )
+            )
+            return
+        try:
+            faktor = _ganzzahl(self.werte(), "skalieren", 1, 64, "skalieren")
+        except pk.PixelkornFehler as fehler:
+            self.fehler_zeigen(fehler)
+            return
+        form = self.ergebnis.pixelform if self.vars["bildschirm"].get() else None
+        faktoren = pk.crt_faktoren(form, faktor)
+        bild = self.ergebnis.bild
+        try:
+            pk.crt_groesse_pruefen(bild.shape[1] * faktoren[0], bild.shape[0] * faktoren[1])
+        except pk.PixelkornFehler as fehler:
+            self.fehler_zeigen(fehler)
+            return
+        werte = self._crt_werte()
+        vorschlag = self._vorschlag("_crt.png")
+        pfad = filedialog.asksaveasfilename(
+            parent=self.root,
+            initialdir=str(vorschlag.parent),
+            initialfile=vorschlag.name,
+            defaultextension=".png",
+            filetypes=[("PNG", "*.png")],
+        )
+        if not pfad:
+            return
+
+        def arbeit() -> Path:
+            pk.png_speichern(pk.crt_bild(bild, *faktoren, **werte), pfad)
+            return Path(pfad)
+
+        self._speichern_im_hintergrund(arbeit)
+
     def palette_speichern(self) -> None:
         if self.ergebnis is None:
             self.fehler_zeigen(
@@ -6535,6 +6735,8 @@ class App:
             ansicht=self.ansicht.get(),
             rasterlinien=self.rasterlinien.get(),
             farbliste=self.farbliste_zeigen.get(),
+            crt=self.crt.get(),
+            crt_werte=self._crt_werte(),
         )
         config_speichern(self.config)
         if self.ablage is not None:

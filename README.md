@@ -30,6 +30,8 @@
   häufigste Eckfarbe, wahlweise nur vom Rand aus – und auf den Inhalt zuschneiden.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
+- **CRT-Vorschau**: das Ergebnis wie auf einem Röhrenbildschirm mit Scanlines, Leuchtmaske und
+  Leuchten, auf Wunsch auch als Bild zum Vorzeigen gespeichert.
 - **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,
   auf Wunsch mit einer gemeinsamen Palette und als Sprite-Sheet mit Koordinaten (siehe
   [docs/stapel.md](docs/stapel.md)).
@@ -38,8 +40,9 @@
 
 Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) und Unterpaletten je Kachel (NES,
 Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color und Advance) hält
-Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga. Geplant sind unter anderem eine
-CRT-Vorschau und weitere Sonderfälle (siehe [docs/konzept.md](docs/konzept.md)).
+Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga. Geplant sind weitere
+Sonderfälle wie Apple II Hi-Res, Atari 2600 und CGA Composite (siehe
+[docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
@@ -82,6 +85,7 @@ py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildsch
 py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
 py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
+py -3 pixelkern.py foto.jpg --profil cga:4 --bildschirm --crt --crt-maske lochmaske
 ```
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
@@ -93,6 +97,10 @@ die häufigste Eckfarbe – wie in der Oberfläche nur Flächen, die den Bildran
 Voreinstellung wieder her. `--auf-inhalt RAND` schneidet den durchsichtigen Rand weg und lässt
 0 bis 16 Pixel stehen, `--auf-inhalt aus` schaltet das Zuschneiden einer Voreinstellung ab.
 Bewirkt der Hintergrund nichts, steht ein Hinweis auf der Fehlerausgabe.
+`--crt` speichert die Einzelbilder im Röhrenlook statt als Pixel-Art, mindestens 3-fach
+vergrößert; `--crt-scanlines` und `--crt-leuchten` (0–100, Vorgabe 50 und 30) und
+`--crt-maske keine|streifen|lochmaske` stellen ihn ein. Mit `--indiziert` und `--nur-sheet`
+geht das nicht; ein Sprite-Sheet bleibt Pixel-Art in der normalen Vergrößerung.
 `--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
@@ -173,6 +181,13 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   Umriss, der so das Sprite umschließt. „Auf Inhalt zuschneiden“
   entfernt danach den durchsichtigen Rand bis auf die eingestellten Pixel; mit Farbgrenzen je
   Zelle oder Kachel bleibt der Zuschnitt auf deren Raster, bei HAM schneidet er nur oben und unten.
+- **CRT**: Der Haken „CRT“ über der Vorschau zeigt das Ergebnis wie auf einem Röhrenbildschirm,
+  ab 3-fachem Zoom. Die Karte „CRT“ stellt die Scanlines (dunkle Lücken zwischen den Bildzeilen;
+  helle Pixel füllen sie stärker, wie der breitere Strahl einer echten Röhre), die Maske
+  (Streifen wie bei Trinitron, Lochmaske oder keine) und das Leuchten um helle Stellen ein.
+  Durchsichtiges erscheint schwarz. „CRT-Bild speichern …“ legt den Look als PNG ab, vergrößert
+  wie unter „Vergrößern“, mindestens 3-fach, mit „Pixelform des Systems“ auch in dieser Form.
+  „Bild speichern“ bleibt Pixel-Art, und das CRT-Bild zählt nicht als gespeichertes Ergebnis.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
   einen freien Dateinamen vor. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
   Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder
@@ -194,7 +209,7 @@ neuerer Fassungen, die sie nicht kennen. Erst beim ersten unerwarteten Fehler en
 Pixelkorn arbeitet vollständig lokal und baut keine Netzverbindung auf. Bilder werden nur
 gelesen, wenn du sie lädst, und nur dorthin geschrieben, wo du speicherst. Die Einstellungsdatei
 enthält die Reglerwerte, Sprache, Farbschema, Fensterlage, die Vorschau-Einstellungen (Ansicht,
-Rasterlinien, Farbliste) und den Pfad der zuletzt gewählten Palette.
+Rasterlinien, Farbliste, CRT samt seinen Reglern) und den Pfad der zuletzt gewählten Palette.
 
 ## Mitwirken
 

@@ -3577,3 +3577,54 @@ def test_sprite_karte(app, vorlage_pfad):
     assert app.vars["hintergrund"].get() == "aus"
     assert app.hintergrund_muster.cget("bg") == "#ffffff"
     assert app.hintergrund_wahl.get() == app.t("hintergrund_aus")
+
+
+def test_crt_vorschau_und_speichern(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+    app.vars["breite"].set("2")
+    app.vars["skalieren"].set("1")
+    laden_und_warten(app, vorlage_pfad)
+
+    def crt_schluessel():
+        return app._fotos["ergebnis"].pixelkorn_schluessel[3]
+
+    app.zoom.set("2")
+    app.crt.set(True)
+    app._vorschau_zeichnen()
+    assert app.zoom_hinweis.cget("text") == app.t("crt_ab", zoom=pk.CRT_MIN_FAKTOR)
+    assert crt_schluessel() is None
+    app.zoom.set("8")
+    app._vorschau_zeichnen()
+    assert crt_schluessel() == tuple(sorted(pk.CRT_VORGABEN.items()))
+    app.crt_vars["crt_maske"].set("keine")
+    warten(app.root, lambda: dict(crt_schluessel())["maske"] == "keine")
+    app.crt_vars["crt_scanlines"].set(10)
+    warten(app.root, lambda: dict(crt_schluessel())["scanlines"] == 10)
+    # Scheitert der Röhrenlook, zeigt die Vorschau die Pixel-Art und nennt den Grund.
+    echt = pk.crt_bild
+
+    def kein_speicher(*_a, **_k):
+        raise MemoryError
+
+    monkeypatch.setattr(pk, "crt_bild", kein_speicher)
+    app.zoom.set("6")
+    app._vorschau_zeichnen()
+    assert crt_schluessel() is None
+    assert app.t("crt_speicher") in app.zoom_hinweis.cget("text")
+    monkeypatch.setattr(pk, "crt_bild", echt)
+    app.crt.set(False)
+    app._vorschau_zeichnen()
+    assert crt_schluessel() is None
+    gespeichert = app._gespeichert
+    ziel = tmp_path / "crt.png"
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    app.crt_bild_speichern()
+    warten(app.root, lambda: "Gespeichert" in app.status[1])
+    crt = pk.bild_laden(ziel)
+    assert crt.shape == (6, 6, 4) and (crt[..., 3] == 255).all()
+    assert not np.array_equal(crt, pk.vergroessern(app.ergebnis.bild, 3))
+    assert app._gespeichert is gespeichert, "das CRT-Bild ersetzt nicht die Pixel-Art"
+    sicher = {}
+    monkeypatch.setattr(ui, "config_speichern", sicher.update)
+    monkeypatch.setattr(app.root, "destroy", lambda: None)
+    app.schliessen()
+    assert sicher["crt"] is False and sicher["crt_werte"]["maske"] == "keine"

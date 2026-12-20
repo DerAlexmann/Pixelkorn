@@ -1443,3 +1443,79 @@ def test_klick_unter_die_letzte_gezeigte_farbe_haelt_nichts_fest(ui_modul):
     app._festgehalten = None
     ui_modul.App._farbliste_klick(app, SimpleNamespace(y=256 * zeile + 1))
     assert app._festgehalten is None and neu_gezeichnet == [1]
+
+
+@pytest.mark.parametrize(
+    ("daten", "erwartet"),
+    [
+        (None, {}),
+        ("kaputt", {}),
+        ({"scanlines": 0, "maske": "lochmaske", "leuchten": 100}, None),
+        ({"scanlines": 101, "maske": "gitter", "leuchten": True}, {}),
+        ({"scanlines": -1, "leuchten": "30", "maske": None}, {}),
+        ({"scanlines": 70}, {"scanlines": 70}),
+    ],
+)
+def test_crt_werte_aus_der_einstellungsdatei(ui_modul, daten, erwartet):
+    erwartet = daten if erwartet is None else {**pk.CRT_VORGABEN, **erwartet}
+    assert ui_modul.crt_werte_bereinigen(daten) == erwartet
+
+
+def _crt_app(ui_modul, monkeypatch, tmp_path, bild, bildschirm=False, skalieren="1", ziel=""):
+    app = SimpleNamespace(
+        ergebnis=SimpleNamespace(bild=bild, pixelform=(5, 6)) if bild is not None else None,
+        fehler=[],
+        gespeichert=[],
+        werte=lambda: {"skalieren": skalieren},
+        vars={"bildschirm": SimpleNamespace(get=lambda: bildschirm)},
+        _crt_werte=lambda: dict(pk.CRT_VORGABEN),
+        _vorschlag=lambda endung: tmp_path / f"v{endung}",
+        root=None,
+        dialog=[],
+    )
+    app.fehler_zeigen = app.fehler.append
+    app._speichern_im_hintergrund = lambda arbeit, stand=None: app.gespeichert.append(arbeit())
+
+    def dialog(**_o):
+        app.dialog.append(True)
+        return ziel
+
+    monkeypatch.setattr(ui_modul.filedialog, "asksaveasfilename", dialog)
+    return app
+
+
+def test_crt_speichern_mit_pixelform(ui_modul, monkeypatch, tmp_path):
+    ziel = tmp_path / "crt.png"
+    bild = flaeche(2, 3, (200, 40, 40))
+    app = _crt_app(ui_modul, monkeypatch, tmp_path, bild, bildschirm=True, ziel=str(ziel))
+    ui_modul.App.crt_bild_speichern(app)
+    assert app.fehler == [] and app.gespeichert == [ziel]
+    assert pk.bild_laden(ziel).shape[:2] == (2 * 6, 3 * 5)
+
+
+@pytest.mark.parametrize(
+    ("bild", "skalieren", "text"),
+    [
+        (None, "4", "Ergebnis"),
+        (np.zeros((2, 2, 4), np.uint8), "65", "Vergrößern"),
+        (np.zeros((1000, 1000, 4), np.uint8), "8", "zu groß für den CRT-Look"),
+    ],
+)
+def test_crt_speichern_meldet_fehler_vor_dem_dialog(
+    ui_modul, monkeypatch, tmp_path, bild, skalieren, text
+):
+    app = _crt_app(ui_modul, monkeypatch, tmp_path, bild, skalieren=skalieren, ziel="x.png")
+    ui_modul.App.crt_bild_speichern(app)
+    assert len(app.fehler) == 1 and text in app.fehler[0].text("de")
+    assert app.dialog == [] and app.gespeichert == []
+
+
+def test_crt_speichern_abgebrochen_schreibt_nichts(ui_modul, monkeypatch, tmp_path):
+    app = _crt_app(ui_modul, monkeypatch, tmp_path, flaeche(2, 2, (9, 9, 9)))
+    ui_modul.App.crt_bild_speichern(app)
+    assert app.dialog == [True] and app.gespeichert == [] and app.fehler == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_crt_vorschau_bleibt_unter_der_crt_grenze(ui_modul):
+    assert ui_modul.VORSCHAU_MAX_PIXEL <= pk.CRT_MAX_PIXEL

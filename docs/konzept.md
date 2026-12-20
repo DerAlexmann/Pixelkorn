@@ -272,6 +272,24 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   sammelt Einstellungen ohne Wirkung (Ecken schon durchsichtig, nichts durchsichtig geworden);
   Statuszeile und Fehlerausgabe nennen sie. Oberfläche: Karte „7 Sprite“, „Speichern“ wird
   Karte 8; „Festgehaltene“ ist ohne festgehaltene Farbe gesperrt.
+- **CRT-Look** (Etappe 7c, Teil 2): eigene NumPy-Umsetzung, keine fremden Shader (viele sind
+  GPL). `crt_bild(bild, fx, fy, scanlines, maske, leuchten)` rechnet in linearem Licht;
+  Durchsichtiges wird schwarz. Scanlines: Gauß-Profil je Bildzeile, der Strahl wird mit der
+  Wurzel der Helligkeit breiter. Maske: Streifen (RGB-Spalten im 3-px-Takt) oder Lochmaske
+  (dazu je Tripel eine dunkle Zeile, Nachbartripel um zwei Zeilen versetzt); Hell-/Dunkelwerte
+  so, dass die Maske im Mittel kaum abdunkelt. Leuchten: Kastenfilter (Radius 1 Quellpixel)
+  linear hochgerechnet und addiert. Mindestens 3-fach (`CRT_MIN_FAKTOR`), höchstens 2^24 Pixel
+  (`CRT_MAX_PIXEL`); gerechnet in Streifen von rund 1 Mio. Pixeln, 4096² in etwa 1,5 s.
+  `crt_faktoren(pixelform, skalieren)` hebt die Vergrößerung auf mindestens 3 und hält die
+  Pixelform. Kommandozeile `--crt`, `--crt-scanlines`, `--crt-maske`, `--crt-leuchten` (nur
+  Einzelbilder, nicht mit `--indiziert`, `--nur-sheet`; das Sheet behält die normale
+  Vergrößerung; unter 3-fach ein Hinweis). Zu große Bilder meldet `crt_groesse_pruefen` vor
+  dem Rechnen, in der Oberfläche schon vor dem Dateidialog. Scheitert der Look in der
+  Vorschau, zeigt sie die Pixel-Art und nennt den Grund. Oberfläche: Haken „CRT“ über der
+  Vorschau (gleiche Größe wie die Pixelvorschau, damit Pipette, Zuschnitt und Raster passen;
+  unter Zoom 3 ein Hinweis), Karte „9 CRT“ mit drei Reglern und „CRT-Bild speichern …“. Die
+  Werte stehen in `pixelkorn.json` (`crt`, `crt_werte`), nicht in Voreinstellungen und nicht
+  im Verlauf.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

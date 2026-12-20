@@ -4016,6 +4016,159 @@ def bildschirm_faktoren(pixelform: tuple[int, int], skalieren: int) -> tuple[int
 
 
 # ---------------------------------------------------------------------------
+# CRT-Look
+# ---------------------------------------------------------------------------
+
+CRT_MASKEN = ("keine", "streifen", "lochmaske")
+CRT_VORGABEN = {"scanlines": 50, "maske": "streifen", "leuchten": 30}
+# Darunter hat eine Bildschirmzeile keinen Platz für Strahl und Lücke.
+CRT_MIN_FAKTOR = 3
+# 4096 × 4096: Der Look rechnet in Gleitkomma, ein größeres Bild bräuchte Gigabytes.
+CRT_MAX_PIXEL = 1 << 24
+# Hell- und Dunkelwert der Leuchtmaske; im Mittel dunkelt sie nur wenig ab.
+_MASKE_HELL, _MASKE_DUNKEL, _MASKE_LUECKE = 1.25, 0.75, 0.6
+# Pixel je Rechenstreifen: hält den Zwischenspeicher bei rund 50 MB.
+_CRT_STREIFEN = 1 << 20
+
+
+def _linear(rgb: np.ndarray) -> np.ndarray:
+    c = rgb.astype(np.float32) / 255
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def _srgb8(linear: np.ndarray) -> np.ndarray:
+    c = np.clip(linear, 0, 1)
+    c = np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
+    return np.round(c * 255).astype(np.uint8)
+
+
+def _weichzeichnen(bild: np.ndarray, radius: int) -> np.ndarray:
+    """Kastenfilter je Achse über kumulierte Summen; der Rand wird fortgesetzt."""
+    for achse in (0, 1):
+        n = bild.shape[achse]
+        rand = [(0, 0)] * bild.ndim
+        rand[achse] = (radius + 1, radius)
+        summe = np.cumsum(np.pad(bild, rand, mode="edge"), axis=achse, dtype=np.float32)
+        oben = np.take(summe, np.arange(2 * radius + 1, 2 * radius + 1 + n), axis=achse)
+        unten = np.take(summe, np.arange(n), axis=achse)
+        bild = (oben - unten) / (2 * radius + 1)
+    return bild
+
+
+def _zwischenwerte(klein: np.ndarray, faktor: int, ziel: np.ndarray, achse: int) -> np.ndarray:
+    """Lineare Zwischenwerte von ``klein`` an den Zielpixeln ``ziel`` (vergrößert um ``faktor``)."""
+    n = klein.shape[achse]
+    lage = (ziel + 0.5) / faktor - 0.5
+    links = np.clip(np.floor(lage).astype(np.intp), 0, n - 1)
+    rechts = np.minimum(links + 1, n - 1)
+    anteil = np.clip(lage - links, 0, 1).astype(np.float32)
+    form = [1] * klein.ndim
+    form[achse] = len(ziel)
+    anteil = anteil.reshape(form)
+    return (
+        np.take(klein, links, axis=achse) * (1 - anteil)
+        + np.take(klein, rechts, axis=achse) * anteil
+    )
+
+
+def _maske(maske: str, zeilen: np.ndarray, breite: int) -> np.ndarray:
+    spalte = np.arange(breite)
+    muster = np.where(
+        spalte[:, None] % 3 == np.arange(3)[None, :], _MASKE_HELL, _MASKE_DUNKEL
+    ).astype(np.float32)[None, :, :]
+    if maske == "streifen":
+        return muster
+    # Lochmaske: Jedes Farbtripel hat unten eine dunkle Lücke, Nachbartripel versetzt.
+    versatz = 2 * ((spalte // 3) % 2)
+    luecke = (zeilen[:, None] + versatz[None, :]) % 4 == 3
+    return muster * np.where(luecke, _MASKE_LUECKE, 1).astype(np.float32)[:, :, None]
+
+
+def crt_faktoren(pixelform: tuple[int, int] | None, skalieren: int) -> tuple[int, int]:
+    """Vergrößerung für den CRT-Look: mindestens ``CRT_MIN_FAKTOR``, wahlweise in der
+    Pixelform des Systems."""
+    skalieren = max(CRT_MIN_FAKTOR, skalieren)
+    if pixelform is None:
+        return skalieren, skalieren
+    return bildschirm_faktoren(pixelform, skalieren)
+
+
+def crt_groesse_pruefen(breite: int, hoehe: int) -> None:
+    """Meldet ein CRT-Bild über ``CRT_MAX_PIXEL``, bevor gerechnet wird."""
+    if hoehe * breite > CRT_MAX_PIXEL:
+        raise PixelkornFehler(
+            f"{breite} × {hoehe} Pixel sind zu groß für den CRT-Look – bitte kleiner vergrößern.",
+            f"{breite} × {hoehe} pixels are too large for the CRT look – please use a smaller "
+            "scale.",
+        )
+
+
+def crt_bild(
+    bild: np.ndarray,
+    faktor_x: int,
+    faktor_y: int | None = None,
+    scanlines: int = CRT_VORGABEN["scanlines"],
+    maske: str = CRT_VORGABEN["maske"],
+    leuchten: int = CRT_VORGABEN["leuchten"],
+) -> np.ndarray:
+    """Das Ergebnis wie auf einem Röhrenbildschirm: Scanlines, deren Strahl bei hellen
+    Pixeln breiter wird, eine Leuchtmaske und ein weiches Leuchten. Gerechnet wird in
+    linearem Licht; Durchsichtiges wird schwarz wie ein dunkler Bildschirm. Das Ergebnis
+    ist ein deckendes RGBA-Bild, ``faktor_x`` × ``faktor_y`` so groß wie ``bild``."""
+    _pruefe_bild(bild)
+    faktor_y = faktor_x if faktor_y is None else faktor_y
+    if min(faktor_x, faktor_y) < CRT_MIN_FAKTOR:
+        raise PixelkornFehler(
+            f"Der CRT-Look braucht mindestens {CRT_MIN_FAKTOR}-fache Vergrößerung.",
+            f"The CRT look needs at least {CRT_MIN_FAKTOR}× scaling.",
+        )
+    for name, englisch, wert in (
+        ("Scanlines", "Scanlines", scanlines),
+        ("Leuchten", "Glow", leuchten),
+    ):
+        if not 0 <= wert <= 100:
+            raise PixelkornFehler(
+                f"{name} muss zwischen 0 und 100 % liegen: {wert}",
+                f"{englisch} must be between 0 and 100 %: {wert}",
+            )
+    if maske not in CRT_MASKEN:
+        raise PixelkornFehler(
+            f"Unbekannte Maske {maske!r} – erlaubt: {', '.join(CRT_MASKEN)}",
+            f"Unknown mask {maske!r} – allowed: {', '.join(CRT_MASKEN)}",
+        )
+    h, w = bild.shape[:2]
+    hoehe, breite = h * faktor_y, w * faktor_x
+    crt_groesse_pruefen(breite, hoehe)
+    alpha = bild[..., 3:4].astype(np.float32) / 255
+    licht = _linear(bild[..., :3]) * alpha
+    hell = licht @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    mitte = (np.arange(faktor_y, dtype=np.float32) + 0.5) / faktor_y * 2 - 1
+    strahl = 0.45 + 0.55 * np.sqrt(hell)
+    profil = np.exp(-2.5 * (mitte[None, :, None] / strahl[:, None, :]) ** 2)
+    zeile = (1 - scanlines / 100 * (1 - profil)).astype(np.float32)
+    schein = _weichzeichnen(licht, 1) if leuchten else None
+
+    ergebnis = np.empty((hoehe, breite, 4), np.uint8)
+    ergebnis[..., 3] = 255
+    schritt = max(1, _CRT_STREIFEN // (faktor_y * breite))
+    for oben in range(0, h, schritt):
+        unten = min(h, oben + schritt)
+        zeilen = np.arange(oben * faktor_y, unten * faktor_y)
+        streifen = (licht[oben:unten, None] * zeile[oben:unten, :, :, None]).reshape(
+            len(zeilen), w, 3
+        )
+        streifen = np.repeat(streifen, faktor_x, axis=1)
+        if maske != "keine":
+            streifen *= _maske(maske, zeilen, breite)
+        if schein is not None:
+            weich = _zwischenwerte(schein, faktor_y, zeilen, 0)
+            weich = _zwischenwerte(weich, faktor_x, np.arange(breite), 1)
+            streifen += leuchten / 100 * weich
+        ergebnis[zeilen[0] : zeilen[-1] + 1, :, :3] = _srgb8(streifen)
+    return ergebnis
+
+
+# ---------------------------------------------------------------------------
 # Gesamte Kette
 # ---------------------------------------------------------------------------
 
@@ -5037,6 +5190,32 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DATEI",
         help="Werte aus einer Voreinstellung (.json); weitere Angaben haben Vorrang",
     )
+    crt = p.add_argument_group("CRT")
+    crt.add_argument(
+        "--crt",
+        action="store_true",
+        help=f"Einzelbilder im Röhrenlook speichern, mindestens {CRT_MIN_FAKTOR}-fach vergrößert",
+    )
+    crt.add_argument(
+        "--crt-scanlines",
+        type=_zahl_im_bereich(0, 100),
+        default=CRT_VORGABEN["scanlines"],
+        metavar="PROZENT",
+        help=f"Stärke der Scanlines (Vorgabe {CRT_VORGABEN['scanlines']})",
+    )
+    crt.add_argument(
+        "--crt-maske",
+        choices=CRT_MASKEN,
+        default=CRT_VORGABEN["maske"],
+        help=f"Leuchtmaske (Vorgabe {CRT_VORGABEN['maske']})",
+    )
+    crt.add_argument(
+        "--crt-leuchten",
+        type=_zahl_im_bereich(0, 100),
+        default=CRT_VORGABEN["leuchten"],
+        metavar="PROZENT",
+        help=f"weiches Leuchten heller Stellen (Vorgabe {CRT_VORGABEN['leuchten']})",
+    )
     stapel = p.add_argument_group("Stapel")
     stapel.add_argument(
         "--gemeinsame-palette",
@@ -5251,6 +5430,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--nur-sheet braucht --sheet")
     if args.sheet is not None and args.sheet.suffix.lower() != ".png":
         parser.error("--sheet braucht die Endung .png")
+    if gegeben & {"crt_scanlines", "crt_maske", "crt_leuchten"} and not args.crt:
+        parser.error("--crt-scanlines, --crt-maske und --crt-leuchten brauchen --crt")
+    if args.crt and args.nur_sheet:
+        parser.error("--crt wirkt nur auf Einzelbilder, nicht mit --nur-sheet")
+    if args.crt and args.indiziert:
+        parser.error("--crt geht nicht mit --indiziert: Der Röhrenlook hat viele Farbstufen")
 
     try:
         einstellungen, werte, feste, hinweis = _angaben_einstellungen(args, gegeben)
@@ -5264,6 +5449,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Hinweis: {hinweis[0]}", file=sys.stderr)
     modus = einstellungen.modus
     indiziert = args.indiziert or bool(werte is not None and werte["indiziert"])
+    if indiziert and args.crt:
+        print(
+            "Hinweis: Mit --crt wird nicht indiziert gespeichert, obwohl die Voreinstellung "
+            "es vorsieht.",
+            file=sys.stderr,
+        )
+        indiziert = False
     bildschirm = args.bildschirm or bool(werte is not None and werte["bildschirm"])
     if args.bildschirm and modus is None:
         parser.error("--bildschirm braucht --profil")
@@ -5317,6 +5509,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     faktoren = (
         bildschirm_faktoren(modus.pixelform, skalieren) if bildschirm else (skalieren, skalieren)
     )
+    crt_faktor = faktoren
+    if args.crt:
+        crt_faktor = crt_faktoren(modus.pixelform if bildschirm else None, skalieren)
+        if skalieren < CRT_MIN_FAKTOR:
+            print(f"Hinweis: --crt vergrößert mindestens {CRT_MIN_FAKTOR}-fach.", file=sys.stderr)
     palette_offen = args.palette_speichern is not None
     fuer_sheet: list[tuple[str, np.ndarray]] = []
     for eingabe in eingaben:
@@ -5328,7 +5525,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
             ziel = None
             if not args.nur_sheet:
-                gross = vergroessern(ergebnis, *faktoren)
+                if args.crt:
+                    gross = crt_bild(
+                        ergebnis,
+                        *crt_faktor,
+                        scanlines=args.crt_scanlines,
+                        maske=args.crt_maske,
+                        leuchten=args.crt_leuchten,
+                    )
+                else:
+                    gross = vergroessern(ergebnis, *faktoren)
                 ziel = _reserviert_speichern(
                     _zielpfad(eingabe, args.ausgabe),
                     lambda pfad, bild=gross: png_speichern(bild, pfad, indiziert),
