@@ -26,13 +26,16 @@
 - **Clean up**: remove stray single pixels, draw a 1 px outline, make semi-transparent edges hard.
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
+- **Presets and batches**: all slider values as a JSON file, many images at once, optionally
+  with a shared palette and as a sprite sheet with coordinates (see
+  [docs/stapel.en.md](docs/stapel.en.md)).
 - **Window and command line**: a window with a preview of source and result, plus a command
   line for single images and batches.
 
 Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A) and subpalettes
 per tile (NES, Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color and
-Advance). Planned are, among other things, special cases such as HAM on the Amiga (see
-[docs/konzept.md](docs/konzept.md), in German).
+Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga. Planned are, among other things,
+a CRT preview and further special cases (see [docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 
@@ -72,12 +75,15 @@ py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
 py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
 py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
+py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
+py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 ```
 
 `--profil SYSTEM:MODE` fits the image into a system mode (`--bildschirm`: save in the system pixel shape);
 `--profile` lists all modes. `--kontrast-pruefen` reports palette colour pairs with less than
 3 : 1 contrast (WCAG). `--zuschnitt X,Y,B,H` crops the source before all other steps (source
-pixels).
+pixels). [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
+(preset), `--gemeinsame-palette` (shared palette) and `--sheet`.
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
 `--indiziert` indexed, `--dither-staerke` dithering strength). Without `-o` the result is saved next to the source as

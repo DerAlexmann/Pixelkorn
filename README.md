@@ -28,13 +28,16 @@
   Kanten hart machen.
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
+- **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,
+  auf Wunsch mit einer gemeinsamen Palette und als Sprite-Sheet mit Koordinaten (siehe
+  [docs/stapel.md](docs/stapel.md)).
 - **Oberfläche und Kommandozeile**: ein Fenster mit Vorschau von Original und Ergebnis, dazu
   eine Kommandozeile für einzelne Bilder und Stapel.
 
 Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) und Unterpaletten je Kachel (NES,
 Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color und Advance) hält
-Pixelkorn ein. Geplant sind unter anderem Sonderfälle wie HAM beim Amiga (siehe
-[docs/konzept.md](docs/konzept.md)).
+Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga. Geplant sind unter anderem eine
+CRT-Vorschau und weitere Sonderfälle (siehe [docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
@@ -74,11 +77,14 @@ py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
 py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
 py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
 py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
+py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
+py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
 ```
 
 `--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
 `--kontrast-pruefen` meldet die Farbpaare der Palette mit weniger als 3 : 1 Kontrast (WCAG).
 `--zuschnitt X,Y,B,H` schneidet die Vorlage vor allen anderen Schritten zu (Pixel der Vorlage).
+`--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
 werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt

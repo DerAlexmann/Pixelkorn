@@ -654,7 +654,7 @@ def test_cli_ohne_raster_und_profil(vorlage, capsys):
     with pytest.raises(SystemExit) as info:
         pk.main([str(vorlage)])
     assert info.value.code == 2
-    assert "--profil ist nötig" in capsys.readouterr().err
+    assert "--profil oder --voreinstellung ist nötig" in capsys.readouterr().err
 
 
 def test_cli_bildschirm_braucht_profil(vorlage, capsys):

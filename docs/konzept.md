@@ -235,6 +235,18 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   nennt die HAM-Regel, Statuszeile „N Farben aus M Grundfarben“, Farbliste höchstens 256
   Zeilen mit „… und N weitere“, „Palette speichern“ speichert die Grundfarben, der
   Profil-Dialog meldet HAM wie abgeleitete Farben.
+- **Voreinstellungen und Stapel** (Etappe 7b, Kern und Kommandozeile): Reglerwerte samt
+  Prüfung und Umrechnung liegen im Kern (`werte_pruefen`, `einstellungen_aus_werte`), die
+  Oberfläche nutzt sie mit. Voreinstellung = JSON-Datei (`format` 1, `name`, `werte`), ein
+  unbrauchbarer Wert macht die Datei ungültig; Palettenpfad relativ zur Datei; eigene Profile
+  sucht die Kommandozeile im Ordner `profile` neben Pixelkorn. `--voreinstellung`, Angaben der
+  Befehlszeile haben Vorrang (Raster und Farbwahl jeweils als Ganzes). `verkleinert` trennt den
+  Anfang von `verarbeiten` ab; `gemeinsame_palette` rechnet k-means über die verkleinerten
+  Bilder (ein Bild = `kmeans_palette`). Sprite-Sheet: Zellen so groß wie das größte Ergebnis,
+  höchstens 8192 px je Seite, Koordinaten als JSON daneben (gleiche Nummer wie das PNG,
+  doppelte Bildnamen werden eindeutig). Höchstens 1000 Eingaben je Stapel. Netzwerkpfade als
+  Palettenpfad lehnt die Voreinstellung ab, unbekannte Schlüssel ergeben einen Hinweis.
+  Offen: Oberfläche (Auswahlliste, Stapel-Dialog); Ordner `profile` der gepackten EXE prüfen.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

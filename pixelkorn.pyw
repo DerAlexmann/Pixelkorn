@@ -829,17 +829,9 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Noch kein Ergebnis zum Speichern.",
         "No result to save yet.",
     ),
-    "fehler_zahl": (
-        "{feld}: bitte eine ganze Zahl von {unten} bis {oben} eingeben.",
-        "{feld}: please enter a whole number from {unten} to {oben}.",
-    ),
     "fehler_profil_fehlt": (
         "Systemprofil „{name}“ gibt es nicht – bitte neu wählen.",
         "System profile “{name}” does not exist – please choose again.",
-    ),
-    "fehler_einpassen": (
-        "Einpassen: bitte erst ein Systemprofil wählen.",
-        "Fit: please choose a system profile first.",
     ),
     "fehler_profil_ordner_voll": (
         "Im Ordner „profile“ liegen mehr als {anzahl} Einträge; gelesen wurden nur {anzahl}.",
@@ -863,18 +855,6 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Im Ordner „profile“ liegen mehr als {anzahl} Profile; die übrigen fehlen in der Liste.",
         "The “profile” folder holds more than {anzahl} profiles; the rest are missing "
         "from the list.",
-    ),
-    "fehler_unlesbar": (
-        "Eine Einstellung ließ sich nicht lesen – bitte neu wählen oder alles zurücksetzen.",
-        "A setting could not be read – please choose it again or reset all.",
-    ),
-    "fehler_block": (
-        "Blockgröße: bitte eine Zahl ab 1 eingeben.",
-        "Block size: please enter a number of at least 1.",
-    ),
-    "fehler_palette_fehlt": (
-        "Feste Palette: bitte erst eine Palettendatei wählen.",
-        "Fixed palette: please choose a palette file first.",
     ),
     "fehler_unerwartet": (
         "Unerwarteter Fehler – Einzelheiten in {datei}.",
@@ -930,56 +910,15 @@ def system_sprache() -> str:
 # Werte der Regler → Einstellungen des Kerns
 # ---------------------------------------------------------------------------
 
-RASTER_MODI = ("breite", "hoehe", "block", "auto", "einpassen")
-VERKLEINERN_MODI = ("auto", *pk.VERKLEINERN)
-FARBEN_MODI = ("anzahl", "palette")
-PROZENT_MAX = round(pk.FAKTOR_MAX * 100)
-
-# Name → Vorgabe. Der Typ der Vorgabe bestimmt die tk-Variable und die Prüfung
-# beim Laden aus der Einstellungsdatei.
-VORGABEN: dict[str, object] = {
-    "profil": "",
-    "profil_modus": 1,
-    "helligkeit": 100,
-    "kontrast": 100,
-    "saettigung": 100,
-    "schaerfe": 100,
-    "raster_modus": "breite",
-    "breite": "64",
-    "hoehe": "64",
-    "block": "8",
-    "verkleinern": "auto",
-    "farben_modus": "anzahl",
-    "farben": "16",
-    "palette_pfad": "",
-    "dithering": "aus",
-    "dither_staerke": 100,
-    "transparenz_an": False,
-    "transparenz": 128,
-    "einzelpixel": False,
-    "umriss_an": False,
-    "umriss_farbe": "#000000",
-    "umriss_erweitern": False,
-    "skalieren": "4",
-    "indiziert": False,
-    "bildschirm": False,
-}
-
-_AUSWAHL = {
-    "raster_modus": RASTER_MODI,
-    "verkleinern": VERKLEINERN_MODI,
-    "farben_modus": FARBEN_MODI,
-    "dithering": pk.DITHERING,
-}
-_BEREICHE = {
-    "helligkeit": (0, PROZENT_MAX),
-    "kontrast": (0, PROZENT_MAX),
-    "saettigung": (0, PROZENT_MAX),
-    "schaerfe": (0, PROZENT_MAX),
-    "transparenz": (1, 255),
-    "dither_staerke": (0, 100),
-    "profil_modus": (1, pk.MAX_PROFIL_MODI),
-}
+# Die Werte und ihre Umrechnung liegen im Kern; Voreinstellungen und Kommandozeile
+# nutzen dieselben.
+RASTER_MODI = pk.RASTER_MODI
+VERKLEINERN_MODI = pk.VERKLEINERN_MODI
+FARBEN_MODI = pk.FARBEN_MODI
+PROZENT_MAX = pk.PROZENT_MAX
+VORGABEN = pk.WERTE_VORGABEN
+_AUSWAHL = pk.WERTE_AUSWAHL
+_BEREICHE = pk.WERTE_BEREICHE
 
 PROFIL_ORDNER = "profile"
 MAX_EIGENE_PROFILE = 100
@@ -1382,115 +1321,24 @@ def profil_loeschen(ordner: Path, kennung: str) -> None:
     profil_datei(ordner, kennung).unlink(missing_ok=True)
 
 
-def werte_bereinigen(roh: object) -> dict[str, object]:
-    """Gespeicherte Reglerwerte prüfen; Unbrauchbares fällt auf die Vorgabe zurück."""
-    roh = roh if isinstance(roh, dict) else {}
-    werte = {}
-    for name, vorgabe in VORGABEN.items():
-        wert = roh.get(name, vorgabe)
-        if type(wert) is not type(vorgabe):
-            wert = vorgabe
-        elif name in _AUSWAHL and wert not in _AUSWAHL[name]:
-            wert = vorgabe
-        elif name in _BEREICHE and not _BEREICHE[name][0] <= wert <= _BEREICHE[name][1]:
-            wert = vorgabe
-        elif name == "umriss_farbe" and not re.fullmatch(r"#[0-9a-fA-F]{6}", wert):
-            wert = vorgabe
-        elif name == "profil" and (len(wert) > pk.MAX_KENNUNG or pk.hat_steuerzeichen(wert)):
-            wert = vorgabe  # Kennungen sind Dateinamen: kurz und ohne Steuerzeichen
-        werte[name] = wert
-    return werte
+werte_bereinigen = pk.werte_bereinigen
 
 
 def _ganzzahl(werte: dict, name: str, unten: int, oben: int, sprache_feld: str) -> int:
-    try:
-        zahl = int(str(werte[name]).strip())
-    except ValueError:
-        zahl = None
-    if zahl is None or not unten <= zahl <= oben:
-        raise pk.PixelkornFehler(
-            text("de", "fehler_zahl", feld=text("de", sprache_feld), unten=unten, oben=oben),
-            text("en", "fehler_zahl", feld=text("en", sprache_feld), unten=unten, oben=oben),
-        )
-    return zahl
+    return pk.werte_zahl(werte, name, unten, oben, sprache_feld)
 
 
 def einstellungen_aus(
     werte: dict, palette: pk.Palette | None, profile: Sequence[pk.Profil] = ()
 ) -> pk.Einstellungen:
     """Reglerwerte in Kern-Einstellungen; ungültige Eingaben werden zu PixelkornFehler."""
-    # Auswahlen und Schalter, die immer gelten: None hieße sonst still „aus“ oder „auto“.
-    pflicht = ["profil", "raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
-    pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern"]
-    if werte.get("umriss_an"):
-        pflicht.append("umriss_farbe")
-    unlesbar = [name for name in pflicht if werte.get(name) is None]
-    if unlesbar:
-        log.error("Einstellung nicht lesbar: %s", ", ".join(unlesbar))
-        raise pk.PixelkornFehler(text("de", "fehler_unlesbar"), text("en", "fehler_unlesbar"))
-    modus = werte["raster_modus"]
-    if werte["dithering"] not in pk.DITHERING:
-        log.error("Unbekanntes Dithering: %r", werte["dithering"])
-        raise pk.PixelkornFehler(text("de", "fehler_unlesbar"), text("en", "fehler_unlesbar"))
-
-    def prozent(name: str) -> float:
-        return _ganzzahl(werte, name, *_BEREICHE[name], name) / 100
-
-    e = pk.Einstellungen(
-        helligkeit=prozent("helligkeit"),
-        kontrast=prozent("kontrast"),
-        saettigung=prozent("saettigung"),
-        schaerfe=prozent("schaerfe"),
-        automatisch=modus == "auto",
-        verkleinern=None if werte["verkleinern"] == "auto" else werte["verkleinern"],
-        transparenz_schwelle=(
-            _ganzzahl(werte, "transparenz", *_BEREICHE["transparenz"], "transparenz")
-            if werte["transparenz_an"]
-            else None
-        ),
-        einzelpixel=werte["einzelpixel"],
-        umriss_erweitern=werte["umriss_erweitern"],
-        dithering=werte["dithering"],
-    )
-    if e.dithering != "aus":
-        e.dither_staerke = prozent("dither_staerke")
-    if werte["profil"]:
-        profil = profil_zu(werte["profil"], profile)
-        if profil is None:
-            raise pk.PixelkornFehler(
-                text("de", "fehler_profil_fehlt", name=werte["profil"]),
-                text("en", "fehler_profil_fehlt", name=werte["profil"]),
-            )
-        nummer = _ganzzahl(werte, "profil_modus", 1, len(profil.modi), "profil_modus")
-        e.modus = profil.modus(nummer)
-    elif modus == "einpassen":
-        raise pk.PixelkornFehler(text("de", "fehler_einpassen"), text("en", "fehler_einpassen"))
-    if modus == "breite":
-        e.ziel_breite = _ganzzahl(werte, "breite", 1, 4096, "breite")
-    elif modus == "hoehe":
-        e.ziel_hoehe = _ganzzahl(werte, "hoehe", 1, 4096, "hoehe")
-    elif modus == "block":
-        try:
-            block = float(str(werte["block"]).strip().replace(",", "."))
-        except ValueError:
-            block = float("nan")
-        if not (np.isfinite(block) and block >= 1):
-            raise pk.PixelkornFehler(text("de", "fehler_block"), text("en", "fehler_block"))
-        e.block = block
-    if e.modus is not None:
-        pass  # Die Farben kommen aus dem Modus.
-    elif werte["farben_modus"] == "palette":
-        if palette is None:
-            raise pk.PixelkornFehler(
-                text("de", "fehler_palette_fehlt"), text("en", "fehler_palette_fehlt")
-            )
-        e.palette = palette.farben
-    else:
-        e.farben = _ganzzahl(werte, "farben", 2, 256, "farbanzahl")
-    if werte["umriss_an"]:
-        farbe = werte["umriss_farbe"]
-        e.umriss_farbe = tuple(int(farbe[i : i + 2], 16) for i in (1, 3, 5))
-    return e
+    try:
+        return pk.einstellungen_aus_werte(
+            werte, palette.farben if palette is not None else None, profile
+        )
+    except pk.WerteUnlesbar as fehler:
+        log.error("Einstellung nicht lesbar: %s", ", ".join(fehler.namen))
+        raise
 
 
 def geometrie_pruefen(geometrie: object, bildschirm: tuple[int, int, int, int]) -> str | None:

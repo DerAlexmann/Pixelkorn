@@ -3935,6 +3935,370 @@ class Einstellungen:
     modus: Modus | None = None
 
 
+# --- Reglerwerte und Voreinstellungen ---------------------------------------
+# Die Oberfläche hält jede Einstellung als einfachen Wert (Text, Zahl, Schalter).
+# Voreinstellungen speichern genau diese Werte; Kommandozeile und Oberfläche
+# rechnen sie hier gleich in Einstellungen um.
+
+RASTER_MODI = ("breite", "hoehe", "block", "auto", "einpassen")
+VERKLEINERN_MODI = ("auto", *VERKLEINERN)
+FARBEN_MODI = ("anzahl", "palette")
+PROZENT_MAX = round(FAKTOR_MAX * 100)
+
+# Name → Vorgabe. Der Typ der Vorgabe bestimmt die Prüfung beim Laden.
+WERTE_VORGABEN: dict[str, object] = {
+    "profil": "",
+    "profil_modus": 1,
+    "helligkeit": 100,
+    "kontrast": 100,
+    "saettigung": 100,
+    "schaerfe": 100,
+    "raster_modus": "breite",
+    "breite": "64",
+    "hoehe": "64",
+    "block": "8",
+    "verkleinern": "auto",
+    "farben_modus": "anzahl",
+    "farben": "16",
+    "palette_pfad": "",
+    "dithering": "aus",
+    "dither_staerke": 100,
+    "transparenz_an": False,
+    "transparenz": 128,
+    "einzelpixel": False,
+    "umriss_an": False,
+    "umriss_farbe": "#000000",
+    "umriss_erweitern": False,
+    "skalieren": "4",
+    "indiziert": False,
+    "bildschirm": False,
+}
+
+WERTE_AUSWAHL = {
+    "raster_modus": RASTER_MODI,
+    "verkleinern": VERKLEINERN_MODI,
+    "farben_modus": FARBEN_MODI,
+    "dithering": DITHERING,
+}
+WERTE_BEREICHE = {
+    "helligkeit": (0, PROZENT_MAX),
+    "kontrast": (0, PROZENT_MAX),
+    "saettigung": (0, PROZENT_MAX),
+    "schaerfe": (0, PROZENT_MAX),
+    "transparenz": (1, 255),
+    "dither_staerke": (0, 100),
+    "profil_modus": (1, MAX_PROFIL_MODI),
+}
+MAX_WERT_TEXT = 4096
+
+# Feldnamen in Meldungen, so wie die Oberfläche sie beschriftet.
+FELDNAMEN = {
+    "helligkeit": ("Helligkeit", "Brightness"),
+    "kontrast": ("Kontrast", "Contrast"),
+    "saettigung": ("Sättigung", "Saturation"),
+    "schaerfe": ("Schärfe", "Sharpness"),
+    "dither_staerke": ("Stärke", "Strength"),
+    "transparenz": ("Harte Transparenz ab Deckkraft", "Hard transparency from opacity"),
+    "breite": ("Breite", "Width"),
+    "hoehe": ("Höhe", "Height"),
+    "farbanzahl": ("Anzahl Farben", "Number of colours"),
+    "profil_modus": ("Modus", "Mode"),
+    "skalieren": ("Vergrößern ×", "Scale ×"),
+}
+
+
+class WerteUnlesbar(PixelkornFehler):
+    """Pflichtwerte fehlen; ``namen`` nennt sie fürs Protokoll."""
+
+    def __init__(self, namen: Sequence[str]) -> None:
+        super().__init__(
+            "Eine Einstellung ließ sich nicht lesen – bitte neu wählen oder alles zurücksetzen.",
+            "A setting could not be read – please choose it again or reset all.",
+        )
+        self.namen = list(namen)
+
+
+def werte_pruefen(roh: object) -> tuple[dict[str, object], list[str]]:
+    """Gespeicherte Reglerwerte prüfen. Fehlende Werte bekommen die Vorgabe; unbrauchbare
+    auch, ihre Namen kommen aber in die zweite Liste. Unbekannte Namen fallen weg."""
+    roh = roh if isinstance(roh, dict) else {}
+    werte: dict[str, object] = {}
+    falsch: list[str] = []
+    for name, vorgabe in WERTE_VORGABEN.items():
+        if name not in roh:
+            werte[name] = vorgabe
+            continue
+        wert = roh[name]
+        if type(wert) is not type(vorgabe):
+            gut = False
+        elif name in WERTE_AUSWAHL:
+            gut = wert in WERTE_AUSWAHL[name]
+        elif name in WERTE_BEREICHE:
+            gut = WERTE_BEREICHE[name][0] <= wert <= WERTE_BEREICHE[name][1]
+        elif name == "umriss_farbe":
+            gut = re.fullmatch(r"#[0-9a-fA-F]{6}", wert) is not None
+        elif name == "profil":
+            # Kennungen sind Dateinamen: kurz und ohne Steuerzeichen.
+            gut = len(wert) <= MAX_KENNUNG and not hat_steuerzeichen(wert)
+        elif isinstance(wert, str):
+            gut = len(wert) <= MAX_WERT_TEXT and not hat_steuerzeichen(wert)
+        else:
+            gut = True
+        if gut:
+            werte[name] = wert
+        else:
+            werte[name] = vorgabe
+            falsch.append(name)
+    return werte, falsch
+
+
+def werte_bereinigen(roh: object) -> dict[str, object]:
+    """Wie ``werte_pruefen``, Unbrauchbares fällt still auf die Vorgabe zurück."""
+    return werte_pruefen(roh)[0]
+
+
+def werte_zahl(werte: dict, name: str, unten: int, oben: int, feld: str) -> int:
+    """Ganze Zahl aus einem Reglerwert; ``feld`` benennt ihn in der Meldung."""
+    try:
+        zahl = int(str(werte[name]).strip())
+    except ValueError:
+        zahl = None
+    if zahl is None or not unten <= zahl <= oben:
+        de, en = FELDNAMEN[feld]
+        raise PixelkornFehler(
+            f"{de}: bitte eine ganze Zahl von {unten} bis {oben} eingeben.",
+            f"{en}: please enter a whole number from {unten} to {oben}.",
+        )
+    return zahl
+
+
+def einstellungen_aus_werte(
+    werte: dict, palette: np.ndarray | None, profile: Sequence[Profil] = ()
+) -> Einstellungen:
+    """Reglerwerte in Einstellungen; ungültige Eingaben werden zu PixelkornFehler.
+
+    ``palette`` gilt bei ``farben_modus`` „palette“, ``profile`` sind die wählbaren Profile.
+    """
+    # Auswahlen und Schalter, die immer gelten: None hieße sonst still „aus“ oder „auto“.
+    pflicht = ["profil", "raster_modus", "verkleinern", "farben_modus", "transparenz_an"]
+    pflicht += ["einzelpixel", "umriss_an", "umriss_erweitern"]
+    if werte.get("umriss_an"):
+        pflicht.append("umriss_farbe")
+    unlesbar = [name for name in pflicht if werte.get(name) is None]
+    if werte.get("dithering") not in DITHERING:
+        unlesbar.append("dithering")
+    if unlesbar:
+        raise WerteUnlesbar(unlesbar)
+    modus = werte["raster_modus"]
+
+    def prozent(name: str) -> float:
+        return werte_zahl(werte, name, *WERTE_BEREICHE[name], name) / 100
+
+    e = Einstellungen(
+        helligkeit=prozent("helligkeit"),
+        kontrast=prozent("kontrast"),
+        saettigung=prozent("saettigung"),
+        schaerfe=prozent("schaerfe"),
+        automatisch=modus == "auto",
+        verkleinern=None if werte["verkleinern"] == "auto" else werte["verkleinern"],
+        transparenz_schwelle=(
+            werte_zahl(werte, "transparenz", *WERTE_BEREICHE["transparenz"], "transparenz")
+            if werte["transparenz_an"]
+            else None
+        ),
+        einzelpixel=werte["einzelpixel"],
+        umriss_erweitern=werte["umriss_erweitern"],
+        dithering=werte["dithering"],
+    )
+    if e.dithering != "aus":
+        e.dither_staerke = prozent("dither_staerke")
+    if werte["profil"]:
+        profil = next((p for p in profile if p.kennung == werte["profil"]), None)
+        if profil is None:
+            name = lesbar(werte["profil"])
+            raise PixelkornFehler(
+                f"Systemprofil „{name}“ gibt es nicht – bitte neu wählen.",
+                f"System profile “{name}” does not exist – please choose again.",
+            )
+        nummer = werte_zahl(werte, "profil_modus", 1, len(profil.modi), "profil_modus")
+        e.modus = profil.modus(nummer)
+    elif modus == "einpassen":
+        raise PixelkornFehler(
+            "Einpassen: bitte erst ein Systemprofil wählen.",
+            "Fit: please choose a system profile first.",
+        )
+    if modus == "breite":
+        e.ziel_breite = werte_zahl(werte, "breite", 1, 4096, "breite")
+    elif modus == "hoehe":
+        e.ziel_hoehe = werte_zahl(werte, "hoehe", 1, 4096, "hoehe")
+    elif modus == "block":
+        try:
+            block = float(str(werte["block"]).strip().replace(",", "."))
+        except ValueError:
+            block = float("nan")
+        if not (np.isfinite(block) and block >= 1):
+            raise PixelkornFehler(
+                "Blockgröße: bitte eine Zahl ab 1 eingeben.",
+                "Block size: please enter a number of at least 1.",
+            )
+        e.block = block
+    if e.modus is not None:
+        pass  # Die Farben kommen aus dem Modus.
+    elif werte["farben_modus"] == "palette":
+        if palette is None:
+            raise PixelkornFehler(
+                "Feste Palette: bitte erst eine Palettendatei wählen.",
+                "Fixed palette: please choose a palette file first.",
+            )
+        e.palette = palette
+    else:
+        e.farben = werte_zahl(werte, "farben", 2, 256, "farbanzahl")
+    if werte["umriss_an"]:
+        farbe = werte["umriss_farbe"]
+        e.umriss_farbe = tuple(int(farbe[i : i + 2], 16) for i in (1, 3, 5))
+    return e
+
+
+VOREINSTELLUNG_FORMAT = 1
+MAX_VOREINSTELLUNG = 64 * 1024
+MAX_VOREINSTELLUNG_NAME = 100
+
+
+@dataclass(frozen=True)
+class Voreinstellung:
+    """Benannte Reglerwerte; Aufbau in docs/stapel.md."""
+
+    name: str
+    werte: dict
+    # Schlüssel, die diese Version nicht kennt (Tippfehler oder neuere Version).
+    unbekannt: tuple[str, ...] = field(default=(), compare=False)
+
+
+MAX_UNBEKANNT_GEMELDET = 10
+
+
+def netzwerkpfad(angabe: str) -> bool:
+    """UNC- und Gerätepfade (\\\\rechner\\…, \\\\?\\…, //rechner/…): Windows meldet sich beim
+    Öffnen dort mit den Anmeldedaten des Anwenders an."""
+    return angabe.replace("/", "\\").startswith("\\\\")
+
+
+def _voreinstellungsfehler(pfad: Path, de: str, en: str) -> PixelkornFehler:
+    name = lesbar(pfad.name)
+    return PixelkornFehler(f"Voreinstellung {name}: {de}", f"Preset {name}: {en}")
+
+
+def voreinstellung_aus_daten(daten: object) -> Voreinstellung:
+    """Prüft den Inhalt einer Voreinstellungsdatei; unbrauchbare Werte sind ein Fehler."""
+    if not isinstance(daten, dict):
+        raise PixelkornFehler("kein JSON-Objekt.", "not a JSON object.")
+    format_ = daten.get("format")
+    if type(format_) is not int or format_ != VOREINSTELLUNG_FORMAT:
+        raise PixelkornFehler(
+            f"„format“ muss {VOREINSTELLUNG_FORMAT} sein.",
+            f"“format” must be {VOREINSTELLUNG_FORMAT}.",
+        )
+    name = daten.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise PixelkornFehler("„name“ fehlt.", "“name” is missing.")
+    if len(name) > MAX_VOREINSTELLUNG_NAME or hat_steuerzeichen(name):
+        raise PixelkornFehler(
+            f"„name“ ist länger als {MAX_VOREINSTELLUNG_NAME} Zeichen oder enthält Steuerzeichen.",
+            f"“name” is longer than {MAX_VOREINSTELLUNG_NAME} characters or has control "
+            "characters.",
+        )
+    roh = daten.get("werte")
+    if not isinstance(roh, dict):
+        raise PixelkornFehler("„werte“ fehlt.", "“werte” is missing.")
+    werte, falsch = werte_pruefen(roh)
+    if falsch:
+        namen = ", ".join(falsch)
+        raise PixelkornFehler(f"unbrauchbare Werte: {namen}.", f"unusable values: {namen}.")
+    if netzwerkpfad(str(werte["palette_pfad"])):
+        # Eine fremde Voreinstellung darf keinen Zugriff auf einen anderen Rechner auslösen.
+        raise PixelkornFehler(
+            "„palette_pfad“ darf kein Netzwerkpfad sein – die Palette bitte lokal ablegen.",
+            "“palette_pfad” must not be a network path – please store the palette locally.",
+        )
+    unbekannt = tuple(lesbar(str(k)) for k in roh if k not in WERTE_VORGABEN)
+    return Voreinstellung(name.strip(), werte, unbekannt)
+
+
+def unbekannt_text(voreinstellung: Voreinstellung) -> tuple[str, str] | None:
+    """Hinweis auf ignorierte Schlüssel, deutsch und englisch; None, wenn alle bekannt sind."""
+    if not voreinstellung.unbekannt:
+        return None
+    namen = ", ".join(voreinstellung.unbekannt[:MAX_UNBEKANNT_GEMELDET])
+    rest = len(voreinstellung.unbekannt) - MAX_UNBEKANNT_GEMELDET
+    de, en = namen, namen
+    if rest > 0:
+        de, en = f"{namen} und {rest} weitere", f"{namen} and {rest} more"
+    name = voreinstellung.name
+    return (
+        f"Voreinstellung „{name}“: unbekannte Werte ignoriert: {de}.",
+        f"Preset “{name}”: unknown values ignored: {en}.",
+    )
+
+
+def voreinstellung_laden(pfad: str | Path) -> Voreinstellung:
+    pfad = Path(pfad)
+    try:
+        roh = begrenzt_lesen(pfad, MAX_VOREINSTELLUNG)
+        if roh is None:
+            raise _voreinstellungsfehler(
+                pfad,
+                f"Datei zu groß (über {MAX_VOREINSTELLUNG} Bytes).",
+                f"file too large (over {MAX_VOREINSTELLUNG} bytes).",
+            )
+        daten = json.loads(roh.decode("utf-8"))
+    except FileNotFoundError as fehler:
+        ort = lesbar(str(pfad))
+        raise PixelkornFehler(f"Datei nicht gefunden: {ort}", f"File not found: {ort}") from fehler
+    except OSError as fehler:
+        grund = lesbar(str(fehler))
+        raise _voreinstellungsfehler(
+            pfad, f"nicht lesbar ({grund}).", f"not readable ({grund})."
+        ) from fehler
+    except (ValueError, UnicodeDecodeError, RecursionError) as fehler:
+        grund = lesbar(str(fehler))
+        raise _voreinstellungsfehler(
+            pfad, f"kein gültiges JSON ({grund}).", f"no valid JSON ({grund})."
+        ) from fehler
+    try:
+        return voreinstellung_aus_daten(daten)
+    except PixelkornFehler as fehler:
+        raise _voreinstellungsfehler(pfad, str(fehler), fehler.englisch) from fehler
+
+
+def voreinstellung_speichern(voreinstellung: Voreinstellung, pfad: str | Path) -> None:
+    """Schreibt so, dass ``voreinstellung_laden`` dieselben Werte wieder liest."""
+    inhalt = {
+        "format": VOREINSTELLUNG_FORMAT,
+        "name": voreinstellung.name,
+        "werte": {k: v for k, v in voreinstellung.werte.items() if k in WERTE_VORGABEN},
+    }
+    # Dieselbe Prüfung wie beim Laden: Eine gespeicherte Datei muss wieder lesbar sein.
+    geprueft = voreinstellung_aus_daten(inhalt)
+    inhalt["werte"] = geprueft.werte
+    daten = (json.dumps(inhalt, ensure_ascii=False, indent=2) + "\n").encode()
+    if len(daten) > MAX_VOREINSTELLUNG:
+        raise PixelkornFehler(
+            f"Die Voreinstellung wäre {len(daten)} Bytes groß, höchstens "
+            f"{MAX_VOREINSTELLUNG} gehen.",
+            f"The preset would be {len(daten)} bytes, at most {MAX_VOREINSTELLUNG} are allowed.",
+        )
+    sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))
+
+
+def voreinstellung_palette(voreinstellung: Voreinstellung, datei: str | Path) -> Path | None:
+    """Pfad der Palettendatei; ein relativer gilt ab dem Ordner der Voreinstellung."""
+    angabe = str(voreinstellung.werte.get("palette_pfad") or "")
+    if not angabe:
+        return None
+    pfad = Path(angabe)
+    return pfad if pfad.is_absolute() else Path(datei).parent / pfad
+
+
 def raster_waehlen(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None) -> Raster:
     """Das Raster, mit dem ``verarbeiten`` die Vorlage zerlegt.
 
@@ -4016,19 +4380,9 @@ def raster_einpassen(breite: int, hoehe: int, modus: Modus, rand: int = 0) -> Ra
     return Raster(_kanten(breite, spalten), _kanten(hoehe, zeilen))
 
 
-def verarbeiten(
-    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
-
-    ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
-    reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
-    """
-    if e.modus is not None and e.palette is not None:
-        raise PixelkornFehler(
-            "Systemprofil und feste Palette schließen sich aus.",
-            "A system profile and a fixed palette exclude each other.",
-        )
+def verkleinert(bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None) -> np.ndarray:
+    """Die Vorlage im echten Raster vor der Farbwahl: vorbereitet, verkleinert, mit
+    harter Transparenz. Grundlage einer gemeinsamen Palette für mehrere Bilder."""
     raster = raster_waehlen(bild, e, erkannt)
     # Das Raster kommt aus der unveränderten Vorlage: Die Vorbereitung ändert
     # keine Geometrie, und so bleibt die Erkennung bei jedem Regler gleich.
@@ -4044,6 +4398,23 @@ def verarbeiten(
             "Das Ergebnis hat keine sichtbaren Pixel – Transparenz-Schwelle senken?",
             "The result has no visible pixels – lower the transparency threshold?",
         )
+    return klein
+
+
+def verarbeiten(
+    bild: np.ndarray, e: Einstellungen, erkannt: Raster | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
+
+    ``erkannt`` ist ein schon erkanntes Raster derselben Vorlage: Die Oberfläche
+    reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
+    """
+    if e.modus is not None and e.palette is not None:
+        raise PixelkornFehler(
+            "Systemprofil und feste Palette schließen sich aus.",
+            "A system profile and a fixed palette exclude each other.",
+        )
+    klein = verkleinert(bild, e, erkannt)
     umrissfarbe = e.umriss_farbe
     kacheln = e.modus.kacheln if e.modus is not None else None
     # Ein erweiterter Umriss setzt später 1 px Rand an; Kachelwahl und Dithering rechnen
@@ -4095,6 +4466,138 @@ def verarbeiten(
         # Wie bei den Zellen: Pixel, die die Regel schon erreicht, bleiben stehen.
         klein = ham_anwenden(klein, palette, ham, e.modus.bits[0])
     return klein, palette
+
+
+# ---------------------------------------------------------------------------
+# Stapel: gemeinsame Palette und Sprite-Sheet
+# ---------------------------------------------------------------------------
+
+MAX_SHEET_SEITE = 8192
+MAX_SHEET_SPALTEN = 1000
+MAX_SHEET_ABSTAND = 256
+MAX_STAPEL = 1000
+
+
+def gemeinsame_palette(kleine: Sequence[np.ndarray], anzahl: int, seed: int = 0) -> np.ndarray:
+    """Eine Palette für alle Bilder eines Stapels: k-means über die Pixel aller
+    verkleinerten Bilder (siehe ``verkleinert``). Bei einem Bild dasselbe wie
+    ``kmeans_palette``."""
+    if not kleine:
+        raise PixelkornFehler(
+            "Für eine gemeinsame Palette fehlt ein Bild.",
+            "A shared palette needs at least one image.",
+        )
+    if anzahl < 1:
+        raise PixelkornFehler(
+            "Die Palette braucht mindestens eine Farbe.", "The palette needs at least one colour."
+        )
+    teile = []
+    for klein in kleine:
+        _pruefe_bild(klein)
+        teile.append(_sichtbare_farben(klein))
+    farben = np.concatenate([f for f, _ in teile])
+    if len(farben) == 0:
+        raise PixelkornFehler(
+            "Die Bilder haben keine sichtbaren Pixel.", "The images have no visible pixels."
+        )
+    farben, inverse = _rgb_eindeutig(farben)
+    gewicht = np.bincount(inverse, weights=np.concatenate([g for _, g in teile]))
+    if len(farben) <= anzahl:
+        return _nach_helligkeit(farben)
+    punkte = srgb_zu_oklab(farben)
+    zentren = _kmeans_plusplus(punkte, gewicht, anzahl, np.random.default_rng(seed))
+    zentren = _kmeans_schleife(punkte, gewicht, zentren, 50)
+    return _nach_helligkeit(np.unique(oklab_zu_srgb(zentren), axis=0))
+
+
+def sheet_anordnen(
+    groessen: Sequence[tuple[int, int]], spalten: int, abstand: int = 0
+) -> tuple[tuple[int, int], list[tuple[int, int]]]:
+    """Größe des Sprite-Sheets und linke obere Ecke je Bild.
+
+    ``groessen`` sind (Breite, Höhe); jede Zelle ist so groß wie das größte Bild.
+    """
+    if not groessen:
+        raise PixelkornFehler(
+            "Das Sprite-Sheet braucht mindestens ein Bild.",
+            "The sprite sheet needs at least one image.",
+        )
+    if not 1 <= spalten <= MAX_SHEET_SPALTEN:
+        raise PixelkornFehler(
+            f"Spalten: bitte eine ganze Zahl von 1 bis {MAX_SHEET_SPALTEN}.",
+            f"Columns: please a whole number from 1 to {MAX_SHEET_SPALTEN}.",
+        )
+    if not 0 <= abstand <= MAX_SHEET_ABSTAND:
+        raise PixelkornFehler(
+            f"Abstand: bitte eine ganze Zahl von 0 bis {MAX_SHEET_ABSTAND}.",
+            f"Spacing: please a whole number from 0 to {MAX_SHEET_ABSTAND}.",
+        )
+    spalten = min(spalten, len(groessen))
+    zeilen = -(-len(groessen) // spalten)
+    zelle_b = max(b for b, _ in groessen)
+    zelle_h = max(h for _, h in groessen)
+    breite = spalten * zelle_b + (spalten - 1) * abstand
+    hoehe = zeilen * zelle_h + (zeilen - 1) * abstand
+    if max(breite, hoehe) > MAX_SHEET_SEITE:
+        raise PixelkornFehler(
+            f"Das Sprite-Sheet wäre {breite} × {hoehe} Pixel groß, höchstens {MAX_SHEET_SEITE} "
+            "je Seite gehen – andere Spaltenzahl, weniger Vergrößerung oder weniger Bilder.",
+            f"The sprite sheet would be {breite} × {hoehe} pixels, at most {MAX_SHEET_SEITE} "
+            "per side are allowed – other column count, less scaling or fewer images.",
+        )
+    ecken = [
+        ((i % spalten) * (zelle_b + abstand), (i // spalten) * (zelle_h + abstand))
+        for i in range(len(groessen))
+    ]
+    return (breite, hoehe), ecken
+
+
+def sheet_bauen(
+    bilder: Sequence[np.ndarray],
+    spalten: int,
+    abstand: int = 0,
+    faktoren: tuple[int, int] = (1, 1),
+) -> tuple[np.ndarray, list[tuple[int, int, int, int]]]:
+    """Legt die Bilder, um ``faktoren`` (x, y) vergrößert, zeilenweise in ein Sheet.
+
+    Liefert das Sheet und je Bild (x, y, Breite, Höhe). Die Größe steht vor dem
+    Vergrößern fest: Ein zu großes Sheet scheitert, bevor Speicher belegt wird.
+    """
+    fx, fy = faktoren
+    for bild in bilder:
+        _pruefe_bild(bild)
+    groessen = [(b.shape[1] * fx, b.shape[0] * fy) for b in bilder]
+    (breite, hoehe), ecken = sheet_anordnen(groessen, spalten, abstand)
+    sheet = np.zeros((hoehe, breite, 4), np.uint8)
+    rahmen = []
+    for bild, (x, y), (w, h) in zip(bilder, ecken, groessen, strict=True):
+        sheet[y : y + h, x : x + w] = vergroessern(bild, fx, fy)
+        rahmen.append((x, y, w, h))
+    return sheet, rahmen
+
+
+def sheet_daten(
+    bildname: str,
+    groesse: tuple[int, int],
+    namen: Sequence[str],
+    rahmen: Sequence[tuple[int, int, int, int]],
+) -> dict:
+    """Koordinaten für Spiel-Engines; Aufbau in docs/stapel.md."""
+    return {
+        "bild": bildname,
+        "breite": groesse[0],
+        "hoehe": groesse[1],
+        "bilder": [
+            {"name": name, "x": x, "y": y, "breite": w, "hoehe": h}
+            for name, (x, y, w, h) in zip(namen, rahmen, strict=True)
+        ],
+    }
+
+
+def sheet_json_speichern(daten: dict, pfad: str | Path) -> None:
+    # Einzelne Surrogate aus Dateinamen werden zu „?“ statt den Stapel abzubrechen.
+    inhalt = json.dumps(daten, ensure_ascii=False, indent=2) + "\n"
+    sicher_schreiben(pfad, lambda ziel: ziel.write_text(inhalt, encoding="utf-8", errors="replace"))
 
 
 # ---------------------------------------------------------------------------
@@ -4285,8 +4788,154 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DATEI",
         help="genutzte Palette speichern (.gpl/.hex/.pal/.ase)",
     )
+    p.add_argument(
+        "--voreinstellung",
+        type=Path,
+        metavar="DATEI",
+        help="Werte aus einer Voreinstellung (.json); weitere Angaben haben Vorrang",
+    )
+    stapel = p.add_argument_group("Stapel")
+    stapel.add_argument(
+        "--gemeinsame-palette",
+        action="store_true",
+        help="eine Palette für alle Eingaben (nur bei freier Farbzahl)",
+    )
+    stapel.add_argument(
+        "--sheet",
+        type=Path,
+        metavar="DATEI",
+        help="alle Ergebnisse als Sprite-Sheet (.png), Koordinaten als .json daneben",
+    )
+    stapel.add_argument(
+        "--sheet-spalten",
+        type=_zahl_im_bereich(1, MAX_SHEET_SPALTEN),
+        default=8,
+        metavar="N",
+        help="Spalten im Sprite-Sheet (Vorgabe 8)",
+    )
+    stapel.add_argument(
+        "--sheet-abstand",
+        type=_zahl_im_bereich(0, MAX_SHEET_ABSTAND),
+        default=0,
+        metavar="PX",
+        help="Abstand zwischen den Bildern im Sprite-Sheet (Vorgabe 0)",
+    )
+    stapel.add_argument(
+        "--nur-sheet", action="store_true", help="nur das Sprite-Sheet, keine Einzelbilder"
+    )
     p.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
     return p
+
+
+def _gegebene_angaben(argv: Sequence[str] | None) -> set[str]:
+    """Die Angaben, die wirklich in der Befehlszeile stehen; Vorgaben zählen nicht."""
+    parser = _parser()
+    for aktion in parser._actions:
+        aktion.default = argparse.SUPPRESS
+    return set(vars(parser.parse_args(argv)))
+
+
+PROFIL_ORDNER = "profile"
+_RASTER_ANGABEN = {"breite", "hoehe", "block", "auto"}
+_FARB_ANGABEN = {"farben", "palette", "profil"}
+
+
+def _eigenes_profil(kennung: str) -> Profil:
+    """Ein eigenes Profil aus dem Ordner „profile“ neben Pixelkorn, wie die Oberfläche
+    es kennt. Gesucht wird unter den vorhandenen Dateien, nie über einen Pfad aus der
+    Voreinstellung."""
+    basis = Path(sys.executable if getattr(sys, "frozen", False) else __file__)
+    ordner = basis.resolve().parent / PROFIL_ORDNER
+    try:
+        with os.scandir(ordner) as liste:
+            treffer = next(
+                (
+                    Path(e.path)
+                    for e in itertools.islice(liste, 1000)
+                    if e.name.lower().endswith(".json") and e.name[:-5].lower() == kennung
+                ),
+                None,
+            )
+    except FileNotFoundError:
+        treffer = None
+    except OSError as fehler:
+        grund = lesbar(str(fehler))
+        raise PixelkornFehler(
+            f"Der Ordner „{PROFIL_ORDNER}“ ist nicht lesbar ({grund}).",
+            f"The folder “{PROFIL_ORDNER}” is not readable ({grund}).",
+        ) from fehler
+    if treffer is None:
+        name = lesbar(kennung)
+        raise PixelkornFehler(
+            f"Systemprofil „{name}“ gibt es nicht – weder eingebaut noch im Ordner "
+            f"„{PROFIL_ORDNER}“.",
+            f"System profile “{name}” does not exist – neither built in nor in the folder "
+            f"“{PROFIL_ORDNER}”.",
+        )
+    return profil_laden(treffer)
+
+
+def _angaben_einstellungen(
+    args: argparse.Namespace, gegeben: set[str]
+) -> tuple[Einstellungen, dict | None, Palette | None, tuple[str, str] | None]:
+    """Einstellungen aus Voreinstellung und Befehlszeile; Angaben der Befehlszeile
+    haben Vorrang. Liefert dazu die Werte der Voreinstellung, die feste Palette und
+    einen Hinweis auf unbekannte Werte."""
+    werte = None
+    feste = None
+    hinweis = None
+    e = Einstellungen()
+    if args.voreinstellung is not None:
+        vor = voreinstellung_laden(args.voreinstellung)
+        werte = vor.werte
+        hinweis = unbekannt_text(vor)
+        basis = dict(werte)
+        einpassen = basis["raster_modus"] == "einpassen"
+        if gegeben & _FARB_ANGABEN:
+            # Profil und Palette der Voreinstellung gelten nicht; sie müssen dann
+            # weder vorhanden noch gültig sein.
+            basis.update(profil="", farben_modus="anzahl", farben="16")
+        if gegeben & _RASTER_ANGABEN or (einpassen and not basis["profil"]):
+            basis.update(raster_modus="breite", breite="64")
+        profile = list(EINGEBAUTE_PROFILE)
+        kennung = basis["profil"]
+        if kennung and not any(p.kennung == kennung for p in profile):
+            profile.append(_eigenes_profil(kennung))
+        if basis["farben_modus"] == "palette" and not kennung:
+            datei = voreinstellung_palette(vor, args.voreinstellung)
+            if datei is not None:
+                feste = palette_laden(datei)
+        e = einstellungen_aus_werte(basis, feste.farben if feste else None, profile)
+        if basis["raster_modus"] != werte["raster_modus"]:
+            e.ziel_breite = None  # Platzhalter oben; das Raster kommt aus der Befehlszeile.
+    if gegeben & _RASTER_ANGABEN:
+        e.ziel_breite, e.ziel_hoehe = args.breite, args.hoehe
+        e.block, e.automatisch = args.block, args.auto
+    if "farben" in gegeben:
+        e.farben, e.palette, e.modus = args.farben, None, None
+    if "palette" in gegeben:
+        feste = palette_laden(args.palette)
+        e.palette, e.modus = feste.farben, None
+    if "profil" in gegeben:
+        e.modus, e.palette = profil_finden(args.profil)[1], None
+    for name in ("helligkeit", "kontrast", "saettigung", "schaerfe", "verkleinern", "seed"):
+        if name in gegeben:
+            setattr(e, name, getattr(args, name))
+    for name in ("dithering", "einzelpixel", "umriss_erweitern"):
+        if name in gegeben:
+            setattr(e, name, getattr(args, name))
+    if "dither_staerke" in gegeben:
+        e.dither_staerke = args.dither_staerke / 100
+    if "transparenz" in gegeben:
+        e.transparenz_schwelle = args.transparenz
+    if "umriss" in gegeben:
+        e.umriss_farbe = args.umriss
+    return e, werte, feste if e.palette is not None else None, hinweis
+
+
+def _vorlage(eingabe: Path, zuschnitt: tuple[int, int, int, int] | None) -> np.ndarray:
+    vorlage = bild_laden(eingabe)
+    return vorlage if zuschnitt is None else zuschneiden(vorlage, *zuschnitt)
 
 
 def _zielpfad(eingabe: Path, ausgabe: Path | None) -> Path:
@@ -4321,83 +4970,120 @@ def main(argv: Sequence[str] | None = None) -> int:
     _konsole_vertraeglich()
     parser = _parser()
     args = parser.parse_args(argv)
+    gegeben = _gegebene_angaben(argv)
     mehrere = len(args.eingaben) > 1
-    if mehrere and args.ausgabe is not None and not args.ausgabe.is_dir():
+    if len(args.eingaben) > MAX_STAPEL:
+        parser.error(f"höchstens {MAX_STAPEL} Eingaben je Stapel")
+    if mehrere and args.ausgabe is not None and not args.ausgabe.is_dir() and not args.nur_sheet:
         parser.error("bei mehreren Eingaben muss --ausgabe ein vorhandener Ordner sein")
-    if mehrere and args.palette_speichern is not None and args.palette is None:
-        parser.error("--palette-speichern geht bei mehreren Eingaben nur mit --palette")
-    if args.profil is None and not (
-        args.breite or args.hoehe or args.block is not None or args.auto
-    ):
-        parser.error("eine der Angaben --breite, --hoehe, --block, --auto oder --profil ist nötig")
-    if args.bildschirm and args.profil is None:
+    if args.voreinstellung is None and not gegeben & (_RASTER_ANGABEN | {"profil"}):
+        parser.error(
+            "eine der Angaben --breite, --hoehe, --block, --auto, --profil oder "
+            "--voreinstellung ist nötig"
+        )
+    if args.bildschirm and args.profil is None and args.voreinstellung is None:
         parser.error("--bildschirm braucht --profil")
     if args.palette_speichern is not None and (
         args.palette_speichern.suffix.lower() not in PALETTENFORMATE
     ):
         parser.error(f"--palette-speichern braucht eine der Endungen {', '.join(PALETTENFORMATE)}")
+    if args.nur_sheet and args.sheet is None:
+        parser.error("--nur-sheet braucht --sheet")
+    if args.sheet is not None and args.sheet.suffix.lower() != ".png":
+        parser.error("--sheet braucht die Endung .png")
 
     try:
-        feste = palette_laden(args.palette) if args.palette else None
-        modus = profil_finden(args.profil)[1] if args.profil is not None else None
-        einstellungen = Einstellungen(
-            ziel_breite=args.breite,
-            ziel_hoehe=args.hoehe,
-            block=args.block,
-            automatisch=args.auto,
-            verkleinern=args.verkleinern,
-            farben=args.farben or 16,
-            palette=feste.farben if feste else None,
-            modus=modus,
-            seed=args.seed,
-            transparenz_schwelle=args.transparenz,
-            einzelpixel=args.einzelpixel,
-            umriss_farbe=args.umriss,
-            umriss_erweitern=args.umriss_erweitern,
-            helligkeit=args.helligkeit,
-            kontrast=args.kontrast,
-            saettigung=args.saettigung,
-            schaerfe=args.schaerfe,
-            dithering=args.dithering,
-            dither_staerke=args.dither_staerke / 100,
-        )
+        einstellungen, werte, feste, hinweis = _angaben_einstellungen(args, gegeben)
+        skalieren = args.skalieren
+        if werte is not None and "skalieren" not in gegeben:
+            skalieren = werte_zahl(werte, "skalieren", 1, 64, "skalieren")
     except PixelkornFehler as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)
         return 1
+    if hinweis is not None:
+        print(f"Hinweis: {hinweis[0]}", file=sys.stderr)
+    modus = einstellungen.modus
+    indiziert = args.indiziert or bool(werte is not None and werte["indiziert"])
+    bildschirm = args.bildschirm or bool(werte is not None and werte["bildschirm"])
+    if args.bildschirm and modus is None:
+        parser.error("--bildschirm braucht --profil")
+    if bildschirm and modus is None:
+        print(
+            "Hinweis: Die Pixelform des Systems aus der Voreinstellung gilt nur mit einem "
+            "Systemprofil; gespeichert wird mit quadratischen Pixeln.",
+            file=sys.stderr,
+        )
+    bildschirm = bildschirm and modus is not None
+    if args.gemeinsame_palette and (modus is not None or einstellungen.palette is not None):
+        parser.error("--gemeinsame-palette geht nur mit freier Farbzahl")
+    if (
+        mehrere
+        and args.palette_speichern is not None
+        and einstellungen.palette is None
+        and not args.gemeinsame_palette
+    ):
+        parser.error(
+            "--palette-speichern geht bei mehreren Eingaben nur mit --palette oder "
+            "--gemeinsame-palette"
+        )
 
     # Vorhandene Dateien – auch die Vorlage selbst und gleichnamige Ergebnisse
     # aus anderen Ordnern im selben Stapel – bleiben stehen; belegte Namen
     # bekommen eine Nummer.
     fehlgeschlagen = 0
-    palette_offen = args.palette_speichern is not None
-    for eingabe in args.eingaben:
+    eingaben = list(args.eingaben)
+    if args.gemeinsame_palette:
+        kleine, lesbare = [], []
+        for eingabe in eingaben:
+            try:
+                kleine.append(verkleinert(_vorlage(eingabe, args.zuschnitt), einstellungen))
+            except (PixelkornFehler, OSError) as fehler:
+                print(f"Fehler bei {eingabe}: {fehler}", file=sys.stderr)
+                fehlgeschlagen += 1
+                continue
+            lesbare.append(eingabe)
+        if not kleine:
+            return 1
         try:
-            vorlage = bild_laden(eingabe)
-            if args.zuschnitt is not None:
-                vorlage = zuschneiden(vorlage, *args.zuschnitt)
+            einstellungen.palette = gemeinsame_palette(
+                kleine, einstellungen.farben, einstellungen.seed
+            )
+        except PixelkornFehler as fehler:
+            print(f"Fehler: {fehler}", file=sys.stderr)
+            return 1
+        del kleine
+        eingaben = lesbare
+        print(f"Gemeinsame Palette: {len(einstellungen.palette)} Farben")
+    faktoren = (
+        bildschirm_faktoren(modus.pixelform, skalieren) if bildschirm else (skalieren, skalieren)
+    )
+    palette_offen = args.palette_speichern is not None
+    fuer_sheet: list[tuple[str, np.ndarray]] = []
+    for eingabe in eingaben:
+        try:
+            vorlage = _vorlage(eingabe, args.zuschnitt)
             ergebnis, palette = verarbeiten(vorlage, einstellungen)
-            faktoren = (
-                bildschirm_faktoren(modus.pixelform, args.skalieren)
-                if args.bildschirm
-                else (args.skalieren, args.skalieren)
-            )
-            gross = vergroessern(ergebnis, *faktoren)
-            ziel = _reserviert_speichern(
-                _zielpfad(eingabe, args.ausgabe),
-                lambda pfad, bild=gross: png_speichern(bild, pfad, args.indiziert),
-            )
+            ziel = None
+            if not args.nur_sheet:
+                gross = vergroessern(ergebnis, *faktoren)
+                ziel = _reserviert_speichern(
+                    _zielpfad(eingabe, args.ausgabe),
+                    lambda pfad, bild=gross: png_speichern(bild, pfad, indiziert),
+                )
         except (PixelkornFehler, OSError) as fehler:
             print(f"Fehler bei {eingabe}: {fehler}", file=sys.stderr)
             fehlgeschlagen += 1
             continue
+        if args.sheet is not None:
+            fuer_sheet.append((_eindeutig(eingabe.stem, {n for n, _ in fuer_sheet}), ergebnis))
         groesse = f"{ergebnis.shape[1]} x {ergebnis.shape[0]}"
-        if args.auto:
+        if einstellungen.automatisch:
             groesse += f", Raster ca. {vorlage.shape[1] / ergebnis.shape[1]:.1f} px"
         if modus is not None and modus.ham:
             groesse += f", {len(palette)} Grundfarben, {_farben_im_bild(ergebnis)} Farben im Bild"
         elif modus is not None:
             groesse += f", {len(palette)} von {modus.farbzahl} Farben"
-        print(f"{eingabe} -> {ziel} ({groesse})")
+        print(f"{eingabe} -> {ziel} ({groesse})" if ziel else f"{eingabe} ({groesse})")
         if args.kontrast_pruefen:
             _kontrast_melden(palette)
         if not palette_offen:
@@ -4415,7 +5101,82 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         print(f"Palette -> {palettenziel}")
         palette_offen = False
+    if fuer_sheet and not _sheet_speichern(args, fuer_sheet, faktoren, indiziert):
+        fehlgeschlagen += 1
     return 1 if fehlgeschlagen else 0
+
+
+def _eindeutig(name: str, vergeben: set[str]) -> str:
+    """Gleich benannte Vorlagen aus verschiedenen Ordnern werden x, x_2, x_3 …"""
+    if name not in vergeben:
+        return name
+    nummer = 2
+    while f"{name}_{nummer}" in vergeben:
+        nummer += 1
+    return f"{name}_{nummer}"
+
+
+def _paar_reservieren(pfad: Path) -> tuple[Path, Path]:
+    """Reserviert ``name.png`` und ``name.json`` mit derselben Nummer, damit die
+    Koordinaten erkennbar zum Sheet gehören."""
+    for nummer in range(1, MAX_NUMMER + 1):
+        stamm = pfad.stem if nummer == 1 else f"{pfad.stem}_{nummer}"
+        bild = pfad.with_name(stamm + pfad.suffix)
+        json_pfad = bild.with_suffix(".json")
+        try:
+            with open(bild, "xb"):
+                pass
+        except FileExistsError:
+            continue
+        try:
+            with open(json_pfad, "xb"):
+                return bild, json_pfad
+        except FileExistsError:
+            reservierung_freigeben(bild)
+        except BaseException:
+            reservierung_freigeben(bild)
+            raise
+    raise PixelkornFehler(
+        f"Keine freie Nummer bis {MAX_NUMMER} für {pfad}",
+        f"No free number up to {MAX_NUMMER} for {pfad}",
+    )
+
+
+def _sheet_speichern(
+    args: argparse.Namespace,
+    teile: Sequence[tuple[str, np.ndarray]],
+    faktoren: tuple[int, int],
+    indiziert: bool,
+) -> bool:
+    try:
+        sheet, rahmen = sheet_bauen(
+            [bild for _, bild in teile], args.sheet_spalten, args.sheet_abstand, faktoren
+        )
+        ziel, koordinaten = _paar_reservieren(args.sheet)
+    except (PixelkornFehler, OSError) as fehler:
+        print(f"Sprite-Sheet nicht gespeichert ({args.sheet}): {fehler}", file=sys.stderr)
+        return False
+    try:
+        png_speichern(sheet, ziel, indiziert)
+    except BaseException as fehler:
+        reservierung_freigeben(ziel)
+        reservierung_freigeben(koordinaten)
+        if not isinstance(fehler, (PixelkornFehler, OSError)):
+            raise
+        print(f"Sprite-Sheet nicht gespeichert ({ziel}): {fehler}", file=sys.stderr)
+        return False
+    print(f"Sprite-Sheet -> {ziel} ({len(teile)} Bilder)")
+    daten = sheet_daten(ziel.name, (sheet.shape[1], sheet.shape[0]), [n for n, _ in teile], rahmen)
+    try:
+        sheet_json_speichern(daten, koordinaten)
+    except BaseException as fehler:
+        reservierung_freigeben(koordinaten)
+        if not isinstance(fehler, (PixelkornFehler, OSError)):
+            raise
+        print(f"Koordinaten nicht gespeichert ({koordinaten}): {fehler}", file=sys.stderr)
+        return False
+    print(f"Koordinaten -> {koordinaten}")
+    return True
 
 
 if __name__ == "__main__":
