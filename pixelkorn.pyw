@@ -321,6 +321,28 @@ TEXTE: dict[str, tuple[str, str]] = {
     "pd_modus_entfernen": ("Entfernen", "Remove"),
     "pd_modus_hoch": ("Hoch", "Up"),
     "pd_modus_runter": ("Runter", "Down"),
+    "tipp_pd_modus_neu": (
+        "Hängt einen leeren Modus hinten an.",
+        "Appends an empty mode at the end.",
+    ),
+    "tipp_pd_modus_kopieren": (
+        "Fügt eine Kopie des gewählten Modus dahinter ein.",
+        "Inserts a copy of the selected mode after it.",
+    ),
+    "tipp_pd_modus_entfernen": (
+        "Entfernt den gewählten Modus aus diesem Profil. Ein Profil braucht mindestens einen "
+        "Modus; ganze Profile löscht „Profil löschen …“.",
+        "Removes the selected mode from this profile. A profile needs at least one mode; "
+        "“Delete profile …” deletes whole profiles.",
+    ),
+    "tipp_pd_modus_hoch": (
+        "Rückt den gewählten Modus in der Liste nach oben.",
+        "Moves the selected mode up the list.",
+    ),
+    "tipp_pd_modus_runter": (
+        "Rückt den gewählten Modus in der Liste nach unten.",
+        "Moves the selected mode down the list.",
+    ),
     "pd_modus_ohne_name": ("Modus {nummer}", "Mode {nummer}"),
     "pd_modus_name": ("Name des Modus (optional)", "Mode name (optional)"),
     "pd_breite": ("Breite", "Width"),
@@ -359,6 +381,27 @@ TEXTE: dict[str, tuple[str, str]] = {
     ),
     "pd_ordner": ("Ordner öffnen", "Open folder"),
     "pd_speichern": ("Speichern", "Save"),
+    "pd_loeschen": ("Profil löschen …", "Delete profile …"),
+    "tipp_pd_loeschen": (
+        "Löscht dieses eigene Profil samt seiner Datei im Ordner „profile“.",
+        "Deletes this custom profile together with its file in the “profile” folder.",
+    ),
+    "pd_frage_loeschen_titel": ("Profil löschen?", "Delete profile?"),
+    "pd_frage_loeschen": (
+        "Das Profil „{name}“ und seine Datei „{datei}“ werden gelöscht. Das lässt sich "
+        "nicht rückgängig machen.",
+        "The profile “{name}” and its file “{datei}” are deleted. This cannot be undone.",
+    ),
+    "antwort_loeschen": ("Löschen", "Delete"),
+    "pd_fehler_loeschen": ("Nicht gelöscht: {grund}", "Not deleted: {grund}"),
+    "pd_fehler_eingebaut": (
+        "Eingebaute Profile lassen sich nicht löschen.",
+        "Built-in profiles cannot be deleted.",
+    ),
+    "pd_fehler_keine_datei": (
+        "Zum Profil „{datei}“ gibt es keine Datei im Ordner „profile“.",
+        "There is no file for the profile “{datei}” in the “profile” folder.",
+    ),
     "pd_abgeleitet": (
         "Die Vorlage bildet aus den gewählten Farben weitere (wie Amiga EHB oder "
         "Hold-and-Modify). Das fasst keine Profildatei; die Kopie nutzt nur die Grundfarben.",
@@ -1324,6 +1367,21 @@ def profil_ablegen(
     return profil
 
 
+def profil_datei(ordner: Path, kennung: str) -> Path:
+    """Die Datei eines eigenen Profils; eingebaute Profile haben keine."""
+    if kennung in _EINGEBAUT:
+        raise _zweisprachig("pd_fehler_eingebaut")
+    pfad = next((d for d in _profildateien(ordner) if d.stem.lower() == kennung), None)
+    if pfad is None or not pfad.is_file():
+        raise _zweisprachig("pd_fehler_keine_datei", datei=kennung)
+    return pfad
+
+
+def profil_loeschen(ordner: Path, kennung: str) -> None:
+    """Löscht die Datei eines eigenen Profils. Ist sie schon fort, gilt das Ziel als erreicht."""
+    profil_datei(ordner, kennung).unlink(missing_ok=True)
+
+
 def werte_bereinigen(roh: object) -> dict[str, object]:
     """Gespeicherte Reglerwerte prüfen; Unbrauchbares fällt auf die Vorgabe zurück."""
     roh = roh if isinstance(roh, dict) else {}
@@ -2216,6 +2274,7 @@ class ProfilDialog:
         self._anfang = copy.deepcopy(entwurf)
         self.kennung = kennung
         self.ergebnis: pk.Profil | None = None
+        self.geloescht = False
         self._index = 0
         self._laden = False
         f = app.farben
@@ -2293,6 +2352,11 @@ class ProfilDialog:
         unten = tk.Frame(fenster, bg=f["CARD"])
         unten.pack(fill="x", pady=(12, 0))
         app._knopf(unten, "pd_ordner", self.ordner_oeffnen, tipp=False).pack(side="left")
+        # Nur ein gespeichertes eigenes Profil hat eine Datei, die sich löschen lässt.
+        self.loeschen_knopf = None
+        if self.kennung is not None:
+            self.loeschen_knopf = app._knopf(unten, "pd_loeschen", self.loeschen)
+            self.loeschen_knopf.pack(side="left", padx=(8, 0))
         app._knopf(unten, "antwort_abbrechen", self.abbrechen, tipp=False).pack(side="right")
         self.speichern_knopf = app._knopf(
             unten, "pd_speichern", self.speichern, "primary", tipp=False
@@ -2333,7 +2397,7 @@ class ProfilDialog:
                 ("pd_modus_runter", lambda: self.modus_verschieben(1)),
             )
         ):
-            knopf = app._knopf(knoepfe, schluessel, befehl, tipp=False)
+            knopf = app._knopf(knoepfe, schluessel, befehl)
             knopf.grid(row=i // 2, column=i % 2, sticky="we", padx=(0, 4), pady=(0, 4))
             self.modus_knoepfe[schluessel] = knopf
         knoepfe.columnconfigure((0, 1), weight=1)
@@ -2694,19 +2758,51 @@ class ProfilDialog:
             return
         self.fenster.destroy()
 
+    def _fragen(self, titel: str, inhalt: str, antworten: list[tuple[str, str]]) -> str | None:
+        """Frage über dem Dialog; None auch, wenn der Dialog währenddessen zuging."""
+        antwort = self.app._fragen(titel, inhalt, antworten)
+        if not self.fenster.winfo_exists():
+            return None
+        # Die Frage hat Fokussperre und Kürzelsperre an sich genommen.
+        self.app._frage_fenster = self.fenster
+        if self.fenster.winfo_viewable():
+            self.fenster.grab_set()
+        return antwort
+
+    def _loeschfehler(self, fehler: Exception) -> None:
+        log.error("Profil nicht gelöscht: %s", fehler)
+        grund = fehler.text(self.app.sprache) if isinstance(fehler, pk.PixelkornFehler) else fehler
+        self._fehler_zeigen(self.app.t("pd_fehler_loeschen", grund=grund))
+
+    def loeschen(self) -> None:
+        ordner = app_ordner() / PROFIL_ORDNER
+        try:
+            datei = profil_datei(ordner, self.kennung).name
+        except (OSError, pk.PixelkornFehler) as fehler:
+            self._loeschfehler(fehler)
+            return
+        antwort = self._fragen(
+            self.app.t("pd_frage_loeschen_titel"),
+            self.app.t("pd_frage_loeschen", name=self._anfang.name, datei=datei),
+            [("loeschen", "antwort_loeschen")],
+        )
+        if antwort != "loeschen":
+            return
+        try:
+            profil_loeschen(ordner, self.kennung)
+        except (OSError, pk.PixelkornFehler) as fehler:
+            self._loeschfehler(fehler)
+            return
+        self.geloescht = True
+        self.fenster.destroy()
+
     def abbrechen(self) -> None:
         if self.entwurf != self._anfang:
-            antwort = self.app._fragen(
+            antwort = self._fragen(
                 self.app.t("pd_frage_verwerfen_titel"),
                 self.app.t("pd_frage_verwerfen"),
                 [("verwerfen", "antwort_verwerfen")],
             )
-            if not self.fenster.winfo_exists():
-                return
-            # Die Frage hat Fokussperre und Kürzelsperre an sich genommen.
-            self.app._frage_fenster = self.fenster
-            if self.fenster.winfo_viewable():
-                self.fenster.grab_set()
             if antwort != "verwerfen":
                 return
         self.fenster.destroy()
@@ -3480,9 +3576,21 @@ class App:
             self._profil_dialog(entwurf_aus_profil(profil, self.sprache), profil.kennung)
 
     def _profil_dialog(self, entwurf: ProfilEntwurf, kennung: str | None) -> None:
-        profil = ProfilDialog(self, entwurf, kennung).zeigen()
-        if profil is not None:
+        dialog = ProfilDialog(self, entwurf, kennung)
+        profil = dialog.zeigen()
+        if dialog.geloescht:
+            self.profil_entfernt()
+        elif profil is not None:
             self.profil_uebernehmen(profil)
+
+    def profil_entfernt(self) -> None:
+        """Liest die Profile nach dem Löschen neu ein; die Wahl fällt auf „Keins“."""
+        self.profile, fehler = profile_sammeln(app_ordner() / PROFIL_ORDNER)
+        if fehler:
+            self.fehler_zeigen(fehler[0])
+        self._profil_gewaehlt(0)
+        self._profil_anwenden()
+        self.neu_rechnen()
 
     def profil_uebernehmen(self, profil: pk.Profil) -> None:
         """Liest die Profile neu ein und wählt das eben gespeicherte – ohne Neustart."""

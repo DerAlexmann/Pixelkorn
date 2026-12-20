@@ -107,7 +107,7 @@ The window tests need a display and are skipped without one. Setting the environ
   saving, "System pixel shape" makes non-square pixels as wide and tall as the system showed
   them; for square pixels the option is disabled. The list shows custom profiles first, then the
   built-in ones, both in alphabetical order. "New profile …" creates a custom profile, with the
-  selected one as the template; "Edit …" changes a custom one (`docs/profile.en.md`). Custom
+  selected one as the template; "Edit …" changes or deletes a custom one (`docs/profile.en.md`). Custom
   profiles are JSON files in the `profile` folder next to `pixelkorn.json`; Pixelkorn names
   faulty ones at start-up.
 - **Crop**: the "Crop" button below the source or the C key switches it on, Esc ends it. When on,

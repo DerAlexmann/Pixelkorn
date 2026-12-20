@@ -230,7 +230,9 @@ Farben (Amiga EHB, Shadow/Highlight beim Mega Drive) und Hold-and-Modify fasst k
 Profildatei; die Kopie nutzt dann nur die Grundfarben, worauf der Dialog hinweist. „Bearbeiten …“ ändert ein eigenes Profil
 in seiner Datei. Der Dialog hat je ein Feld für Name und Herkunft; unverändert übernommene
 Namen behalten ihre zweite Sprache, getrennte Fassungen für Deutsch und Englisch gehen sonst
-nur von Hand in der Datei. Gelöscht wird im Explorer: „Ordner öffnen“ zeigt den Profilordner.
+nur von Hand in der Datei. „Profil löschen …“ im Dialog löscht ein eigenes Profil samt Datei
+nach einer Rückfrage; danach ist „Keins – freie Wahl“ gewählt. „Entfernen“ unter der Liste
+der Modi entfernt dagegen nur einen Modus, und ein Profil behält immer mindestens einen.
 
 Von Hand ist ein eigenes Profil eine JSON-Datei in UTF-8, höchstens 256 KB groß:
 

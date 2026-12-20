@@ -462,3 +462,183 @@ def test_kachel_gesamt_ohne_zahl_bei_unpassenden_feldern(ui, unter, farben, geme
     assert (
         ui.kachel_gesamt(ui.ModusEntwurf(art="bits", kacheln_an=True, kachel_gemeinsam="0")) == 64
     )
+
+
+# --- Profil löschen -------------------------------------------------------------
+
+
+def _abgelegt(ui, ordner):
+    ordner.mkdir(exist_ok=True)
+    return ui.profil_ablegen(_entwurf(ui), ordner, [], None)
+
+
+def test_profil_loeschen_entfernt_nur_seine_datei(ui, tmp_path):
+    ordner = tmp_path / "profile"
+    profil = _abgelegt(ui, ordner)
+    (ordner / "mein-rechner.json").rename(ordner / "Mein-Rechner.json")
+    (ordner / "andere.json").write_text("{}", encoding="utf-8")
+    ui.profil_loeschen(ordner, profil.kennung)
+    assert [d.name for d in ordner.iterdir()] == ["andere.json"]
+
+
+@pytest.mark.parametrize(
+    ("kennung", "anlegen", "meldung"),
+    [
+        ("cga", "cga.json", "Eingebaute Profile lassen sich nicht löschen"),
+        ("fehlt", "andere.json", "keine Datei"),
+        ("ordner", "ordner.json/", "keine Datei"),
+    ],
+)
+def test_profil_loeschen_verweigert_und_laesst_alles_stehen(
+    ui, tmp_path, kennung, anlegen, meldung
+):
+    ordner = tmp_path / "profile"
+    ordner.mkdir()
+    ziel = ordner / anlegen.rstrip("/")
+    if anlegen.endswith("/"):
+        ziel.mkdir()
+    else:
+        ziel.write_text("{}", encoding="utf-8")
+    with pytest.raises(pk.PixelkornFehler, match=meldung) as info:
+        ui.profil_loeschen(ordner, kennung)
+    assert info.value.englisch
+    assert ziel.exists()
+
+
+def test_profil_loeschen_ohne_ordner(ui, tmp_path):
+    with pytest.raises(pk.PixelkornFehler, match="keine Datei"):
+        ui.profil_loeschen(tmp_path / "gibt-es-nicht", "mein-rechner")
+
+
+def _dialog_attrappe(ui, kennung, antwort):
+    fragen, fehler = [], []
+    zu = []
+    dialog = SimpleNamespace(
+        app=SimpleNamespace(sprache="de", t=lambda k, **w: ui.text("de", k, **w)),
+        kennung=kennung,
+        _anfang=SimpleNamespace(name="Mein Rechner"),
+        geloescht=False,
+        fenster=SimpleNamespace(destroy=lambda: zu.append(1)),
+        _fehler_zeigen=fehler.append,
+    )
+    dialog._fragen = lambda titel, inhalt, antworten: (
+        fragen.append((titel, inhalt, antworten)) or antwort
+    )
+    return dialog, fragen, fehler, zu
+
+
+@pytest.mark.parametrize("antwort", [None, "loeschen"])
+def test_dialog_loescht_erst_nach_der_rueckfrage(ui, tmp_path, antwort):
+    profil = _abgelegt(ui, tmp_path / "profile")
+    dialog, fragen, fehler, zu = _dialog_attrappe(ui, profil.kennung, antwort)
+    dialog._loeschfehler = lambda f: ui.ProfilDialog._loeschfehler(dialog, f)
+    ui.ProfilDialog.loeschen(dialog)
+    titel, inhalt, antworten = fragen[0]
+    assert titel == "Profil löschen?"
+    assert "„Mein Rechner“" in inhalt and "„mein-rechner.json“" in inhalt
+    assert "nicht rückgängig" in inhalt and antworten == [("loeschen", "antwort_loeschen")]
+    geloescht = antwort == "loeschen"
+    assert (tmp_path / "profile" / "mein-rechner.json").exists() is not geloescht
+    assert dialog.geloescht is geloescht and zu == ([1] if geloescht else [])
+    assert fehler == []
+
+
+def test_dialog_zeigt_fehler_beim_loeschen(ui, tmp_path, monkeypatch):
+    profil = _abgelegt(ui, tmp_path / "profile")
+    dialog, fragen, fehler, zu = _dialog_attrappe(ui, profil.kennung, "loeschen")
+    dialog._loeschfehler = lambda f: ui.ProfilDialog._loeschfehler(dialog, f)
+
+    def scheitern(*_a):
+        raise PermissionError("Zugriff verweigert")
+
+    monkeypatch.setattr(ui, "profil_loeschen", scheitern)
+    ui.ProfilDialog.loeschen(dialog)
+    assert fehler == ["Nicht gelöscht: Zugriff verweigert"]
+    assert dialog.geloescht is False and zu == []
+    # Fehlt die Datei schon, fragt der Dialog gar nicht erst.
+    (tmp_path / "profile" / "mein-rechner.json").unlink()
+    fragen.clear()
+    ui.ProfilDialog.loeschen(dialog)
+    assert fragen == [] and fehler[-1].startswith("Nicht gelöscht: Zum Profil „mein-rechner“")
+
+
+def test_nach_dem_loeschen_faellt_die_wahl_auf_keins(ui, tmp_path, monkeypatch):
+    schritte = []
+    app = SimpleNamespace(
+        profile=None,
+        fehler_zeigen=lambda f: schritte.append(("fehler", f)),
+        _profil_gewaehlt=lambda i: schritte.append(("wahl", i)),
+        _profil_anwenden=lambda: schritte.append(("anwenden",)),
+        neu_rechnen=lambda: schritte.append(("rechnen",)),
+    )
+
+    class Attrappe:
+        def __init__(self, _app, _entwurf, _kennung):
+            self.geloescht = True
+
+        def zeigen(self):
+            return None
+
+    monkeypatch.setattr(ui, "ProfilDialog", Attrappe)
+    app.profil_entfernt = lambda: ui.App.profil_entfernt(app)
+    ui.App._profil_dialog(app, ui.ProfilEntwurf("de"), "mein-rechner")
+    assert schritte == [("wahl", 0), ("anwenden",), ("rechnen",)]
+    assert [p.kennung for p in app.profile] == [p.kennung for p in pk.EINGEBAUTE_PROFILE]
+
+
+@pytest.mark.parametrize("sprache", ["de", "en"])
+def test_modus_knoepfe_haben_tooltips(ui, sprache):
+    for knopf in ("neu", "kopieren", "entfernen", "hoch", "runter", "loeschen"):
+        schluessel = f"tipp_pd_modus_{knopf}" if knopf != "loeschen" else "tipp_pd_loeschen"
+        assert ui.text(sprache, schluessel)
+    wort = "mindestens einen Modus" if sprache == "de" else "at least one mode"
+    assert wort in ui.text(sprache, "tipp_pd_modus_entfernen")
+
+
+def test_nach_dem_loeschen_meldet_kaputte_andere_profile(ui, tmp_path):
+    (tmp_path / "profile").mkdir()
+    (tmp_path / "profile" / "kaputt.json").write_text("{", encoding="utf-8")
+    schritte = []
+    app = SimpleNamespace(
+        profile=None,
+        fehler_zeigen=lambda f: schritte.append("fehler"),
+        _profil_gewaehlt=lambda i: schritte.append(f"wahl {i}"),
+        _profil_anwenden=lambda: schritte.append("anwenden"),
+        neu_rechnen=lambda: schritte.append("rechnen"),
+    )
+    ui.App.profil_entfernt(app)
+    assert schritte == ["fehler", "wahl 0", "anwenden", "rechnen"]
+
+
+@pytest.mark.parametrize("offen", [True, False])
+def test_frage_ueber_dem_dialog(ui, offen):
+    gesperrt = []
+    fenster = SimpleNamespace(
+        winfo_exists=lambda: offen,
+        winfo_viewable=lambda: True,
+        grab_set=lambda: gesperrt.append(1),
+    )
+    app = SimpleNamespace(_fragen=lambda *_a: "loeschen", _frage_fenster=None)
+    dialog = SimpleNamespace(app=app, fenster=fenster)
+    antwort = ui.ProfilDialog._fragen(dialog, "Titel", "Inhalt", [])
+    # Ging der Dialog während der Frage zu, zählt die Antwort nicht.
+    assert antwort == ("loeschen" if offen else None)
+    assert (app._frage_fenster is fenster) is offen and gesperrt == ([1] if offen else [])
+
+
+def test_unlesbarer_ordner_wird_im_dialog_gemeldet(ui, tmp_path, monkeypatch):
+    dialog, fragen, fehler, zu = _dialog_attrappe(ui, "mein-rechner", "loeschen")
+    dialog._loeschfehler = lambda f: ui.ProfilDialog._loeschfehler(dialog, f)
+
+    def verweigert(_ordner):
+        raise PermissionError("Zugriff verweigert")
+
+    monkeypatch.setattr(ui, "_profildateien", verweigert)
+    ui.ProfilDialog.loeschen(dialog)
+    assert fragen == [] and fehler == ["Nicht gelöscht: Zugriff verweigert"]
+    assert dialog.geloescht is False and zu == []
+
+
+def test_schon_verschwundene_datei_gilt_als_geloescht(ui, tmp_path, monkeypatch):
+    monkeypatch.setattr(ui, "profil_datei", lambda o, k: tmp_path / "schon-weg.json")
+    ui.profil_loeschen(tmp_path, "schon-weg")

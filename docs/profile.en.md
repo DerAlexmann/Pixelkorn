@@ -223,7 +223,9 @@ No profile file can hold derived colours (Amiga EHB, Shadow/Highlight on the Meg
 hold-and-modify; the copy then uses the base colours only, and the dialog points this out. “Edit …” changes a custom
 profile in its file. The dialog has one field each for name and source; names taken over
 unchanged keep their second language, separate German and English versions otherwise go in the
-file by hand. Deleting happens in Explorer: “Open folder” shows the profile folder.
+file by hand. “Delete profile …” in the dialog deletes a custom profile together with its file
+after a confirmation; “None – free choice” is selected afterwards. “Remove” below the list of
+modes, by contrast, removes only a mode, and a profile always keeps at least one.
 
 By hand, a custom profile is a JSON file in UTF-8, at most 256 KB:
 

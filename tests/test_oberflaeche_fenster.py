@@ -3137,6 +3137,31 @@ def test_bearbeiten_aendert_das_eigene_profil(app, ui, monkeypatch, tmp_path):
     assert app.profil_wahl.get() == "Neu (eigen)"
 
 
+def test_eigenes_profil_loeschen(app, ui, monkeypatch, nachfragen, tmp_path):
+    _dialog_bedienen(ui, monkeypatch, lambda d: (d.vars["name"].set("Weg"), d.speichern()))
+    app.profil_neu()
+    assert app.vars["profil"].get() == "weg"
+    gesehen = {}
+
+    def bedienen(dialog):
+        gesehen["knopf"] = dialog.loeschen_knopf.cget("text")
+        nachfragen["antwort"] = "loeschen"
+        dialog.loeschen()
+
+    _dialog_bedienen(ui, monkeypatch, bedienen)
+    app.profil_bearbeiten()
+    assert gesehen["knopf"] == "Profil löschen …"
+    assert nachfragen["fragen"][-1][0] == "Profil löschen?"
+    assert list((tmp_path / "profile").iterdir()) == []
+    assert app.vars["profil"].get() == "" and app.profil_wahl.get() == "Keins – freie Wahl"
+    # Ein neues Profil hat noch keine Datei und damit keinen Knopf zum Löschen.
+    dialog = ui.ProfilDialog(app, ui.ProfilEntwurf("de"), None)
+    try:
+        assert dialog.loeschen_knopf is None
+    finally:
+        dialog.fenster.destroy()
+
+
 def test_dialog_fragt_vor_dem_verwerfen_und_zeigt_schreibfehler(app, ui, monkeypatch, nachfragen):
     dialog = ui.ProfilDialog(app, ui.ProfilEntwurf("de"), None)
     dialog.abbrechen()  # unverändert: ohne Frage zu
