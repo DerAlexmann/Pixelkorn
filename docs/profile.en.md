@@ -15,8 +15,8 @@ if it had been made on that system.
 | `atari-st` | Atari ST | 320 × 200 with 16, 640 × 200 with 4 of 512 colours |
 | `atari-st-mono` | Atari ST (SM124) | 640 × 400 black/white |
 | `atari-ste` | Atari STE | 320 × 200 with 16, 640 × 200 with 4 of 4096 colours |
-| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) and 320 × 200 (NTSC) with 32, 640 × 256 and 640 × 200 with 16 of 4096; lowres also as EHB with 32 + 32 half-bright |
-| `amiga-aga` | Amiga AGA | the same resolutions and SuperHires 1280 × 256 and 1280 × 200, each with 256 of 16.7 million colours |
+| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) and 320 × 200 (NTSC) with 32, 640 × 256 and 640 × 200 with 16 of 4096; lowres also as EHB with 32 + 32 half-bright and as HAM6 with 16 base colours |
+| `amiga-aga` | Amiga AGA | the same resolutions and SuperHires 1280 × 256 and 1280 × 200, each with 256 of 16.7 million colours; all also as HAM8 with 64 base colours |
 | `cpc` | Amstrad CPC | mode 0 160 × 200 with 16, mode 1 320 × 200 with 4, mode 2 640 × 200 with 2 of 27 colours |
 | `bbc` | BBC Micro | mode 0 640 × 256 with 2, mode 1 320 × 256 with 4, mode 2 160 × 256 with 8 colours |
 | `pc-98` | NEC PC-98 | 640 × 400 with 16 of 4096 colours |
@@ -174,6 +174,33 @@ colour limits per cell. The outline colour becomes the shared colour; if there i
 takes one slot in every subpalette. Equal colours in several subpalettes count separately, so
 the result can have fewer distinct colours than the mode states.
 
+## Hold-and-modify (Amiga HAM)
+
+In HAM mode every pixel either takes one of a few base colours or takes over the colour of
+the pixel to its left and changes exactly one channel (red, green or blue). This puts many
+colours on screen at once, but hard colour changes need a base colour or up to three pixels –
+the typical colour fringes.
+
+| Mode | Base colours | Change | Resolutions | Source |
+|---|---|---|---|---|
+| HAM6 (OCS/ECS) | 16 of 4096 | sets one 4-bit channel | lowres only | Amiga Hardware Reference Manual, table 3-19 |
+| HAM8 (AGA) | 64 of 16.7 million | sets the upper 6 bits of a channel, the lower 2 stay | all | Lisa specification (Commodore 391227-01) |
+
+Pixelkorn chooses the base colours by k-means over the whole image and then walks every line
+from left to right: for each pixel it takes the nearest colour it can reach – a base colour
+or the colour to the left with one channel changed, for which it tries the value nearest the
+template and its two neighbours. Every line starts with base colour 0 (the darkest), as the
+hardware does with COLOR00. Transparent pixels hold the colour to their left.
+
+Floyd-Steinberg and Atkinson spread the error as usual. Bayer shifts the template by
+fractions of a change step before choosing (17 brightness values for HAM6, 4 for HAM8).
+After removing single pixels and after the outline, Pixelkorn applies the rule again; pixels
+that already follow it stay unchanged. The outline colour takes one of the base colours.
+
+“Save palette” and the contrast check use the base colours; the image itself can have
+thousands of colours, and an indexed PNG then cannot hold them all. Pixelkorn does not model
+the control bits and bitplanes: it saves the image as it appears on screen.
+
 ## Custom profiles
 
 The easiest way to create a custom profile is in the interface: “New profile …” in the
@@ -190,8 +217,8 @@ fields says what is missing. The saved profile appears in the list at once and i
 restart is needed. Cancel or Esc asks before changes are lost.
 
 If a profile is selected when creating one, it serves as the template, built-in ones included.
-No profile file can hold derived colours (Amiga EHB, Shadow/Highlight on the Mega Drive); the
-copy then uses the base colours only, and the dialog points this out. “Edit …” changes a custom
+No profile file can hold derived colours (Amiga EHB, Shadow/Highlight on the Mega Drive) or
+hold-and-modify; the copy then uses the base colours only, and the dialog points this out. “Edit …” changes a custom
 profile in its file. The dialog has one field each for name and source; names taken over
 unchanged keep their second language, separate German and English versions otherwise go in the
 file by hand. Deleting happens in Explorer: “Open folder” shows the profile folder.

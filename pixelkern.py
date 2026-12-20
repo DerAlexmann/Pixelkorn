@@ -1222,6 +1222,227 @@ def kacheln_pruefen(
 
 
 # ---------------------------------------------------------------------------
+# Schritt 5d: Hold-and-Modify (Amiga HAM6, HAM8)
+#
+# Jeder Pixel nimmt eine von wenigen Grundfarben oder übernimmt die Farbe links von
+# ihm und ändert genau einen Kanal (Amiga Hardware Reference Manual, Tabelle 3-19;
+# für HAM8 die Lisa-Spezifikation: 6 Bitplanes Farbe, 2 Steuerung, die Änderung setzt
+# die oberen 6 Bit eines Kanals). Jede Zeile beginnt mit Grundfarbe 0 (COLOR00). Der
+# Löser geht jede Zeile von links nach rechts und nimmt je Pixel die nächste
+# erreichbare Farbe; alle Zeilen rechnet er gemeinsam. Für eine Änderung probiert er
+# je Kanal den Wert nächst dem Ziel und seine beiden Nachbarn.
+# ---------------------------------------------------------------------------
+
+HAM_ARTEN = (6, 8)
+_HAM_NACHBARN = np.array([-1, 0, 1])
+
+
+def ham_daten_bits(ham: int) -> int:
+    """Bits je Änderung: zwei Bitplanes steuern, die übrigen tragen den neuen Wert."""
+    return ham - 2
+
+
+def ham_beschreibung(ham: int, grundfarben: int, sprache: str = "de") -> str:
+    if sprache == "de":
+        return (
+            f"Hold-and-Modify (HAM{ham}): {grundfarben} Grundfarben, sonst die Farbe links "
+            "mit einem geänderten Kanal"
+        )
+    return (
+        f"hold-and-modify (HAM{ham}): {grundfarben} base colours, otherwise the colour to "
+        "the left with one channel changed"
+    )
+
+
+def ham_pruefen_regel(ham: int, bits: int, grundfarben: int) -> None:
+    """Prüft HAM-Art, Kanaltiefe und Zahl der Grundfarben; meldet ``PixelkornFehler``."""
+    if type(ham) is not int or ham not in HAM_ARTEN:
+        raise PixelkornFehler(
+            "Hold-and-Modify gibt es mit 6 oder 8 Bitplanes.",
+            "Hold-and-modify exists with 6 or 8 bitplanes.",
+        )
+    daten = ham_daten_bits(ham)
+    if not daten <= bits <= 8:
+        raise PixelkornFehler(
+            f"HAM{ham} braucht {daten} bis 8 Bit je Kanal.",
+            f"HAM{ham} needs {daten} to 8 bits per channel.",
+        )
+    if not 1 <= grundfarben <= 1 << daten:
+        raise PixelkornFehler(
+            f"HAM{ham} hat 1 bis {1 << daten} Grundfarben.",
+            f"HAM{ham} has 1 to {1 << daten} base colours.",
+        )
+
+
+def _auf_stufen(farben: np.ndarray, bits: int) -> np.ndarray:
+    """Farben (… × 3, uint8) als Stufen 0 … 2^bits − 1; sie müssen genau darauf liegen."""
+    hoechste = (1 << bits) - 1
+    stufen = np.rint(farben.astype(np.float64) * hoechste / 255).astype(np.int64)
+    if not (_stufen(bits)[stufen] == farben).all():
+        raise PixelkornFehler(
+            f"Die Farben liegen nicht auf {bits} Bit je Kanal.",
+            f"The colours are not on {bits} bits per channel.",
+        )
+    return stufen
+
+
+def _ham_kandidaten(zustand: np.ndarray, ziel: np.ndarray, bits: int, daten: int) -> np.ndarray:
+    """Je Zeile der Zustand mit einem geänderten Kanal: je Kanal der Wert nächst dem Ziel
+    und seine Nachbarn, Form Z × 9 × 3 (Stufen). ``ziel`` sind Stufen als Kommazahlen.
+    Die unteren ``bits − daten`` Bit eines Kanals bleiben bei einer Änderung stehen."""
+    unten = bits - daten
+    rest = zustand & ((1 << unten) - 1)
+    wert = np.rint((ziel - rest) / (1 << unten)).astype(np.int64)
+    werte = np.clip(wert[:, :, None] + _HAM_NACHBARN, 0, (1 << daten) - 1)
+    neu = rest[:, :, None] + (werte << unten)
+    kand = np.repeat(zustand[:, None, None, :], 3, axis=1).repeat(3, axis=2)
+    for k in range(3):
+        kand[:, k, :, k] = neu[:, k, :]
+    return kand.reshape(len(zustand), 9, 3)
+
+
+def _ham_lauf(
+    lab: np.ndarray,
+    sichtbar: np.ndarray,
+    grund: np.ndarray,
+    bits: int,
+    daten: int,
+    kern: tuple[tuple[int, int, float], ...] | None = None,
+    staerke: float = 1.0,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Die HAM-Wahl für ein Bild (``lab`` H·W × 3, Ziel in OKLab).
+
+    Liefert die Stufen je Pixel (H × W × 3), die Nummer der Grundfarbe je Pixel (−1 bei
+    einer Änderung oder einem durchsichtigen Pixel) und die Summe der quadrierten
+    Abstände. Ohne ``kern`` läuft der Löser Spalte für Spalte über alle Zeilen; mit
+    Fehlerverteilung Front für Front wie ``_fehler_verteilen`` – ein Pixel hängt nur von
+    seinem linken Nachbarn ab, und der liegt eine Front früher. Durchsichtige Pixel
+    halten die Farbe links von ihnen und geben keinen Fehler weiter.
+    """
+    h, w = sichtbar.shape
+    stufen = _stufen(bits)
+    hoechste = (1 << bits) - 1
+    grund_lab = srgb_zu_oklab(stufen[grund])
+    flach = lab.reshape(-1, 3).copy()
+    if kern is not None:
+        ecken = srgb_zu_oklab(stufen_farben((0, 255)))
+        unten = np.minimum(flach, ecken.min(0))
+        oben = np.maximum(flach, ecken.max(0))
+    ergebnis = np.zeros((h * w, 3), np.int64)
+    basis = np.full(h * w, -1, np.int64)
+    zustand = np.repeat(grund[:1], h, axis=0)
+    sichtbar_flach = sichtbar.ravel()
+    ys, xs = np.divmod(np.arange(h * w), w)
+    front = xs + (2 * ys if kern is not None else 0)
+    ordnung = np.argsort(front, kind="stable")
+    grenzen = np.searchsorted(front[ordnung], np.arange(front.max() + 2))
+    summe = 0.0
+    for t in range(front.max() + 1):
+        teil = ordnung[grenzen[t] : grenzen[t + 1]]
+        ergebnis[teil] = zustand[ys[teil]]
+        teil = teil[sichtbar_flach[teil]]
+        if not len(teil):
+            continue
+        y = ys[teil]
+        ziel = flach[teil]
+        if kern is not None:
+            ziel = np.clip(ziel, unten[teil], oben[teil])
+        ziel_stufen = oklab_zu_srgb(ziel).astype(np.float64) * hoechste / 255
+        kand = _ham_kandidaten(zustand[y], ziel_stufen, bits, daten)
+        kand_lab = srgb_zu_oklab(stufen[kand])
+        ab_aendern = ((kand_lab - ziel[:, None, :]) ** 2).sum(-1)
+        ab_grund = _abstand2(ziel, grund_lab)
+        zeilen = np.arange(len(teil))
+        j_aendern = ab_aendern.argmin(1)
+        j_grund = ab_grund.argmin(1)
+        nimm_grund = ab_grund[zeilen, j_grund] <= ab_aendern[zeilen, j_aendern]
+        neu = np.where(nimm_grund[:, None], grund[j_grund], kand[zeilen, j_aendern])
+        neu_lab = np.where(nimm_grund[:, None], grund_lab[j_grund], kand_lab[zeilen, j_aendern])
+        zustand[y] = neu
+        ergebnis[teil] = neu
+        basis[teil] = np.where(nimm_grund, j_grund, -1)
+        abweichung = ziel - neu_lab
+        summe += float((abweichung**2).sum())
+        if kern is None:
+            continue
+        fehler = abweichung * staerke
+        x = xs[teil]
+        for dy, dx, gewicht in kern:
+            ny, nx = y + dy, x + dx
+            ok = (ny < h) & (nx >= 0) & (nx < w)
+            flach[ny[ok] * w + nx[ok]] += fehler[ok] * gewicht
+    return ergebnis.reshape(h, w, 3), basis.reshape(h, w), summe
+
+
+def ham_anwenden(
+    bild: np.ndarray,
+    grund: np.ndarray,
+    ham: int,
+    bits: int,
+    verfahren: str = "aus",
+    staerke: float = 1.0,
+) -> np.ndarray:
+    """Das Bild nach der HAM-Regel mit den Grundfarben ``grund``; Deckkraft bleibt.
+
+    ``bits`` ist die Tiefe je Kanal (HAM6: 4, HAM8: 8); die Grundfarben müssen darauf
+    liegen, die erste beginnt jede Zeile. Bayer verschiebt das Ziel vor der Wahl um
+    Bruchteile einer Änderungsstufe; Floyd-Steinberg und Atkinson verteilen den Fehler
+    der gewählten Farben. Farben, die die Regel schon erreicht, bleiben ohne Dithering
+    unverändert – so stellt ein zweiter Durchgang nach Filtern die Regel wieder her.
+    """
+    _pruefe_bild(bild)
+    _pruefe_palette(grund)
+    _verfahren_pruefen(verfahren, staerke)
+    ham_pruefen_regel(ham, bits, len(grund))
+    daten = ham_daten_bits(ham)
+    form = bild.shape[:2]
+    rgb = bild[..., :3]
+    kern = None
+    if verfahren.startswith("bayer"):
+        schritt = 255 / ((1 << bits) - 1) * (1 << (bits - daten))
+        versatz = (_bayer_schwelle(form, int(verfahren[5:]), staerke) - 0.5) * schritt
+        rgb = np.clip(np.rint(rgb + versatz[..., None]), 0, 255).astype(np.uint8)
+    elif verfahren != "aus":
+        _fronten_pruefen(form, verfahren)
+        kern = _FEHLERKERNE[verfahren]
+    farben, inverse = _rgb_eindeutig(rgb)
+    lab = srgb_zu_oklab(farben)[inverse]
+    grund_stufen = _auf_stufen(grund, bits)
+    zustand, _, _ = _ham_lauf(lab, bild[..., 3] > 0, grund_stufen, bits, daten, kern, staerke)
+    return np.concatenate([_stufen(bits)[zustand], bild[..., 3:4]], axis=-1)
+
+
+def ham_verstoss(
+    bild: np.ndarray, grund: np.ndarray, ham: int, bits: int
+) -> tuple[int, int] | None:
+    """Erste Stelle (y, x), deren Farbe die HAM-Regel mit diesen Grundfarben nicht
+    erreicht; ``None``, wenn das ganze Bild sie einhält. Durchsichtige Pixel zählen mit,
+    denn die Hardware zeigt auch sie."""
+    _pruefe_bild(bild)
+    _pruefe_palette(grund)
+    ham_pruefen_regel(ham, bits, len(grund))
+    unten = bits - ham_daten_bits(ham)
+    hoechste = (1 << bits) - 1
+    rgb = bild[..., :3]
+    stufen = np.rint(rgb.astype(np.float64) * hoechste / 255).astype(np.int64)
+    abseits = (_stufen(bits)[stufen] != rgb).any(-1)
+    grund_stufen = _auf_stufen(grund, bits)
+    schluessel = (grund_stufen[:, 0] << 16) | (grund_stufen[:, 1] << 8) | grund_stufen[:, 2]
+    zustand = np.repeat(grund_stufen[:1], bild.shape[0], axis=0)
+    for x in range(bild.shape[1]):
+        p = stufen[:, x]
+        ist_grund = np.isin((p[:, 0] << 16) | (p[:, 1] << 8) | p[:, 2], schluessel)
+        anders = p != zustand
+        rest_gleich = ((p ^ zustand) & ((1 << unten) - 1)) == 0
+        geaendert = (anders.sum(1) <= 1) & (rest_gleich | ~anders).all(1)
+        falsch = abseits[:, x] | ~(ist_grund | geaendert)
+        if falsch.any():
+            return int(np.argmax(falsch)), x
+        zustand = p
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Schritt 2b: Rastererkennung für Pseudo-Pixel-Bilder
 #
 # Nachbau des Verfahrens aus spritefusion-pixel-snapper (MIT, Copyright (c) 2025
@@ -1977,6 +2198,8 @@ class Modus:
     eingebaute Profile; die gewählten Farben bleiben ``gleichzeitig``.
     ``zellen``: Farbgrenze je Zelle (nur mit ``palette``).
     ``kacheln``: Unterpaletten je Kachel (nur mit ``farbraum`` oder ``bits``).
+    ``ham``: Hold-and-Modify mit 6 oder 8 Bitplanes (nur mit ``bits``, gleiche Tiefe je
+    Kanal); ``gleichzeitig`` zählt dann die Grundfarben. Nur für eingebaute Profile.
     """
 
     name: str
@@ -1991,6 +2214,7 @@ class Modus:
     ableitungen: tuple[np.ndarray, ...] = ()
     zellen: Zellen | None = None
     kacheln: Kacheln | None = None
+    ham: int = 0
 
     def __post_init__(self) -> None:
         def fehler(de: str, en: str) -> PixelkornFehler:
@@ -2031,6 +2255,10 @@ class Modus:
                     "Kachelregeln gelten nur mit farbraum oder bits.",
                     "tile rules only apply with farbraum or bits.",
                 )
+            if self.ham:
+                raise fehler(
+                    "Hold-and-Modify gilt nur mit bits.", "hold-and-modify only applies with bits."
+                )
             return
         if self.zellen is not None:
             raise fehler(
@@ -2066,6 +2294,9 @@ class Modus:
                     "Eine Ableitung braucht eine Tabelle mit 256 Werten (uint8).",
                     "a derivation needs a table of 256 values (uint8).",
                 )
+        if self.ham:
+            self._ham_pruefen(fehler)
+            return
         if self.farbzahl > MAX_PALETTENFARBEN:
             raise fehler(
                 f"Mit Ableitungen wären es {self.farbzahl} Farben, höchstens "
@@ -2081,14 +2312,41 @@ class Modus:
             except PixelkornFehler as grund:
                 raise fehler(str(grund), grund.englisch) from grund
 
+    def _ham_pruefen(self, fehler: Callable[[str, str], PixelkornFehler]) -> None:
+        if self.bits is None or len(set(self.bits)) != 1:
+            raise fehler(
+                "Hold-and-Modify braucht bits mit gleicher Tiefe je Kanal.",
+                "hold-and-modify needs bits with the same depth per channel.",
+            )
+        if self.ableitungen or self.kacheln is not None:
+            raise fehler(
+                "Hold-and-Modify verträgt keine Ableitungen und keine Kachelregel.",
+                "hold-and-modify allows no derivations and no tile rule.",
+            )
+        try:
+            ham_pruefen_regel(self.ham, self.bits[0], self.gleichzeitig)
+        except PixelkornFehler as grund:
+            raise fehler(str(grund), grund.englisch) from grund
+
     def anzeigename(self, sprache: str = "de") -> str:
         return self.name if sprache == "de" else self.name_en
+
+    def regel(self, sprache: str = "de") -> str | None:
+        """Die Farbregel des Modus in Worten (Zellen, Kacheln, HAM) oder ``None``."""
+        objekt = self.zellen or self.kacheln
+        if objekt is not None:
+            return objekt.beschreibung(sprache)
+        if self.ham:
+            return ham_beschreibung(self.ham, self.gleichzeitig, sprache)
+        return None
 
     @property
     def farbzahl(self) -> int:
         """Wie viele Farben gleichzeitig auf dem Bildschirm stehen können."""
         if self.palette is not None:
             return len(self.palette)
+        if self.ham:
+            return self.raumgroesse
         return min(self.gleichzeitig, self.raumgroesse) * (1 + len(self.ableitungen))
 
     @property
@@ -2442,6 +2700,23 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
         )
         for b, h in ((320, 256), (320, 200))
     )
+
+    def ham_modi(ham, bits, aufloesungen):
+        grund = 1 << ham_daten_bits(ham)
+        return tuple(
+            Modus(
+                f"{b} × {h}, HAM{ham}, {grund} Grundfarben",
+                f"{b} × {h}, HAM{ham}, {grund} base colours",
+                b,
+                h,
+                pixelform_4_3(b, h),
+                bits=(bits,) * 3,
+                gleichzeitig=grund,
+                ham=ham,
+            )
+            for b, h in aufloesungen
+        )
+
     md_raum = stufen_farben(MEGA_DRIVE_STUFEN)
     schatten_licht = (
         _stufentabelle(MEGA_DRIVE_STUFEN, MEGA_DRIVE_SCHATTEN),
@@ -2548,13 +2823,17 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "Amiga OCS/ECS",
             (4, 4, 4),
             ((320, 256, 32), (320, 200, 32), (640, 256, 16), (640, 200, 16)),
-            stufen_de.format(4) + " 256 Zeilen PAL, 200 Zeilen NTSC. Extra Half-Brite "
-            "(Amiga Hardware Reference Manual): 32 freie Farben und dieselben mit halber "
-            "Helligkeit, je Kanal abgerundet; nur in Lowres.",
-            stufen_en.format(4) + " 256 lines PAL, 200 lines NTSC. Extra Half-Brite (Amiga "
-            "Hardware Reference Manual): 32 free colours and the same at half brightness, "
-            "rounded down per channel; lowres only.",
-            extra=ehb,
+            stufen_de.format(4) + " 256 Zeilen PAL, 200 Zeilen NTSC. Amiga Hardware "
+            "Reference Manual: Extra Half-Brite mit 32 freien Farben und denselben mit halber "
+            "Helligkeit, je Kanal abgerundet; HAM6 mit 16 Grundfarben, sonst ändert ein Pixel "
+            "einen Kanal der Farbe links von ihm. Beides nur in Lowres; jede HAM-Zeile "
+            "beginnt mit Farbe 0.",
+            stufen_en.format(4) + " 256 lines PAL, 200 lines NTSC. Amiga Hardware Reference "
+            "Manual: Extra Half-Brite with 32 free colours and the same at half brightness, "
+            "rounded down per channel; HAM6 with 16 base colours, otherwise a pixel changes "
+            "one channel of the colour to its left. Both lowres only; every HAM line starts "
+            "with colour 0.",
+            extra=ehb + ham_modi(6, 4, ((320, 256), (320, 200))),
         ),
         bits_profil(
             "amiga-aga",
@@ -2563,10 +2842,15 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             tuple((b, h, 256) for b in (320, 640, 1280) for h in (256, 200)),
             stufen_de.format(8) + " 256 Zeilen PAL, 200 Zeilen NTSC. Commodore Lisa Display "
             "Controller Specification (391227-01): 256 Farbregister mit 8 Bit je Kanal, 256 "
-            "Farben in allen Auflösungen, SuperHires 1280 Pixel breit.",
+            "Farben in allen Auflösungen, SuperHires 1280 Pixel breit; HAM8 mit 6 Bitplanes "
+            "Farbe und 2 Steuerung in allen Auflösungen: 64 Grundfarben, eine Änderung setzt "
+            "die oberen 6 Bit eines Kanals.",
             stufen_en.format(8) + " 256 lines PAL, 200 lines NTSC. Commodore Lisa Display "
             "Controller Specification (391227-01): 256 colour registers with 8 bits per "
-            "channel, 256 colours in all resolutions, SuperHires 1280 pixels wide.",
+            "channel, 256 colours in all resolutions, SuperHires 1280 pixels wide; HAM8 with "
+            "6 bitplanes colour and 2 control in all resolutions: 64 base colours, a change "
+            "sets the upper 6 bits of a channel.",
+            extra=ham_modi(8, 8, tuple((b, h) for b in (320, 640, 1280) for h in (256, 200))),
         ),
         Profil(
             "cpc",
@@ -3148,14 +3432,16 @@ def _farben_als_daten(farben: np.ndarray) -> list[str]:
 def profil_als_daten(profil: Profil) -> dict:
     """JSON-Daten eines Profils im Format von ``profil_laden``.
 
-    Abgeleitete Farben (Amiga EHB, Shadow/Highlight) kennt das Dateiformat nicht; ein
-    Profil mit ihnen wird abgelehnt, statt still ohne sie gespeichert zu werden –
-    ``ohne_ableitungen`` liefert die Fassung ohne.
+    Abgeleitete Farben (Amiga EHB, Shadow/Highlight) und Hold-and-Modify kennt das
+    Dateiformat nicht; ein Profil mit ihnen wird abgelehnt, statt still ohne sie
+    gespeichert zu werden – ``ohne_ableitungen`` liefert die Fassung ohne.
     """
-    if any(m.ableitungen for m in profil.modi):
+    if hat_sonderregeln(profil):
         raise PixelkornFehler(
-            f"{profil.name} nutzt abgeleitete Farben, die eine Profildatei nicht fassen kann.",
-            f"{profil.name_en} uses derived colours that a profile file cannot hold.",
+            f"{profil.name} nutzt abgeleitete Farben oder Hold-and-Modify, die eine "
+            "Profildatei nicht fassen kann.",
+            f"{profil.name_en} uses derived colours or hold-and-modify that a profile file "
+            "cannot hold.",
         )
     modi = []
     for modus in profil.modi:
@@ -3209,8 +3495,14 @@ def kacheln_als_daten(kacheln: Kacheln) -> dict:
     return daten
 
 
+def hat_sonderregeln(profil: Profil) -> bool:
+    """Ob ein Modus Regeln nutzt, die nur eingebaute Profile haben (Ableitungen, HAM)."""
+    return any(m.ableitungen or m.ham for m in profil.modi)
+
+
 def ohne_ableitungen(profil: Profil) -> Profil:
-    """Dasselbe Profil ohne abgeleitete Farben, etwa als Vorlage für ein eigenes."""
+    """Dasselbe Profil ohne abgeleitete Farben und ohne Hold-and-Modify, etwa als
+    Vorlage für ein eigenes; ein HAM-Modus behält seine Grundfarben."""
     modi = tuple(
         Modus(
             m.name, m.name_en, m.breite, m.hoehe, m.pixelform, m.palette, m.farbraum, m.bits,
@@ -3313,6 +3605,7 @@ def modus_palette(bild: np.ndarray, modus: Modus, seed: int = 0, frei: int = 0) 
 
     Feste Paletten gelten ganz. Sonst wählt k-means die Farben in OKLab, die danach
     auf darstellbare Farben einrasten; ``frei`` hält Plätze frei (für den Umriss).
+    Bei HAM sind es die Grundfarben; die erste (die dunkelste) beginnt jede Zeile.
     """
     if modus.palette is not None:
         return modus.palette
@@ -3321,6 +3614,12 @@ def modus_palette(bild: np.ndarray, modus: Modus, seed: int = 0, frei: int = 0) 
         raise PixelkornFehler(
             f"Der Modus zeigt nur {modus.gleichzeitig} Farbe(n) – zu wenig für den Umriss.",
             f"The mode shows only {modus.gleichzeitig} colour(s) – too few for the outline.",
+        )
+    if modus.ham:
+        # Bei HAM sind es die Grundfarben; k-means über alle Pixel trifft auch die
+        # Stellen, an denen eine Änderung eines Kanals nicht reicht.
+        return _nach_helligkeit(
+            np.unique(farben_einrasten(kmeans_palette(bild, platz, seed), modus), axis=0)
         )
     if modus.raumgroesse <= min(platz, MAX_FARBRAUM):
         alle = modus.farbraum if modus.farbraum is not None else _alle_farben(modus.bits)
@@ -3766,8 +4065,11 @@ def verarbeiten(
     else:
         palette = kmeans_palette(klein, e.farben, e.seed)
     zellen = e.modus.zellen if e.modus is not None else None
+    ham = e.modus.ham if e.modus is not None else 0
     if zellen is not None:
         klein = zellen_anwenden(klein, palette, zellen, e.dithering, e.dither_staerke)
+    elif ham:
+        klein = ham_anwenden(klein, palette, ham, e.modus.bits[0], e.dithering, e.dither_staerke)
     elif kacheln is not None:
         erlaubt = kacheln_farben(gepolstert, palette, unterpaletten, kacheln)
         erlaubt = erlaubt[rand : rand + klein.shape[0], rand : rand + klein.shape[1]]
@@ -3789,6 +4091,9 @@ def verarbeiten(
         # Wie bei den Zellen: Jede Kachel bekommt wieder genau eine Unterpalette.
         erlaubt = kacheln_farben(klein, palette, unterpaletten, kacheln)
         klein = dithern(klein, palette, "aus", 1.0, erlaubt)
+    if ham and (e.einzelpixel or umrissfarbe is not None):
+        # Wie bei den Zellen: Pixel, die die Regel schon erreicht, bleiben stehen.
+        klein = ham_anwenden(klein, palette, ham, e.modus.bits[0])
     return klein, palette
 
 
@@ -3863,9 +4168,9 @@ class _ProfileZeigen(argparse.Action):
         for profil in EINGEBAUTE_PROFILE:
             print(f"{profil.kennung}  {profil.name}")
             for nummer, modus in enumerate(profil.modi, 1):
-                regel_objekt = modus.zellen or modus.kacheln
-                regel = f"  ({regel_objekt.beschreibung()})" if regel_objekt else ""
-                print(f"    {profil.kennung}:{nummer}  {modus.name}{regel}")
+                regel = modus.regel()
+                zusatz = f"  ({regel})" if regel else ""
+                print(f"    {profil.kennung}:{nummer}  {modus.name}{zusatz}")
         parser.exit()
 
 
@@ -3876,6 +4181,10 @@ def _kontrast_melden(palette: np.ndarray) -> None:
         print(f"    #{_hex6(a)} / #{_hex6(b)}  {wert:.2f}:1")
     if len(paare) > KONTRAST_LISTE:
         print(f"    … und {len(paare) - KONTRAST_LISTE} weitere")
+
+
+def _farben_im_bild(bild: np.ndarray) -> int:
+    return len(_sichtbare_farben(bild)[0])
 
 
 def _hex6(rgb: Sequence[int]) -> str:
@@ -4084,7 +4393,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         groesse = f"{ergebnis.shape[1]} x {ergebnis.shape[0]}"
         if args.auto:
             groesse += f", Raster ca. {vorlage.shape[1] / ergebnis.shape[1]:.1f} px"
-        if modus is not None:
+        if modus is not None and modus.ham:
+            groesse += f", {len(palette)} Grundfarben, {_farben_im_bild(ergebnis)} Farben im Bild"
+        elif modus is not None:
             groesse += f", {len(palette)} von {modus.farbzahl} Farben"
         print(f"{eingabe} -> {ziel} ({groesse})")
         if args.kontrast_pruefen:

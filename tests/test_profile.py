@@ -150,7 +150,12 @@ def test_eingebaute_profile_sind_gueltig_und_eindeutig():
     assert len(kennungen) == len(set(kennungen))
     for profil in pk.EINGEBAUTE_PROFILE:
         for modus in profil.modi:
-            assert 2 <= modus.farbzahl <= 256
+            if modus.ham:
+                # HAM zeigt jede Farbe des Raums; gewählt werden nur die Grundfarben.
+                assert modus.farbzahl == modus.raumgroesse
+                assert 2 <= modus.gleichzeitig <= 64
+            else:
+                assert 2 <= modus.farbzahl <= 256
             assert modus.name.strip() and modus.name_en.strip()
     cga = pk.profil_finden("cga:4")[1]
     assert cga.palette.tolist() == pk.rgbi_farben()[[0, 11, 13, 15]].tolist()
@@ -684,8 +689,10 @@ SOLL = {
     "atari-st-mono": [(640, 400, 2, 2)],
     "atari-ste": [(320, 200, 16, 4096), (640, 200, 4, 4096)],
     "amiga-ocs": [(320, 256, 32, 4096), (320, 200, 32, 4096), (640, 256, 16, 4096),
-                  (640, 200, 16, 4096), (320, 256, 64, 4096), (320, 200, 64, 4096)],
-    "amiga-aga": [(b, h, 256, 1 << 24) for b in (320, 640, 1280) for h in (256, 200)],
+                  (640, 200, 16, 4096), (320, 256, 64, 4096), (320, 200, 64, 4096),
+                  (320, 256, 4096, 4096), (320, 200, 4096, 4096)],
+    "amiga-aga": [(b, h, 256, 1 << 24) for b in (320, 640, 1280) for h in (256, 200)]
+                 + [(b, h, 1 << 24, 1 << 24) for b in (320, 640, 1280) for h in (256, 200)],
     "cpc": [(160, 200, 16, 27), (320, 200, 4, 27), (640, 200, 2, 27)],
     "bbc": [(640, 256, 2, 8), (320, 256, 4, 8), (160, 256, 8, 8)],
     "pc-98": [(640, 400, 16, 4096)],
@@ -731,7 +738,10 @@ def test_profiltabelle_stimmt_mit_der_doku():
 def test_modusnamen_nennen_die_echte_farbzahl():
     for profil in pk.EINGEBAUTE_PROFILE:
         for modus in profil.modi:
-            if modus.palette is None and modus.gleichzeitig < modus.raumgroesse:
+            if modus.ham:
+                assert f"HAM{modus.ham}, {modus.gleichzeitig} Grundfarben" in modus.name
+                assert f"HAM{modus.ham}, {modus.gleichzeitig} base colours" in modus.name_en
+            elif modus.palette is None and modus.gleichzeitig < modus.raumgroesse:
                 assert f"{modus.gleichzeitig} aus {modus.raumgroesse} Farben" in modus.name, (
                     modus.name
                 )
@@ -1313,7 +1323,7 @@ def test_cli_ehb_meldet_die_farbzahl_mit_ableitungen(vorlage, tmp_path, capsys):
 
 
 def _ohne(profil):
-    return pk.ohne_ableitungen(profil) if any(m.ableitungen for m in profil.modi) else profil
+    return pk.ohne_ableitungen(profil) if pk.hat_sonderregeln(profil) else profil
 
 
 @pytest.mark.parametrize("profil", pk.EINGEBAUTE_PROFILE, ids=lambda p: p.kennung)

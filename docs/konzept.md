@@ -223,6 +223,15 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   sind nicht nachgebildet. Oberfläche: Profilkarte nennt die Kachelregel, die Rasterlinien
   zeigen die Kachelgrenzen wie das Zellgitter, der Profil-Dialog hat bei Farbraum und Farbtiefe
   Felder für die Kachelregel und rechnet „Farben gleichzeitig“ daraus.
+- **Hold-and-Modify** (Etappe 7a): Regel `ham` (6 oder 8) für Modi mit `bits`, nur eingebaut.
+  HAM6 im OCS-Profil (Lowres, 16 Grundfarben, Amiga Hardware Reference Manual Tabelle 3-19),
+  HAM8 im AGA-Profil (alle Auflösungen, 64 Grundfarben, Änderung der oberen 6 Bit;
+  Lisa-Spezifikation). Grundfarben per k-means, dann je Zeile von links die nächste
+  erreichbare Farbe (Grundfarbe oder ein Kanal geändert, Wert nächst dem Ziel und Nachbarn),
+  alle Zeilen gemeinsam; Fehlerverteilung über Fronten, Bayer als Versatz um Bruchteile einer
+  Änderungsstufe, nach Filter und Umriss ein zweiter Durchgang. Zeilenanfang COLOR00 = Grundfarbe
+  0, aus dem Handbuch abgeleitet, nicht ausdrücklich belegt. Eine Nachbesserung der
+  Grundfarben über die gewählten Pixel brachte unter 1 % und entfiel.
 
 Testbilder: Porträt, Landschaft, Icon mit Transparenz, zwei bis drei
 Pixel-Look-Bilder aus Stable Diffusion.

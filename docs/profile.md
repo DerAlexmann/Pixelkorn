@@ -15,8 +15,8 @@ das Bild sieht dann aus, als wäre es auf dem System entstanden.
 | `atari-st` | Atari ST | 320 × 200 mit 16, 640 × 200 mit 4 aus 512 Farben |
 | `atari-st-mono` | Atari ST (SM124) | 640 × 400 Schwarz/Weiß |
 | `atari-ste` | Atari STE | 320 × 200 mit 16, 640 × 200 mit 4 aus 4096 Farben |
-| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) und 320 × 200 (NTSC) mit 32, 640 × 256 und 640 × 200 mit 16 aus 4096; Lowres auch als EHB mit 32 + 32 halbhellen |
-| `amiga-aga` | Amiga AGA | dieselben Auflösungen und SuperHires 1280 × 256 und 1280 × 200, je mit 256 aus 16,7 Millionen Farben |
+| `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) und 320 × 200 (NTSC) mit 32, 640 × 256 und 640 × 200 mit 16 aus 4096; Lowres auch als EHB mit 32 + 32 halbhellen und als HAM6 mit 16 Grundfarben |
+| `amiga-aga` | Amiga AGA | dieselben Auflösungen und SuperHires 1280 × 256 und 1280 × 200, je mit 256 aus 16,7 Millionen Farben; alle auch als HAM8 mit 64 Grundfarben |
 | `cpc` | Amstrad CPC | Modus 0 160 × 200 mit 16, Modus 1 320 × 200 mit 4, Modus 2 640 × 200 mit 2 aus 27 Farben |
 | `bbc` | BBC Micro | Mode 0 640 × 256 mit 2, Mode 1 320 × 256 mit 4, Mode 2 160 × 256 mit 8 Farben |
 | `pc-98` | NEC PC-98 | 640 × 400 mit 16 aus 4096 Farben |
@@ -179,6 +179,35 @@ den Farbgrenzen je Zelle. Die Umrissfarbe wird zur gemeinsamen Farbe; gibt es ke
 in jeder Unterpalette einen Platz. Gleiche Farben in mehreren Unterpaletten zählen einzeln:
 Das Ergebnis kann daher weniger verschiedene Farben haben, als der Modus nennt.
 
+## Hold-and-Modify (Amiga HAM)
+
+Im HAM-Modus nimmt jeder Pixel entweder eine von wenigen Grundfarben oder übernimmt die Farbe
+des Pixels links von ihm und ändert genau einen Kanal (Rot, Grün oder Blau). So stehen viele
+Farben auf einmal im Bild, aber harte Farbwechsel brauchen eine Grundfarbe oder bis zu drei
+Pixel – die typischen Farbsäume.
+
+| Modus | Grundfarben | Änderung | Auflösungen | Quelle |
+|---|---|---|---|---|
+| HAM6 (OCS/ECS) | 16 aus 4096 | setzt einen 4-Bit-Kanal | nur Lowres | Amiga Hardware Reference Manual, Tabelle 3-19 |
+| HAM8 (AGA) | 64 aus 16,7 Millionen | setzt die oberen 6 Bit eines Kanals, die unteren 2 bleiben | alle | Lisa-Spezifikation (Commodore 391227-01) |
+
+Pixelkorn wählt die Grundfarben per k-means über das ganze Bild und geht dann jede Zeile von
+links nach rechts: Je Pixel nimmt es die nächste Farbe, die es erreichen kann – eine Grundfarbe
+oder die Farbe links mit einem geänderten Kanal, für den es den Wert nächst der Vorlage und
+seine beiden Nachbarn probiert. Jede Zeile beginnt mit Grundfarbe 0 (der dunkelsten), wie
+die Hardware mit COLOR00. Durchsichtige Pixel halten die Farbe links von ihnen.
+
+Floyd-Steinberg und Atkinson verteilen den Fehler wie sonst auch. Bayer verschiebt die Vorlage
+vor der Wahl um Bruchteile einer Änderungsstufe (bei HAM6 17, bei HAM8 4 Helligkeitswerte).
+Nach dem Entfernen einzelner Pixel und nach dem Umriss wendet Pixelkorn die Regel erneut an;
+Pixel, die sie schon einhalten, bleiben dabei unverändert. Die Umrissfarbe belegt eine der
+Grundfarben.
+
+„Palette speichern“ und die Kontrastprüfung nutzen die Grundfarben, das Bild selbst kann
+tausende Farben haben; ein indiziertes PNG fasst dann nicht alle. Die Steuerbits und
+Bitebenen bildet Pixelkorn nicht nach: Es speichert das Bild, wie es auf dem Bildschirm
+erscheint.
+
 ## Eigene Profile
 
 Am einfachsten entsteht ein eigenes Profil in der Oberfläche: „Neues Profil …“ in der Karte
@@ -196,8 +225,8 @@ ist gewählt, ein Neustart ist nicht nötig. Abbrechen oder Esc fragt nach, bevo
 verloren gehen.
 
 Ist beim Anlegen ein Profil gewählt, dient es als Vorlage, auch ein eingebautes. Abgeleitete
-Farben (Amiga EHB, Shadow/Highlight beim Mega Drive) fasst keine Profildatei; die Kopie nutzt
-dann nur die Grundfarben, worauf der Dialog hinweist. „Bearbeiten …“ ändert ein eigenes Profil
+Farben (Amiga EHB, Shadow/Highlight beim Mega Drive) und Hold-and-Modify fasst keine
+Profildatei; die Kopie nutzt dann nur die Grundfarben, worauf der Dialog hinweist. „Bearbeiten …“ ändert ein eigenes Profil
 in seiner Datei. Der Dialog hat je ein Feld für Name und Herkunft; unverändert übernommene
 Namen behalten ihre zweite Sprache, getrennte Fassungen für Deutsch und Englisch gehen sonst
 nur von Hand in der Datei. Gelöscht wird im Explorer: „Ordner öffnen“ zeigt den Profilordner.
