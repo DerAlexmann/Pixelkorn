@@ -29,8 +29,8 @@
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
 - **System formats**: the result in the system's file format, such as IFF/ILBM with HAM for
-  the Amiga, PCX for CGA to VGA, Degas for the Atari ST and MacPaint (see
-  [docs/formate.en.md](docs/formate.en.md)).
+  the Amiga, PCX for CGA to VGA, Degas for the Atari ST and MacPaint; as a file type in the
+  save dialog or with `--format` (see [docs/formate.en.md](docs/formate.en.md)).
 - **CRT preview**: the result as on a tube screen with scanlines, phosphor mask and glow,
   optionally also saved as an image to show off.
 - **Presets and batches**: all slider values as a JSON file, many images at once, optionally

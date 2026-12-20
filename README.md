@@ -31,8 +31,8 @@
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
 - **Systemformate**: das Ergebnis im Dateiformat des Systems, etwa IFF/ILBM mit HAM für den
-  Amiga, PCX für CGA bis VGA, Degas für den Atari ST und MacPaint (siehe
-  [docs/formate.md](docs/formate.md)).
+  Amiga, PCX für CGA bis VGA, Degas für den Atari ST und MacPaint; als Dateityp im
+  Speicherdialog oder mit `--format` (siehe [docs/formate.md](docs/formate.md)).
 - **CRT-Vorschau**: das Ergebnis wie auf einem Röhrenbildschirm mit Scanlines, Leuchtmaske und
   Leuchten, auf Wunsch auch als Bild zum Vorzeigen gespeichert.
 - **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,

@@ -940,8 +940,26 @@ TEXTE: dict[str, tuple[str, str]] = {
         "under “Scale”, at least 3×; “Pixel shape of the system” applies here too.",
     ),
     "tipp_bild_speichern": (
-        "Das Ergebnis als PNG speichern (Strg+S). Die Vorlage wird nie überschrieben.",
-        "Save the result as PNG (Ctrl+S). The source is never overwritten.",
+        "Das Ergebnis als PNG speichern (Strg+S), mit passendem Systemprofil auch im "
+        "Dateiformat des Systems (Dateityp im Dialog). Die Vorlage wird nie überschrieben.",
+        "Save the result as PNG (Ctrl+S), with a matching system profile also in the "
+        "system's file format (file type in the dialog). The source is never overwritten.",
+    ),
+    "format_ersetzen_titel": ("Datei ersetzen", "Replace file"),
+    "format_ersetzen": (
+        "„{name}“ gibt es schon. Ersetzen?",
+        "“{name}” already exists. Replace it?",
+    ),
+    "format_antwort_ersetzen": ("Ersetzen", "Replace"),
+    "hinweis_als_png": (
+        "Als PNG gespeichert (Endung „{endung}“).",
+        "Saved as PNG (extension “{endung}”).",
+    ),
+    "hinweis_format_eins_zu_eins": (
+        "Das Systemformat speichert 1 : 1 mit den Farbnummern des Systems; "
+        "„Skalieren“, „Indiziert“ und „Wie auf dem Bildschirm“ gelten dafür nicht.",
+        "The system format saves at 1 : 1 with the system's colour numbers; "
+        "“Scale”, “Indexed” and “As on screen” do not apply to it.",
     ),
     "tipp_palette_speichern": (
         "Die Farben des Ergebnisses als Palettendatei speichern, etwa für ein "
@@ -1977,6 +1995,21 @@ def einstellungen_aus(
         raise
 
 
+def speicherformat(
+    pfad: Path, typ: str, formate: Sequence[pk.Systemformat], sprache: str
+) -> pk.Systemformat | None:
+    """Das Systemformat zu Endung oder gewähltem Dateityp; ``None`` heißt PNG.
+
+    Die Endung geht vor; ohne bekannte Endung zählt der Dateityp im Dialog."""
+    endung = pfad.suffix.lower()
+    if endung == ".png":
+        return None
+    for f in formate:
+        if endung == f.endung:
+            return f
+    return next((f for f in formate if f.anzeigename(sprache) == typ), None)
+
+
 def geometrie_pruefen(geometrie: object, bildschirm: tuple[int, int, int, int]) -> str | None:
     """Gespeicherte Fenstergeometrie an den Bildschirm anpassen.
 
@@ -2051,6 +2084,8 @@ class Ergebnis:
     ham: int = 0
     # Einstellungen, die nichts bewirkt haben, als (deutsch, englisch).
     hinweise: tuple[tuple[str, str], ...] = ()
+    # Der Modus, mit dem gerechnet wurde (für die Systemformate beim Speichern).
+    modus: pk.Modus | None = None
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -2077,7 +2112,16 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
     haeufigkeit = tuple(farb_haeufigkeit(bild))
     ham = e.modus.ham if e.modus is not None else 0
     return Ergebnis(
-        bild, palette, erkannt, raster, haeufigkeit, pixelform, zellen, ham, tuple(hinweise)
+        bild,
+        palette,
+        erkannt,
+        raster,
+        haeufigkeit,
+        pixelform,
+        zellen,
+        ham,
+        tuple(hinweise),
+        e.modus,
     )
 
 
@@ -5668,11 +5712,11 @@ class App:
                 return  # veraltet: Inzwischen wurde etwas geändert
             self._ergebnis_uebernehmen(ok, inhalt)
         elif art == "gespeichert":
-            _art, pfad, stand, vorlage = ereignis
+            _art, pfad, stand, vorlage, hinweise = ereignis
             # Kam inzwischen ein neues Bild, gilt das Speichern nicht für dessen Stand.
             if stand is not None and vorlage is self.vorlage:
                 self._gespeichert = stand
-            self._status_setzen("fertig", self.t("status_gespeichert", pfad=pfad))
+            self._gespeichert_melden(pfad, hinweise)
         elif art == "fehler":
             self.fehler_zeigen(ereignis[1])
 
@@ -6553,14 +6597,19 @@ class App:
 
     # ------------------------------------------------------------- Speichern
     def _speichern_im_hintergrund(
-        self, arbeit: Callable[[], Path], stand: Stand | None = None
+        self,
+        arbeit: Callable[[], Path],
+        stand: Stand | None = None,
+        hinweise: list[tuple[str, str]] | None = None,
     ) -> None:
-        """``stand``: die Einstellungen des gespeicherten Bildes (None bei der Palette)."""
+        """``stand``: die Einstellungen des gespeicherten Bildes (None bei der Palette).
+        ``hinweise`` füllt ``arbeit``; sie erscheinen nach dem Speichern im Status."""
         vorlage = self.vorlage
 
         def ziel():
             try:
-                self._ereignisse.put(("gespeichert", arbeit(), stand, vorlage))
+                pfad = arbeit()
+                self._ereignisse.put(("gespeichert", pfad, stand, vorlage, tuple(hinweise or ())))
             except Exception as fehler:  # noqa: BLE001 – fehler_zeigen protokolliert Unerwartetes
                 self._ereignisse.put(("fehler", fehler))
 
@@ -6568,6 +6617,16 @@ class App:
         faden = threading.Thread(target=ziel, daemon=True)
         self._speicherfaeden = [t for t in self._speicherfaeden if t.is_alive()] + [faden]
         faden.start()
+
+    def _gespeichert_melden(self, pfad: Path, hinweise: Sequence[tuple[str, str]]) -> None:
+        inhalt = self.t("status_gespeichert", pfad=pfad)
+        for deutsch, englisch in hinweise:
+            inhalt += " · " + (deutsch if self.sprache == "de" else englisch)
+        self._status_setzen("hinweis" if hinweise else "fertig", inhalt)
+
+    def _systemformate(self) -> tuple[pk.Systemformat, ...]:
+        modus = self.ergebnis.modus if self.ergebnis is not None else None
+        return pk.systemformate(pk.profil_zum_modus(modus), modus)
 
     def _vorschlag(self, endung: str) -> Path:
         ordner = Path(self.config.get("ordner") or Path.home())
@@ -6590,29 +6649,67 @@ class App:
         except pk.PixelkornFehler as fehler:
             self.fehler_zeigen(fehler)
             return False
+        # Vor dem Dialog: Ein Ergebnis, das währenddessen eintrifft, passt nicht zu den Formaten.
+        ergebnis = self.ergebnis
+        stand = self._ergebnis_stand
+        formate = self._systemformate()
         vorschlag = self._vorschlag(".png")
+        typ = tk.StringVar(self.root, "PNG")
         pfad = filedialog.asksaveasfilename(
             parent=self.root,
             initialdir=str(vorschlag.parent),
             initialfile=vorschlag.name,
             defaultextension=".png",
-            filetypes=[("PNG", "*.png")],
+            filetypes=[("PNG", "*.png")]
+            + [(f.anzeigename(self.sprache), f"*{f.endung}") for f in formate],
+            typevariable=typ,
         )
         if not pfad:
             return False
-        bild = self.ergebnis.bild
+        pfad = Path(pfad)
+        systemformat = speicherformat(pfad, typ.get(), formate, self.sprache)
+        if systemformat is not None and pfad.suffix.lower() != systemformat.endung:
+            # Die Endung kam erst hier dazu; die Rückfrage des Dialogs galt dem Namen ohne sie.
+            pfad = pfad.with_name(pfad.name + systemformat.endung)
+            if (
+                pfad.exists()
+                and self._fragen(
+                    self.t("format_ersetzen_titel"),
+                    self.t("format_ersetzen", name=pfad.name),
+                    [("ersetzen", "format_antwort_ersetzen")],
+                )
+                != "ersetzen"
+            ):
+                return False
+        bild = ergebnis.bild
         indiziert = bool(self.vars["indiziert"].get())
-        stand = self._ergebnis_stand
         faktoren = (faktor, faktor)
-        if self.vars["bildschirm"].get() and self.ergebnis.pixelform is not None:
-            faktoren = pk.bildschirm_faktoren(self.ergebnis.pixelform, faktor)
+        if self.vars["bildschirm"].get() and ergebnis.pixelform is not None:
+            faktoren = pk.bildschirm_faktoren(ergebnis.pixelform, faktor)
+        hinweise: list[tuple[str, str]] = []
+        if systemformat is not None and (faktoren != (1, 1) or indiziert):
+            hinweise.append(TEXTE["hinweis_format_eins_zu_eins"])
+        gewaehlt = any(typ.get() == f.anzeigename(self.sprache) for f in formate)
+        if systemformat is None and (pfad.suffix.lower() != ".png" or gewaehlt):
+            endung = pfad.suffix or "–"
+            hinweise.append(
+                (
+                    text("de", "hinweis_als_png", endung=endung),
+                    text("en", "hinweis_als_png", endung=endung),
+                )
+            )
 
         def arbeit() -> Path:
-            pk.png_speichern(pk.vergroessern(bild, *faktoren), pfad, indiziert)
-            return Path(pfad)
+            if systemformat is not None:
+                pk.systemformat_speichern(
+                    systemformat.kennung, bild, ergebnis.palette, ergebnis.modus, pfad, hinweise
+                )
+            else:
+                pk.png_speichern(pk.vergroessern(bild, *faktoren), pfad, indiziert)
+            return pfad
 
         if not warten:
-            self._speichern_im_hintergrund(arbeit, stand)
+            self._speichern_im_hintergrund(arbeit, stand, hinweise)
             return True
         try:
             ziel = arbeit()
@@ -6620,7 +6717,7 @@ class App:
             self.fehler_zeigen(fehler)
             return False
         self._gespeichert = stand
-        self._status_setzen("fertig", self.t("status_gespeichert", pfad=ziel))
+        self._gespeichert_melden(ziel, hinweise)
         return True
 
     def crt_bild_speichern(self) -> None:

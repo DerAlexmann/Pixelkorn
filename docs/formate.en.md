@@ -21,6 +21,13 @@ hardware.
 
 Without a profile and with your own profiles there is only PNG.
 
+## Interface
+
+“Save image …” offers, next to PNG, the format that matches the profile and mode of the
+result. The file name's extension counts; without one, Pixelkorn appends that of the chosen
+file type and asks if that file already exists. Notes, e.g. on transparent pixels or on
+“Scale”, appear in the status line afterwards.
+
 ## Command line
 
 ```powershell

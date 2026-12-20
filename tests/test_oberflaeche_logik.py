@@ -1521,3 +1521,89 @@ def test_crt_speichern_abgebrochen_schreibt_nichts(ui_modul, monkeypatch, tmp_pa
 
 def test_crt_vorschau_bleibt_unter_der_crt_grenze(ui_modul):
     assert ui_modul.VORSCHAU_MAX_PIXEL <= pk.CRT_MAX_PIXEL
+
+
+# ----------------------------------------------------------------- Systemformat beim Speichern
+
+
+def _formate(angabe):
+    profil, modus = pk.profil_finden(angabe)
+    return pk.systemformate(profil, modus)
+
+
+@pytest.mark.parametrize(
+    ("name", "typ", "erwartet"),
+    [
+        ("bild.png", "PCX (PC Paintbrush)", None),  # Endung geht vor
+        ("bild.PCX", "PNG", "pcx"),
+        ("bild.pcx", "PNG", "pcx"),
+        ("bild", "PCX (PC Paintbrush)", "pcx"),
+        ("bild", "PNG", None),
+        ("bild.iff", "PNG", None),  # Endung eines anderen Systems
+        ("bild.v2", "PCX (PC Paintbrush)", "pcx"),
+    ],
+)
+def test_speicherformat(ui_modul, name, typ, erwartet):
+    gewaehlt = ui_modul.speicherformat(Path(name), typ, _formate("ega"), "de")
+    assert (gewaehlt.kennung if gewaehlt else None) == erwartet
+
+
+@pytest.mark.parametrize(
+    ("angabe", "endung"),
+    [("atari-st:1", ".pi1"), ("atari-st:2", ".pi2"), ("atari-st-mono", ".pi3")],
+)
+def test_speicherformat_degas_je_aufloesung(ui_modul, angabe, endung):
+    formate = _formate(angabe)
+    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", formate, "de").endung == endung
+    assert ui_modul.speicherformat(Path("x" + endung), "PNG", formate, "de").kennung == "degas"
+
+
+def test_speicherformat_englisch_und_degas(ui_modul):
+    formate = _formate("atari-st:2")
+    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", formate, "en").endung == ".pi2"
+    assert ui_modul.speicherformat(Path("x.pi1"), "PNG", formate, "en") is None
+    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", (), "de") is None
+
+
+def test_rechnen_merkt_den_modus(ui_modul, vier_felder):
+    _profil, modus = pk.profil_finden("ega")
+    e = pk.Einstellungen(modus=modus)
+    ergebnis = ui_modul.rechnen(ui_modul.Auftrag(vier_felder, e))
+    assert ergebnis.modus is modus
+    ohne = pk.Einstellungen(ziel_breite=2)
+    assert ui_modul.rechnen(ui_modul.Auftrag(vier_felder, ohne)).modus is None
+
+
+def _melder(ui_modul, sprache):
+    status = []
+    return status, SimpleNamespace(
+        sprache=sprache,
+        t=lambda schluessel, **werte: ui_modul.text(sprache, schluessel, **werte),
+        _status_setzen=lambda art, inhalt: status.append((art, inhalt)),
+    )
+
+
+def test_gespeichert_melden(ui_modul):
+    status, app = _melder(ui_modul, "de")
+    ui_modul.App._gespeichert_melden(app, Path("a.pcx"), ())
+    assert status[-1] == ("fertig", "Gespeichert: a.pcx")
+    ui_modul.App._gespeichert_melden(app, Path("a.pcx"), [("Eins", "One"), ("Zwei", "Two")])
+    assert status[-1] == ("hinweis", "Gespeichert: a.pcx · Eins · Zwei")
+    status, app = _melder(ui_modul, "en")
+    ui_modul.App._gespeichert_melden(app, Path("a.pcx"), [("Eins", "One")])
+    assert status[-1] == ("hinweis", "Saved: a.pcx · One")
+
+
+def test_systemformate_ohne_ergebnis_oder_modus(ui_modul, vier_felder):
+    app = SimpleNamespace(ergebnis=None)
+    assert ui_modul.App._systemformate(app) == ()
+    ohne = ui_modul.rechnen(ui_modul.Auftrag(vier_felder, pk.Einstellungen(ziel_breite=2)))
+    assert ui_modul.App._systemformate(SimpleNamespace(ergebnis=ohne)) == ()
+    _profil, modus = pk.profil_finden("ega")
+    mit = ui_modul.rechnen(ui_modul.Auftrag(vier_felder, pk.Einstellungen(modus=modus)))
+    assert [f.kennung for f in ui_modul.App._systemformate(SimpleNamespace(ergebnis=mit))] == [
+        "pcx"
+    ]
+    # Eine Kopie des Modus (etwa aus einem eigenen Profil) hat kein Format.
+    kopie = dataclasses.replace(mit, modus=dataclasses.replace(modus))
+    assert ui_modul.App._systemformate(SimpleNamespace(ergebnis=kopie)) == ()

@@ -4,6 +4,7 @@ Ohne Bildschirm werden diese Tests übersprungen; mit PIXELKORN_UI_PFLICHT=1
 (z. B. in CI) wird daraus ein Fehler.
 """
 
+import dataclasses
 import itertools
 import json
 import logging
@@ -498,6 +499,105 @@ def test_bild_speichern_ersetzt_ausdruecklich_gewaehlte_datei(
     app.bild_speichern()
     warten(app.root, lambda: "Gespeichert" in app.status[1])
     assert pk.bild_laden(ziel).shape == (2, 2, 4)
+
+
+def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_path, nachfragen):
+    gefragt = {}
+    ziele = []
+    typen = []
+
+    def dialog(**optionen):
+        gefragt.update(optionen)
+        optionen["typevariable"].set(typen[0] if typen else "PCX (PC Paintbrush)")
+        return str(ziele.pop(0))
+
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", dialog)
+    # Ohne Profil gibt es nur PNG.
+    laden_und_warten(app, vorlage_pfad)
+    ziele.append(tmp_path / "ohne.png")
+    app.bild_speichern(warten=True)
+    assert gefragt["filetypes"] == [("PNG", "*.png")]
+    assert app.status[0] == "fertig"
+    # Mit EGA: PCX im Dialog, die Endung kommt aus dem gewählten Dateityp.
+    app.vars["breite"].set("2")
+    app.vars["skalieren"].set("3")
+    app.vars["profil"].set("ega")
+    app.vars["profil_modus"].set(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus is not None)
+    ziele.append(tmp_path / "bild")
+    assert app.bild_speichern(warten=True)
+    assert gefragt["filetypes"] == [("PNG", "*.png"), ("PCX (PC Paintbrush)", "*.pcx")]
+    ziel = tmp_path / "bild.pcx"
+    e = app.ergebnis
+    assert ziel.read_bytes() == pk.systemformat_daten("pcx", e.bild, e.palette, e.modus)
+    assert app.status[0] == "hinweis" and "1 : 1" in app.status[1]
+    # Gibt es die Datei mit der angehängten Endung schon, wird gefragt.
+    nachfragen["antwort"] = None
+    ziele.append(tmp_path / "bild")
+    assert not app.bild_speichern(warten=True)
+    assert nachfragen["fragen"][-1][2] == ["ersetzen"]
+    assert ziel.read_bytes() == pk.systemformat_daten("pcx", e.bild, e.palette, e.modus)
+    ziel.write_bytes(b"alt")
+    nachfragen["antwort"] = "ersetzen"
+    ziele.append(tmp_path / "bild")
+    assert app.bild_speichern(warten=True)
+    assert ziel.read_bytes() == pk.systemformat_daten("pcx", e.bild, e.palette, e.modus)
+    # Mit Endung im Namen fragt nur der Dialog selbst.
+    zahl = len(nachfragen["fragen"])
+    ziele.append(ziel)
+    assert app.bild_speichern(warten=True)
+    assert len(nachfragen["fragen"]) == zahl
+    # Der Hinweis „1 : 1“ je Auslöser einzeln, und keiner ohne sie.
+    for skalieren, indiziert, bildschirm, erwartet in (
+        ("1", False, False, False),
+        ("1", True, False, True),
+        ("1", False, True, True),
+        ("3", False, False, True),
+    ):
+        app.vars["skalieren"].set(skalieren)
+        app.vars["indiziert"].set(indiziert)
+        app.vars["bildschirm"].set(bildschirm)
+        ziele.append(tmp_path / "eins.pcx")
+        assert app.bild_speichern(warten=True)
+        assert ("1 : 1" in app.status[1]) is erwartet, (skalieren, indiziert, bildschirm)
+    app.vars["indiziert"].set(False)
+    app.vars["bildschirm"].set(False)
+    # Als PNG trotz gewähltem PCX oder mit fremder Endung: mit Hinweis.
+    for name, typ in (("bild.png", "PCX (PC Paintbrush)"), ("bild.jpg", "PNG")):
+        typen[:] = [typ]
+        ziele.append(tmp_path / name)
+        assert app.bild_speichern(warten=True)
+        assert (tmp_path / name).read_bytes()[:4] == b"\x89PNG"
+        assert app.status[0] == "hinweis" and "Als PNG gespeichert" in app.status[1]
+        assert "1 : 1" not in app.status[1]
+    typen.clear()
+
+    # Scheitert das Schreiben, gibt es kein „Gespeichert“.
+    def scheitern(*_a, **_o):
+        raise pk.PixelkornFehler("Kaputt beim Schreiben.", "Broken while writing.")
+
+    schreiben = pk.systemformat_speichern
+    monkeypatch.setattr(pk, "systemformat_speichern", scheitern)
+    gespeichert = app._gespeichert
+    app._gespeichert = None
+    ziele.append(tmp_path / "kaputt.pcx")
+    assert not app.bild_speichern(warten=True)
+    assert app.status[0] == "fehler" and "Kaputt" in app.status[1]
+    ziele.append(tmp_path / "kaputt.pcx")
+    app.bild_speichern()
+    warten(app.root, lambda: app.status[0] == "fehler" and "Kaputt" in app.status[1])
+    assert app._gespeichert is None and not (tmp_path / "kaputt.pcx").exists()
+    app._gespeichert = gespeichert
+    monkeypatch.setattr(pk, "systemformat_speichern", schreiben)
+    # Im Hintergrund: Hinweise des Formats kommen in der Statuszeile an.
+    app.vars["skalieren"].set("1")
+    durchsichtig = e.bild.copy()
+    durchsichtig[0, 0, 3] = 0
+    app.ergebnis = dataclasses.replace(e, bild=durchsichtig)
+    ziele.append(tmp_path / "hinten.pcx")
+    app.bild_speichern()
+    warten(app.root, lambda: "Gespeichert" in app.status[1])
+    assert app.status[0] == "hinweis" and "Durchsichtigkeit" in app.statuszeile.cget("text")
 
 
 def test_bild_speichern_indiziert(app, ui, monkeypatch, vorlage_pfad, tmp_path):
@@ -2320,7 +2420,7 @@ def test_verspaetetes_gespeichert_gilt_nicht_fuer_das_neue_bild(
     app.vars["helligkeit"].set(120)
     warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
     # Das Speichern des alten Bildes meldet sich erst jetzt.
-    app._ereignis(("gespeichert", "alt.png", app._stand(), alte_vorlage))
+    app._ereignis(("gespeichert", "alt.png", app._stand(), alte_vorlage, ()))
     assert app._ungespeichert()
     assert "alt.png" in app.status[1]
 

@@ -21,6 +21,13 @@ zeigen sie wie auf der Hardware die gehaltene Farbe.
 
 Ohne Profil und bei eigenen Profilen gibt es nur PNG.
 
+## Oberfläche
+
+„Bild speichern …“ bietet im Dialog neben PNG das Format an, das zu Profil und Modus des
+Ergebnisses passt. Es zählt die Endung des Dateinamens; ohne Endung hängt Pixelkorn die des
+gewählten Dateityps an und fragt, falls es diese Datei schon gibt. Hinweise, etwa zu
+durchsichtigen Pixeln oder zu „Skalieren“, stehen danach in der Statuszeile.
+
 ## Kommandozeile
 
 ```powershell
