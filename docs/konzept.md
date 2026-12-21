@@ -100,7 +100,7 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 22.12.2026, Version 1.0.0: Alle neun Etappen sind umgesetzt.
+Stand: 22.12.2026, Version 1.0.1: Alle neun Etappen sind umgesetzt.
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere

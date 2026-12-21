@@ -60,6 +60,9 @@ rule and two colours per line on the Atari 2600.
 | Python (only to run it as a script) | 3.10 or newer (developed and tested with 3.14) |
 | Packages (only to run it as a script) | NumPy 1.22, Pillow 9.1 |
 
+To run it as a script, Pillow 13 or newer is recommended, which needs Python 3.11: older
+versions have known security holes when opening crafted image files.
+
 The core and the command line also run on other systems; drag and drop into the window is
 Windows-only.
 
@@ -85,7 +88,7 @@ compare the SHA-256 checksum of the ZIP with the one in the release notes first,
 executable yourself with `build.cmd`:
 
 ```powershell
-Get-FileHash Pixelkorn-1.0.0-win64.zip -Algorithm SHA256
+Get-FileHash Pixelkorn-1.0.1-win64.zip -Algorithm SHA256
 ```
 
 ### 2. Run from source

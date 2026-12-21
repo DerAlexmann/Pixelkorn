@@ -7,6 +7,19 @@ die Versionsnummern der [semantischen Versionierung](https://semver.org/lang/de/
 
 ## [Unveröffentlicht]
 
+## [1.0.1] – 2026-12-22
+
+### Sicherheit
+
+- **Pillow 13.0.0** in der Windows-Version (bisher 12.3.0): Es schließt Lücken, durch die eine
+  eigens präparierte JPEG-2000- oder TIFF-Datei beim Öffnen Speicher überschreiben oder auslesen
+  konnte ([Hinweise von Pillow](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)).
+  Wer Bilder aus fremden Quellen öffnet, sollte aktualisieren.
+
+### Geändert
+
+- Die Windows-Version enthält NumPy 2.5.5 (bisher 2.5.2).
+
 ## [1.0.0] – 2026-12-22
 
 Erste Veröffentlichung.

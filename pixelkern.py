@@ -30,7 +30,7 @@ import numpy as np
 from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 
 APP_NAME = "Pixelkorn"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 
 # Palettendateien sind klein; die Grenze schützt vor versehentlich gewählten
 # Riesendateien, die sonst vollständig in den Speicher gelesen würden.

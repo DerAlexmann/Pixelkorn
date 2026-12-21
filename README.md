@@ -61,6 +61,9 @@ Hi-Res und zwei Farben je Zeile beim Atari 2600.
 | Python (nur für den Start als Skript) | 3.10 oder neuer (entwickelt und getestet mit 3.14) |
 | Pakete (nur für den Start als Skript) | NumPy 1.22, Pillow 9.1 |
 
+Für den Start als Skript empfiehlt sich Pillow 13 oder neuer, das Python 3.11 voraussetzt:
+Ältere Fassungen haben bekannte Sicherheitslücken beim Öffnen präparierter Bilddateien.
+
 Der Kern und die Kommandozeile laufen auch auf anderen Systemen; Ziehen und Ablegen ins
 Fenster gibt es nur unter Windows.
 
@@ -86,7 +89,7 @@ Virenschutz kann anschlagen. Wer sichergehen will, vergleicht vorher die SHA-256
 des ZIPs mit der aus den Release-Notizen oder baut die EXE selbst mit `build.cmd`:
 
 ```powershell
-Get-FileHash Pixelkorn-1.0.0-win64.zip -Algorithm SHA256
+Get-FileHash Pixelkorn-1.0.1-win64.zip -Algorithm SHA256
 ```
 
 ### 2. Aus dem Quelltext starten
