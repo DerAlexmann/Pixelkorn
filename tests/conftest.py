@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -45,17 +46,19 @@ def _unsichtbar(fenster) -> None:
 
 
 def tk_starten():
-    """tk.Tk(); liest Tcl 8.6 unter Windows eine eigene Startdatei (*.tcl) mal nicht, nochmal."""
+    """tk.Tk(), bei einem Fehler bis zu dreimal.
+
+    Auf GitHub ist unter Windows mit Tcl 8.6 mal die eine, mal die andere Datei der
+    Tcl-Installation kurz nicht lesbar; die Meldung fällt jedes Mal anders aus.
+    """
     import tkinter as tk
 
-    for _ in range(3):
+    for versuch in (1, 2):
         try:
             return tk.Tk()
         except tk.TclError as fehler:
-            if ".tcl" not in str(fehler):
-                raise
-            letzter = fehler
-    raise letzter
+            warnings.warn(f"Tk-Start {versuch} gescheitert: {fehler}", stacklevel=2)
+    return tk.Tk()
 
 
 @pytest.fixture

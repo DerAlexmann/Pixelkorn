@@ -11,28 +11,24 @@ def test_version_ist_gesetzt():
     assert len(teile) == 3 and all(t.isdigit() for t in teile)
 
 
-@pytest.mark.parametrize(
-    ("fehler", "aussetzer", "klappt"),
-    [
-        ("couldn't read init.tcl", 2, True),
-        ("couldn't read init.tcl", 3, False),
-        ("Can't find a usable tk.tcl", 2, True),
-        ("no display", 1, False),
-    ],
-)
-def test_nur_der_aussetzer_von_tcl_wird_wiederholt(monkeypatch, fehler, aussetzer, klappt):
+@pytest.mark.parametrize("aussetzer", [0, 2, 3])
+def test_tk_start_wird_bis_zu_dreimal_versucht(monkeypatch, recwarn, aussetzer):
     versuche = []
 
     def attrappe():
         versuche.append(1)
         if len(versuche) <= aussetzer:
-            raise tk.TclError(fehler)
+            raise tk.TclError(f"Aussetzer {len(versuche)}")
         return "fenster"
 
     monkeypatch.setattr(tk, "Tk", attrappe)
-    if klappt:
+    if aussetzer < 3:
         assert tk_starten() == "fenster"
     else:
-        with pytest.raises(tk.TclError, match=fehler):
+        with pytest.raises(tk.TclError, match="Aussetzer 3"):
             tk_starten()
-        assert len(versuche) == aussetzer
+    assert len(versuche) == min(aussetzer + 1, 3)
+    # Jeder Aussetzer bleibt im Testbericht sichtbar
+    assert [str(w.message) for w in recwarn] == [
+        f"Tk-Start {i} gescheitert: Aussetzer {i}" for i in range(1, len(versuche))
+    ]
