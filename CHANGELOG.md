@@ -7,7 +7,9 @@ die Versionsnummern der [semantischen Versionierung](https://semver.org/lang/de/
 
 ## [Unveröffentlicht]
 
-Erste Veröffentlichung, vorgesehen als Version 1.0.0.
+## [1.0.0] – 2026-12-22
+
+Erste Veröffentlichung.
 
 ### Neu
 

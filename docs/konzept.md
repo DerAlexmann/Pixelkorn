@@ -100,8 +100,7 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 21.12.2026, Etappen 1 bis 8 abgeschlossen, von Etappe 9 der EXE-Bau und die
-Dokumentation. Offen sind das öffentliche Repository und das erste Release.
+Stand: 22.12.2026, Version 1.0.0: Alle neun Etappen sind umgesetzt.
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
