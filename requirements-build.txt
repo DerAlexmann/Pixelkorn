@@ -14,7 +14,7 @@
 # themselves. These are not hash pins, so the build is not bit-for-bit
 # reproducible.
 
-numpy==2.5.2
+numpy==2.5.5
 Pillow==12.3.0
 
 pyinstaller==6.22.3
