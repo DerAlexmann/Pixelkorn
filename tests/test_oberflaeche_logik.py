@@ -1534,13 +1534,13 @@ def _formate(angabe):
 @pytest.mark.parametrize(
     ("name", "typ", "erwartet"),
     [
-        ("bild.png", "PCX (PC Paintbrush)", None),  # Endung geht vor
-        ("bild.PCX", "PNG", "pcx"),
-        ("bild.pcx", "PNG", "pcx"),
-        ("bild", "PCX (PC Paintbrush)", "pcx"),
-        ("bild", "PNG", None),
-        ("bild.iff", "PNG", None),  # Endung eines anderen Systems
-        ("bild.v2", "PCX (PC Paintbrush)", "pcx"),
+        ("bild.png", "PCX (PC Paintbrush) – *.pcx", None),  # Endung geht vor
+        ("bild.PCX", "PNG – *.png", "pcx"),
+        ("bild.pcx", "PNG – *.png", "pcx"),
+        ("bild", "PCX (PC Paintbrush) – *.pcx", "pcx"),
+        ("bild", "PNG – *.png", None),
+        ("bild.iff", "PNG – *.png", None),  # Endung eines anderen Systems
+        ("bild.v2", "PCX (PC Paintbrush) – *.pcx", "pcx"),
     ],
 )
 def test_speicherformat(ui_modul, name, typ, erwartet):
@@ -1554,15 +1554,87 @@ def test_speicherformat(ui_modul, name, typ, erwartet):
 )
 def test_speicherformat_degas_je_aufloesung(ui_modul, angabe, endung):
     formate = _formate(angabe)
-    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", formate, "de").endung == endung
-    assert ui_modul.speicherformat(Path("x" + endung), "PNG", formate, "de").kennung == "degas"
+    typ = f"Degas (Atari ST) – *{endung}"
+    assert ui_modul.speicherformat(Path("x"), typ, formate, "de").endung == endung
+    assert (
+        ui_modul.speicherformat(Path("x" + endung), "PNG – *.png", formate, "de").kennung == "degas"
+    )
 
 
 def test_speicherformat_englisch_und_degas(ui_modul):
     formate = _formate("atari-st:2")
-    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", formate, "en").endung == ".pi2"
-    assert ui_modul.speicherformat(Path("x.pi1"), "PNG", formate, "en") is None
-    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST)", (), "de") is None
+    assert (
+        ui_modul.speicherformat(Path("x"), "Degas (Atari ST) – *.pi2", formate, "en").endung
+        == ".pi2"
+    )
+    assert ui_modul.speicherformat(Path("x.pi1"), "PNG – *.png", formate, "en") is None
+    assert ui_modul.speicherformat(Path("x"), "Degas (Atari ST) – *.pi2", (), "de") is None
+
+
+def test_speicherformat_mehrere_je_modus(ui_modul):
+    formate = _formate("apple-ii")
+    assert [f.kennung for f in formate] == ["hgr", "dos33"]
+    assert ui_modul.speicherformat(Path("x.bin"), "PNG – *.png", formate, "de").kennung == "dos33"
+    assert ui_modul.speicherformat(Path("x.hgr"), "PNG – *.png", formate, "de").kennung == "hgr"
+    (cpc,) = _formate("cpc:1")
+    assert ui_modul.speicherformat(Path("x"), cpc.dateityp("de"), (cpc,), "de") is cpc
+    # Der bloße Formatname ist kein Dateityp des Dialogs.
+    assert ui_modul.speicherformat(Path("x"), cpc.anzeigename("de"), (cpc,), "de") is None
+
+
+def test_zu_ersetzen_nennt_alle_vorhandenen_dateien(ui_modul, tmp_path):
+    (cpc,) = _formate("cpc:1")
+    scr, pal = tmp_path / "x.scr", tmp_path / "x.pal"
+    assert ui_modul.zu_ersetzen(scr, cpc) == []
+    pal.write_bytes(b"alt")
+    assert ui_modul.zu_ersetzen(scr, cpc) == [pal]
+    scr.write_bytes(b"alt")
+    assert ui_modul.zu_ersetzen(scr, cpc) == [scr, pal]
+    (hgr, _dos33) = _formate("apple-ii")
+    assert ui_modul.zu_ersetzen(tmp_path / "y.hgr", hgr) == []
+    # PNG: nur die Datei selbst.
+    png = tmp_path / "z.png"
+    assert ui_modul.zu_ersetzen(png, None) == []
+    png.write_bytes(b"alt")
+    assert ui_modul.zu_ersetzen(png, None) == [png]
+    # Ein Punkt im Namen: Die Begleitdatei ersetzt nur die letzte Endung.
+    (tmp_path / "v1.2.pal").write_bytes(b"alt")
+    (tmp_path / "v1.pal").write_bytes(b"fremd")
+    assert ui_modul.zu_ersetzen(tmp_path / "v1.2.scr", cpc) == [tmp_path / "v1.2.pal"]
+
+
+def test_dateityp_nennt_format_system_und_endungen():
+    namen = {}
+    for angabe in (
+        "amiga-ocs",
+        "ega",
+        "atari-st:1",
+        "mac",
+        "c64:2",
+        "c64:3",
+        "tms9918a:1",
+        "apple-ii",
+        "cpc:1",
+        "bbc:1",
+    ):
+        for f in _formate(angabe):
+            namen[f.kennung] = (f.dateityp("de"), f.dateityp("en"))
+    assert namen["cpc"][0] == "OCP Art Studio (Amstrad CPC) – *.scr + *.pal"
+    assert namen["hgr"] == ("Hi-Res roh (Apple II) – *.hgr", "Hi-res raw (Apple II) – *.hgr")
+    assert namen["dos33"][0] == "Hi-Res mit DOS-3.3-Kopf (Apple II) – *.bin"
+    for de, en in namen.values():
+        for name in (de, en):
+            # Muster: Format (System) – *.endung
+            assert re.fullmatch(r"[^()]+ \([^()]+\) – \*\.\w+( \+ \*\.\w+)*", name), name
+
+
+@pytest.mark.parametrize(
+    "schluessel", ["format_ersetzen_mehrere", "hinweis_begleitdatei", "format_ersetzen"]
+)
+def test_texte_zum_ersetzen_in_beiden_sprachen(ui_modul, schluessel):
+    for sprache in ("de", "en"):
+        werte = {"namen": "a.scr, a.pal", "name": "a.pal"}
+        assert "a." in ui_modul.text(sprache, schluessel, **werte)
 
 
 def test_rechnen_merkt_den_modus(ui_modul, vier_felder):

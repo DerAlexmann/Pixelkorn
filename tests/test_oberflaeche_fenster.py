@@ -48,7 +48,7 @@ def nachfragen(ui, monkeypatch):
         protokoll["fragen"].append((titel, inhalt, [w for w, _s in antworten]))
         if protokoll["antwort"] != "weiter":
             return protokoll["antwort"]
-        return next(w for w, _s in antworten if w in ("verwerfen", "leeren"))
+        return next(w for w, _s in antworten if w in ("verwerfen", "leeren", "ersetzen"))
 
     monkeypatch.setattr(ui.App, "_fragen", fragen)
     return protokoll
@@ -466,12 +466,14 @@ def test_strg_v_im_eingabefeld_bleibt_texteinfuegen(app, ui, monkeypatch):
 # ----------------------------------------------------------------- Speichern
 
 
-def test_bild_speichern(app, ui, monkeypatch, vorlage_pfad, tmp_path):
+def test_bild_speichern(app, ui, monkeypatch, vorlage_pfad, tmp_path, nachfragen):
     app.vars["breite"].set("2")
     app.vars["skalieren"].set("3")
     laden_und_warten(app, vorlage_pfad)
     (tmp_path / "felder_pixelkorn.png").write_bytes(b"belegt")
-    ziel = tmp_path / "aus.png"
+    anderswo = tmp_path / "anderswo"
+    anderswo.mkdir()
+    ziel = anderswo / "aus.png"
     gefragt = {}
 
     def dialog(**optionen):
@@ -485,10 +487,71 @@ def test_bild_speichern(app, ui, monkeypatch, vorlage_pfad, tmp_path):
     assert gefragt["initialdir"] == str(tmp_path)
     assert pk.bild_laden(ziel).shape == (6, 6, 4)
     assert app.statuszeile.cget("text") == f"Gespeichert: {ziel}"
+    # Der gewählte Ordner gilt weiter, auch nach einem Systemwechsel und für CRT und Palette.
+    app.vars["profil"].set("ega")
+    app.vars["profil_modus"].set(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus is not None)
+    for speichern, name in (
+        (app.bild_speichern, "aus2.png"),
+        (app.crt_bild_speichern, "aus_crt.png"),
+        (app.palette_speichern, "aus.gpl"),
+    ):
+        gefragt.clear()
+        ziel = anderswo / name
+        speichern()
+        warten(app.root, lambda z=ziel: z.exists() and app.status[0] != "arbeitet")
+        assert gefragt["initialdir"] == str(anderswo), name
+    # Abgebrochen ändert nichts; eine neue Vorlage beginnt wieder bei ihrem Ordner.
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: "")
+    app.bild_speichern()
+    assert app._speicherordner == anderswo
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", dialog)
+    app.laden(vorlage_pfad)
+    warten(app.root, lambda: fertig(app) and app.ergebnis is not None)
+    gefragt.clear()
+    ziel = tmp_path / "neu.png"
+    assert app.bild_speichern(warten=True)
+    assert gefragt["initialdir"] == str(tmp_path)
+    # Auch CRT-Bild und Palette merken sich ihren Ordner für das nächste Speichern.
+    for speichern, ordner, name in (
+        (app.crt_bild_speichern, "crt", "x.png"),
+        (app.palette_speichern, "farben", "x.gpl"),
+    ):
+        (tmp_path / ordner).mkdir()
+        ziel = tmp_path / ordner / name
+        speichern()
+        warten(app.root, lambda z=ziel: z.exists() and app.status[0] != "arbeitet")
+        gefragt.clear()
+        ziel = tmp_path / ordner / "danach.png"
+        assert app.bild_speichern(warten=True)
+        assert gefragt["initialdir"] == str(tmp_path / ordner), ordner
+    farben = tmp_path / "farben"
+    # Abbruch bei CRT-Bild und Palette ändert den Ordner nicht.
+    monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: "")
+    app.crt_bild_speichern()
+    app.palette_speichern()
+    assert app._speicherordner == farben
+    # Bleibt die alte Vorlage (Verwerfen abgelehnt), bleibt auch ihr Ordner.
+    app.vars["helligkeit"].set(120)
+    warten(app.root, lambda: fertig(app) and app._entprellen_id is None)
+    nachfragen["antwort"] = None
+    app.laden(vorlage_pfad)
+    assert app._speicherordner == farben
+    nachfragen["antwort"] = "weiter"
+    # Fehlt der Ordner inzwischen, gilt der Ordner der Vorlage.
+    for datei in farben.iterdir():
+        datei.unlink()
+    farben.rmdir()
+    assert app._vorschlag(".png").parent == tmp_path
+    # Leeren beginnt ebenfalls neu.
+    (tmp_path / "wieder").mkdir()
+    app._speicherordner = tmp_path / "wieder"
+    app.leeren()
+    assert app._speicherordner is None and app._vorschlag(".png").parent == tmp_path
 
 
 def test_bild_speichern_ersetzt_ausdruecklich_gewaehlte_datei(
-    app, ui, monkeypatch, vorlage_pfad, tmp_path
+    app, ui, monkeypatch, vorlage_pfad, tmp_path, nachfragen
 ):
     app.vars["breite"].set("2")
     app.vars["skalieren"].set("1")
@@ -496,6 +559,12 @@ def test_bild_speichern_ersetzt_ausdruecklich_gewaehlte_datei(
     ziel = tmp_path / "alt.png"
     ziel.write_bytes(b"alt")
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", lambda **_o: str(ziel))
+    # Pixelkorn fragt selbst, auch bei PNG; abgelehnt bleibt die Datei.
+    nachfragen["antwort"] = None
+    assert not app.bild_speichern(warten=True)
+    assert "„alt.png“" in nachfragen["fragen"][-1][1]
+    assert ziel.read_bytes() == b"alt"
+    nachfragen["antwort"] = "ersetzen"
     app.bild_speichern()
     warten(app.root, lambda: "Gespeichert" in app.status[1])
     assert pk.bild_laden(ziel).shape == (2, 2, 4)
@@ -505,18 +574,23 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
     gefragt = {}
     ziele = []
     typen = []
+    umschalten = []
 
     def dialog(**optionen):
         gefragt.update(optionen)
-        optionen["typevariable"].set(typen[0] if typen else "PCX (PC Paintbrush)")
+        optionen["typevariable"].set(typen[0] if typen else "PCX (PC Paintbrush) – *.pcx")
+        if umschalten:  # Sprachwechsel, während der Dialog offen ist
+            app._sprache_setzen(umschalten.pop())
         return str(ziele.pop(0))
 
     monkeypatch.setattr(ui.filedialog, "asksaveasfilename", dialog)
     # Ohne Profil gibt es nur PNG.
     laden_und_warten(app, vorlage_pfad)
+    ohne_frage = len(nachfragen["fragen"])
     ziele.append(tmp_path / "ohne.png")
     app.bild_speichern(warten=True)
-    assert gefragt["filetypes"] == [("PNG", "*.png")]
+    assert gefragt["filetypes"] == [("PNG – *.png", "*.png")]
+    assert gefragt["confirmoverwrite"] is False  # Pixelkorn fragt selbst, für alle Dateien
     assert app.status[0] == "fertig"
     # Mit EGA: PCX im Dialog, die Endung kommt aus dem gewählten Dateityp.
     app.vars["breite"].set("2")
@@ -526,11 +600,15 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
     warten(app.root, lambda: fertig(app) and app.ergebnis.modus is not None)
     ziele.append(tmp_path / "bild")
     assert app.bild_speichern(warten=True)
-    assert gefragt["filetypes"] == [("PNG", "*.png"), ("PCX (PC Paintbrush)", "*.pcx")]
+    assert gefragt["filetypes"] == [
+        ("PNG – *.png", "*.png"),
+        ("PCX (PC Paintbrush) – *.pcx", "*.pcx"),
+    ]
     ziel = tmp_path / "bild.pcx"
     e = app.ergebnis
     assert ziel.read_bytes() == pk.systemformat_daten("pcx", e.bild, e.palette, e.modus)
     assert app.status[0] == "hinweis" and "1 : 1" in app.status[1]
+    assert len(nachfragen["fragen"]) == ohne_frage  # neue Namen: keine Frage
     # Gibt es die Datei mit der angehängten Endung schon, wird gefragt.
     nachfragen["antwort"] = None
     ziele.append(tmp_path / "bild")
@@ -542,11 +620,12 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
     ziele.append(tmp_path / "bild")
     assert app.bild_speichern(warten=True)
     assert ziel.read_bytes() == pk.systemformat_daten("pcx", e.bild, e.palette, e.modus)
-    # Mit Endung im Namen fragt nur der Dialog selbst.
+    # Mit Endung im Namen ebenso.
     zahl = len(nachfragen["fragen"])
     ziele.append(ziel)
     assert app.bild_speichern(warten=True)
-    assert len(nachfragen["fragen"]) == zahl
+    assert len(nachfragen["fragen"]) == zahl + 1
+    nachfragen["antwort"] = "weiter"
     # Der Hinweis „1 : 1“ je Auslöser einzeln, und keiner ohne sie.
     for skalieren, indiziert, bildschirm, erwartet in (
         ("1", False, False, False),
@@ -563,7 +642,7 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
     app.vars["indiziert"].set(False)
     app.vars["bildschirm"].set(False)
     # Als PNG trotz gewähltem PCX oder mit fremder Endung: mit Hinweis.
-    for name, typ in (("bild.png", "PCX (PC Paintbrush)"), ("bild.jpg", "PNG")):
+    for name, typ in (("bild.png", "PCX (PC Paintbrush) – *.pcx"), ("bild.jpg", "PNG – *.png")):
         typen[:] = [typ]
         ziele.append(tmp_path / name)
         assert app.bild_speichern(warten=True)
@@ -598,6 +677,78 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
     app.bild_speichern()
     warten(app.root, lambda: "Gespeichert" in app.status[1])
     assert app.status[0] == "hinweis" and "Durchsichtigkeit" in app.statuszeile.cget("text")
+    assert "Begleitdatei" not in app.status[1]
+    # CPC: Bild und Palette gehören zusammen; gefragt wird auch nach der .pal.
+    app.vars["profil"].set("cpc")
+    app.vars["profil_modus"].set(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus.name.startswith("Modus 0"))
+    (cpc,) = app._systemformate()
+    typen[:] = [cpc.dateityp("de")]
+    ziele.append(tmp_path / "cpc")
+    assert app.bild_speichern(warten=True)
+    assert gefragt["filetypes"][-1] == (
+        "OCP Art Studio (Amstrad CPC) – *.scr + *.pal",
+        "*.scr",
+    )
+    e = app.ergebnis
+    scr, pal = tmp_path / "cpc.scr", tmp_path / "cpc.pal"
+    dateien = pk.systemformat_dateien("cpc", e.bild, e.palette, e.modus, stamm="cpc")
+    assert [scr.read_bytes(), pal.read_bytes()] == [d for _endung, d in dateien]
+    assert "Begleitdatei: cpc.pal" in app.status[1]
+    zahl = len(nachfragen["fragen"])
+    nachfragen["antwort"] = None
+    scr.write_bytes(b"alt")
+    pal.write_bytes(b"alt")
+    for name in ("cpc.scr", "cpc"):
+        ziele.append(tmp_path / name)
+        assert not app.bild_speichern(warten=True)
+        assert "cpc.scr, cpc.pal" in nachfragen["fragen"][-1][1]
+    assert scr.read_bytes() == pal.read_bytes() == b"alt"
+    pal.unlink()
+    ziele.append(tmp_path / "cpc")
+    assert not app.bild_speichern(warten=True)
+    assert "„cpc.scr“" in nachfragen["fragen"][-1][1]
+    assert len(nachfragen["fragen"]) == zahl + 3
+    pal.write_bytes(b"alt")
+    nachfragen["antwort"] = "ersetzen"
+    ziele.append(tmp_path / "cpc.scr")
+    assert app.bild_speichern(warten=True)
+    assert pal.read_bytes() == dateien[1][1]
+    # Nur die Begleitdatei gibt es schon: gefragt wird nach ihr allein.
+    scr.unlink()
+    nachfragen["antwort"] = None
+    ziele.append(tmp_path / "cpc")
+    assert not app.bild_speichern(warten=True)
+    assert (
+        "„cpc.pal“" in nachfragen["fragen"][-1][1] and "cpc.scr" not in nachfragen["fragen"][-1][1]
+    )
+    assert not scr.exists()
+    # Apple II: zwei Dateitypen; die Frage gilt auch Formaten ohne Begleitdatei.
+    app.vars["profil"].set("apple-ii")
+    app.vars["profil_modus"].set(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus.name.endswith("Hi-Res"))
+    hgr, dos33 = app._systemformate()
+    e = app.ergebnis
+    nachfragen["antwort"] = "ersetzen"
+    typen[:] = [dos33.dateityp("de")]
+    ziele.append(tmp_path / "apfel")
+    assert app.bild_speichern(warten=True)
+    apfel = tmp_path / "apfel.bin"
+    assert apfel.read_bytes() == pk.systemformat_daten("dos33", e.bild, e.palette, e.modus)
+    nachfragen["antwort"] = None
+    ziele.append(tmp_path / "apfel")
+    assert not app.bild_speichern(warten=True)
+    assert "„apfel.bin“" in nachfragen["fragen"][-1][1]
+    # Die Sprache wechselt bei offenem Dialog: Der gewählte Dateityp gilt trotzdem.
+    typen[:] = [hgr.dateityp("de")]
+    umschalten.append("en")
+    ziele.append(tmp_path / "wechsel")
+    assert app.bild_speichern(warten=True)
+    assert (tmp_path / "wechsel.hgr").read_bytes() == pk.systemformat_daten(
+        "hgr", e.bild, e.palette, e.modus
+    )
+    app._sprache_setzen("de")
+    typen.clear()
 
 
 def test_bild_speichern_indiziert(app, ui, monkeypatch, vorlage_pfad, tmp_path):

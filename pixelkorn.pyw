@@ -950,7 +950,12 @@ TEXTE: dict[str, tuple[str, str]] = {
         "„{name}“ gibt es schon. Ersetzen?",
         "“{name}” already exists. Replace it?",
     ),
+    "format_ersetzen_mehrere": (
+        "Diese Dateien gibt es schon: {namen}. Ersetzen?",
+        "These files already exist: {namen}. Replace them?",
+    ),
     "format_antwort_ersetzen": ("Ersetzen", "Replace"),
+    "hinweis_begleitdatei": ("Begleitdatei: {namen}", "Companion file: {namen}"),
     "hinweis_als_png": (
         "Als PNG gespeichert (Endung „{endung}“).",
         "Saved as PNG (extension “{endung}”).",
@@ -1995,6 +2000,9 @@ def einstellungen_aus(
         raise
 
 
+DATEITYP_PNG = "PNG – *.png"
+
+
 def speicherformat(
     pfad: Path, typ: str, formate: Sequence[pk.Systemformat], sprache: str
 ) -> pk.Systemformat | None:
@@ -2007,7 +2015,16 @@ def speicherformat(
     for f in formate:
         if endung == f.endung:
             return f
-    return next((f for f in formate if f.anzeigename(sprache) == typ), None)
+    return next((f for f in formate if f.dateityp(sprache) == typ), None)
+
+
+def zu_ersetzen(pfad: Path, format_: pk.Systemformat | None) -> list[Path]:
+    """Alle Dateien, die das Speichern ersetzen würde: Hauptdatei und Begleitdateien.
+
+    Gefragt wird einmal für alle; die Rückfrage des Windows-Dialogs ist abgeschaltet,
+    weil sie nur die Hauptdatei kennt."""
+    pfade = [pfad] + (pk.begleitpfade(pfad, format_) if format_ is not None else [])
+    return [p for p in pfade if p.exists()]
 
 
 def geometrie_pruefen(geometrie: object, bildschirm: tuple[int, int, int, int]) -> str | None:
@@ -3849,6 +3866,8 @@ class App:
         self._zuschnitt_werkzeug = False
         self._vorschau_quelle: np.ndarray | None = None
         self.vorlage_name = ""
+        # Zuletzt beim Speichern gewählter Ordner; gilt bis zur nächsten Vorlage.
+        self._speicherordner: Path | None = None
         self.palette: pk.Palette | None = None
         self.ergebnis: Ergebnis | None = None
         # Erkanntes Raster der aktuellen Vorlage je Startwert (oder der Fehlschlag).
@@ -5151,6 +5170,7 @@ class App:
         self.quelle = bild
         self.zuschnitt = None
         self.vorlage_name = name
+        self._speicherordner = None
         self._vorlage_wechseln(bild)
         self._zuschnitt_knoepfe()
         # Ein neues Bild beginnt einen neuen Verlauf; ungespeichert ist es erst nach Änderungen.
@@ -5616,6 +5636,7 @@ class App:
         self._zuschnitt_knoepfe()
         self._vorschau_quelle = None
         self.vorlage_name = ""
+        self._speicherordner = None
         self.erkannt_cache.clear()
         self.ergebnis = None
         self._fotos.clear()
@@ -6629,7 +6650,9 @@ class App:
         return pk.systemformate(pk.profil_zum_modus(modus), modus)
 
     def _vorschlag(self, endung: str) -> Path:
-        ordner = Path(self.config.get("ordner") or Path.home())
+        # Ein inzwischen fehlender Ordner (gelöscht, Laufwerk ab) fällt auf den nächsten zurück.
+        kandidaten = (self._speicherordner, self.config.get("ordner"))
+        ordner = next((Path(k) for k in kandidaten if k and Path(k).is_dir()), Path.home())
         stamm = Path(self.vorlage_name).stem if self.vorlage_name else "pixelkorn"
         return freier_name(ordner / f"{stamm}_pixelkorn{endung}")
 
@@ -6653,33 +6676,38 @@ class App:
         ergebnis = self.ergebnis
         stand = self._ergebnis_stand
         formate = self._systemformate()
+        sprache = self.sprache  # Die Dateitypen tragen die Sprache beim Öffnen des Dialogs.
         vorschlag = self._vorschlag(".png")
-        typ = tk.StringVar(self.root, "PNG")
+        typ = tk.StringVar(self.root, DATEITYP_PNG)
         pfad = filedialog.asksaveasfilename(
             parent=self.root,
             initialdir=str(vorschlag.parent),
             initialfile=vorschlag.name,
             defaultextension=".png",
-            filetypes=[("PNG", "*.png")]
-            + [(f.anzeigename(self.sprache), f"*{f.endung}") for f in formate],
+            filetypes=[(DATEITYP_PNG, "*.png")]
+            + [(f.dateityp(sprache), f"*{f.endung}") for f in formate],
             typevariable=typ,
+            confirmoverwrite=False,
         )
         if not pfad:
             return False
         pfad = Path(pfad)
-        systemformat = speicherformat(pfad, typ.get(), formate, self.sprache)
-        if systemformat is not None and pfad.suffix.lower() != systemformat.endung:
-            # Die Endung kam erst hier dazu; die Rückfrage des Dialogs galt dem Namen ohne sie.
-            pfad = pfad.with_name(pfad.name + systemformat.endung)
-            if (
-                pfad.exists()
-                and self._fragen(
-                    self.t("format_ersetzen_titel"),
-                    self.t("format_ersetzen", name=pfad.name),
-                    [("ersetzen", "format_antwort_ersetzen")],
-                )
-                != "ersetzen"
-            ):
+        self._speicherordner = pfad.parent
+        systemformat = speicherformat(pfad, typ.get(), formate, sprache)
+        begleitung: list[Path] = []
+        if systemformat is not None:
+            if pfad.suffix.lower() != systemformat.endung:
+                pfad = pfad.with_name(pfad.name + systemformat.endung)
+            begleitung = pk.begleitpfade(pfad, systemformat)
+        vorhanden = zu_ersetzen(pfad, systemformat)
+        if vorhanden:
+            frage = (
+                self.t("format_ersetzen", name=vorhanden[0].name)
+                if len(vorhanden) == 1
+                else self.t("format_ersetzen_mehrere", namen=", ".join(p.name for p in vorhanden))
+            )
+            antworten = [("ersetzen", "format_antwort_ersetzen")]
+            if self._fragen(self.t("format_ersetzen_titel"), frage, antworten) != "ersetzen":
                 return False
         bild = ergebnis.bild
         indiziert = bool(self.vars["indiziert"].get())
@@ -6689,7 +6717,15 @@ class App:
         hinweise: list[tuple[str, str]] = []
         if systemformat is not None and (faktoren != (1, 1) or indiziert):
             hinweise.append(TEXTE["hinweis_format_eins_zu_eins"])
-        gewaehlt = any(typ.get() == f.anzeigename(self.sprache) for f in formate)
+        if begleitung:
+            namen = ", ".join(p.name for p in begleitung)
+            hinweise.append(
+                (
+                    text("de", "hinweis_begleitdatei", namen=namen),
+                    text("en", "hinweis_begleitdatei", namen=namen),
+                )
+            )
+        gewaehlt = any(typ.get() == f.dateityp(sprache) for f in formate)
         if systemformat is None and (pfad.suffix.lower() != ".png" or gewaehlt):
             endung = pfad.suffix or "–"
             hinweise.append(
@@ -6749,10 +6785,11 @@ class App:
             initialdir=str(vorschlag.parent),
             initialfile=vorschlag.name,
             defaultextension=".png",
-            filetypes=[("PNG", "*.png")],
+            filetypes=[(DATEITYP_PNG, "*.png")],
         )
         if not pfad:
             return
+        self._speicherordner = Path(pfad).parent
 
         def arbeit() -> Path:
             pk.png_speichern(pk.crt_bild(bild, *faktoren, **werte), pfad)
@@ -6779,6 +6816,7 @@ class App:
         )
         if not pfad:
             return
+        self._speicherordner = Path(pfad).parent
         namen = (
             self.palette.namen
             if self.palette and self.vars["farben_modus"].get() == "palette"

@@ -2,13 +2,20 @@
 
 Pixelkorn kann ein Ergebnis nicht nur als PNG speichern, sondern auch im Dateiformat des
 Systems, dessen Profil gewählt ist. Die Datei enthält dann die Werte, die das System selbst
-speichert: Farbnummern, Bitebenen, HAM-Steuerbits und Palettenwörter. Damalige
-Malprogramme und Emulatoren können sie laden.
+speichert: Farbnummern, Bitebenen, HAM-Steuerbits, Palettenwörter oder den Bildschirmspeicher.
+Damalige Malprogramme und Emulatoren können sie laden.
 
 Gespeichert wird immer das unvergrößerte Ergebnis. Vergrößern, die Pixelform des Systems,
 indiziertes PNG und der CRT-Look gelten dabei nicht. Durchsichtigkeit kennt keines der
-Formate: Durchsichtige Pixel bekommen Farbnummer 0, und Pixelkorn weist darauf hin. Bei HAM
-zeigen sie wie auf der Hardware die gehaltene Farbe.
+Formate. Durchsichtige Pixel bekommen meist Farbnummer 0, und Pixelkorn weist darauf hin.
+Ausnahmen:
+
+- **HAM**: Durchsichtige Pixel zeigen wie auf der Hardware die gehaltene Farbe.
+- **C64**: Durchsichtige Pixel bekommen die Hintergrundfarbe ihrer Zelle.
+- **MSX**: Durchsichtige Pixel bekommen Farbe 0 des TMS9918A, dort scheint die
+  Hintergrundfarbe durch.
+- **Apple II**: Unter durchsichtigen Pixeln wählt Pixelkorn die Punkte, die zu den Nachbarn
+  passen.
 
 ## Formate je Profil
 
@@ -18,26 +25,50 @@ zeigen sie wie auf der Hardware die gehaltene Farbe.
 | CGA, Tandy/PCjr, EGA, VGA, Hercules | PCX | `.pcx` |
 | Atari ST, ST monochrom, STE | Degas | `.pi1`, `.pi2`, `.pi3` |
 | Macintosh | MacPaint | `.mac` |
+| C64, Multicolor | Koala Painter | `.koa` |
+| C64, Hi-Res | Art Studio | `.art` |
+| TMS9918A, Graphics II (MSX Screen 2) | SC2 | `.sc2` |
+| TMS9918A, Multicolor (MSX Screen 3) | SC3 | `.sc3` |
+| Apple II | Hi-Res roh, Hi-Res mit DOS-3.3-Kopf | `.hgr`, `.bin` |
+| Amstrad CPC | OCP Art Studio mit Palette | `.scr` und `.pal` |
+| BBC Micro | Bildschirmabzug | `.bb0`, `.bb1`, `.bb2` |
 
-Ohne Profil und bei eigenen Profilen gibt es nur PNG.
+Ohne Profil, bei eigenen Profilen und beim TMS9918A im Textmodus gibt es nur PNG.
+
+Beim **BBC Micro** speichert der Abzug keine Palette; er gilt mit der Standardpalette des
+Modus. In Mode 2 sind das alle 8 Farben, das passt immer. Mode 0 zeigt Schwarz und Weiß,
+Mode 1 Schwarz, Rot, Gelb und Weiß. Dafür hat das Profil die Modi „Mode 0, Standardfarben“
+und „Mode 1, Standardfarben“, deren Ergebnis immer in den Abzug passt. Bei den Modi mit frei
+gewählten Farben nennt die Fehlermeldung die Stelle einer fremden Farbe und den passenden
+festen Modus.
 
 ## Oberfläche
 
-„Bild speichern …“ bietet im Dialog neben PNG das Format an, das zu Profil und Modus des
-Ergebnisses passt. Es zählt die Endung des Dateinamens; ohne Endung hängt Pixelkorn die des
-gewählten Dateityps an und fragt, falls es diese Datei schon gibt. Hinweise, etwa zu
-durchsichtigen Pixeln oder zu „Skalieren“, stehen danach in der Statuszeile.
+„Bild speichern …“ bietet im Dialog neben PNG die Formate an, die zu Profil und Modus des
+Ergebnisses passen; beim Apple II sind es zwei. Jeder Dateityp nennt Format, System und die
+Endungen, die entstehen, etwa „OCP Art Studio (Amstrad CPC) – \*.scr + \*.pal“. Es zählt die
+Endung des Dateinamens; ohne Endung hängt Pixelkorn die des gewählten Dateityps an.
+
+Beim CPC entsteht neben der `.scr` die Palette `.pal` mit gleichem Namen. Gibt es eine der
+Dateien schon, fragt Pixelkorn einmal und nennt alle, die ersetzt würden; das gilt für jedes
+Format, auch PNG. Hinweise, etwa zur Begleitdatei, zu durchsichtigen Pixeln oder zu „Skalieren“, stehen
+danach in der Statuszeile. Pixelkorn schreibt erst beide Dateien als Zwischendateien und
+ersetzt dann die alten. Scheitert das Schreiben, bleiben vorhandene Dateien unverändert.
+Scheitert erst das Ersetzen der `.pal`, nennt die Meldung die Dateien, die schon neu sind.
 
 ## Kommandozeile
 
 ```powershell
 py -3 pixelkern.py foto.jpg --profil amiga-ocs:7 --format iff
 py -3 pixelkern.py foto.jpg --profil atari-st -o bild.pi1
+py -3 pixelkern.py foto.jpg --profil cpc:1 -o bild.scr
 ```
 
-`--format png|iff|pcx|degas|macpaint` wählt das Format; ohne Angabe entscheidet eine bekannte
-Endung von `-o`. Mit `--crt`, `--indiziert`, `--bildschirm`, `--nur-sheet` und `--skalieren`
-über 1 geht das nicht. Ein Sprite-Sheet bleibt PNG.
+`--format` wählt das Format: `png`, `iff`, `pcx`, `degas`, `macpaint`, `koala`, `artstudio`,
+`sc2`, `sc3`, `hgr`, `dos33`, `cpc` oder `bbc`. Ohne Angabe entscheidet eine bekannte Endung
+von `-o`. Mit `--crt`, `--indiziert`, `--bildschirm`, `--nur-sheet` und `--skalieren` über 1
+geht das nicht. Ein Sprite-Sheet bleibt PNG. Die `.pal` des CPC bekommt dieselbe Nummer wie
+die `.scr`, wenn Pixelkorn einen freien Namen sucht.
 
 ## Aufbau der Formate
 
@@ -83,11 +114,61 @@ Endung von `-o`. Mit `--crt`, `--indiziert`, `--bildschirm`, `--nur-sheet` und `
 - Der Dateityp `PNTG` gehört zum Dateisystem des Mac und steht nicht in der Datei.
 - Feste Bildgröße (siehe unten).
 
+### Koala Painter (C64 Multicolor)
+
+- 10 003 Byte: Ladeadresse `$6000`, 8000 Byte Bitmap, 1000 Byte Bildschirmspeicher,
+  1000 Byte Farb-RAM und 1 Byte Hintergrundfarbe.
+- Je Zelle von 4 × 8 Punkten: `00` Hintergrund, `01` oberes und `10` unteres Halbbyte des
+  Bildschirmspeichers, `11` Farb-RAM.
+- Als Hintergrund kommen die Farben in Frage, neben denen jede Zelle mit höchstens drei
+  weiteren auskommt. Davon nimmt Pixelkorn die mit den meisten Pixeln, bei Gleichstand die
+  kleinere Nummer.
+
+### Art Studio (C64 Hi-Res)
+
+- 9002 Byte: Ladeadresse `$2000`, 8000 Byte Bitmap und 1000 Byte Bildschirmspeicher.
+- Je Zelle von 8 × 8 Punkten zwei Farben: Ein gesetztes Bit nimmt das obere, ein gelöschtes
+  das untere Halbbyte des Bildschirmspeichers.
+
+### SC2 und SC3 (MSX)
+
+- BSAVE-Abzug des Videospeichers: Kennbyte `&HFE`, Start-, End- (einschließlich) und
+  Ausführadresse, dann 16 384 Byte von `&H0000` bis `&H3FFF`. Die Spriteliste ist leer.
+- **Screen 2**: Mustertabelle bei `&H0000`, Namen bei `&H1800` (in jedem Drittel 0 bis 255
+  der Reihe nach), Farben bei `&H2000`. Je 8 × 1 Punkte zwei Farben, ein gesetztes Bit
+  nimmt das obere Halbbyte.
+- **Screen 3**: Muster bei `&H0000`, Namen bei `&H0800`. Eine Farbe gilt für 4 × 4 Punkte;
+  ein Musterbyte hält zwei Blöcke, den linken im oberen Halbbyte. Die Namen folgen der
+  Belegung von MSX-BASIC.
+
+### Apple II Hi-Res
+
+- `.hgr`: die rohen 8192 Byte der Grafikseite ab `$2000`, mit der Zeilenfolge des Apple II.
+- `.bin`: dieselben Daten als B-Datei von DOS 3.3, davor 4 Byte mit Ladeadresse und Länge.
+
+### OCP Art Studio (Amstrad CPC)
+
+- `.scr`: 16 384 Byte Bildschirmspeicher ab `&C000`; Zeile y liegt bei
+  (y mod 8) · `&800` + (y ÷ 8) · 80. Die Bits der Punkte folgen dem Modus (Mode 0 bis 2).
+- `.pal`: 239 Byte mit dem Modus, 16 Stiften zu je 12 Hardware-Farben (Animation, hier immer
+  gleich) und der Randfarbe. Stift n ist Farbe n des Ergebnisses; unbenutzte Stifte bekommen
+  die Farbe von Stift 0.
+- Beide Dateien haben einen AMSDOS-Kopf von 128 Byte: Name, Typ 2 (binär), Länge,
+  Ladeadresse und die Summe der Bytes 0 bis 66 in Byte 67 und 68.
+- Die Farben des Ergebnisses müssen zu den 27 Farben des CPC passen.
+
+### Bildschirmabzug (BBC Micro)
+
+- 20 480 Byte Bildschirmspeicher ab `&3000` in Mode 0, 1 oder 2: je Zeichenzelle 8 Byte
+  für 8 Zeilen, je Zeichenzeile 640 Byte.
+- Die Endung nennt den Modus (`.bb0`, `.bb1`, `.bb2`). Eine Palette steht nicht in der Datei.
+
 ## Feste Bildgröße
 
-Degas und MacPaint speichern immer einen ganzen Bildschirm. Ist das Ergebnis kleiner, etwa
-nach dem Zuschnitt, steht es oben links, und der Rest hat Farbnummer 0 (bei MacPaint weiß);
-Pixelkorn weist darauf hin. Ein größeres Ergebnis ist ein Fehler.
+Bis auf IFF und PCX speichern alle Formate einen ganzen Bildschirm. Ist das Ergebnis
+kleiner, etwa nach dem Zuschnitt, steht es oben links, und Pixelkorn weist darauf hin. Der
+Rest hat Farbnummer 0, bei MacPaint ist er weiß, bei Koala hat er die Hintergrundfarbe. Ein
+größeres Ergebnis ist ein Fehler.
 
 ## Quellen
 
@@ -96,12 +177,28 @@ Pixelkorn weist darauf hin. Ein größeres Ergebnis ist ein Fehler.
   Reference Manual für HAM6 und Extra Half-Brite. Für die Lage der HAM8-Steuerbits gibt es
   keine Herstellerquelle; die Belegung wie bei HAM6 in den obersten Ebenen ist mit dem
   unabhängigen Leseprogramm RECOIL gegengeprüft.
-
-Gegenprobe: RECOIL 7.0.1 liest die erzeugten IFF-Dateien (indiziert, Extra Half-Brite, HAM6,
-HAM8), alle Degas-Varianten samt STE und MacPaint wie erwartet. PCX liest RECOIL nicht; dort
-dienen Pillow und ein eigener Leser nach der ZSoft-Beschreibung als Gegenprobe.
 - PCX: ZSoft PCX Technical Reference Manual, Revision 5.
 - Degas: Beschreibungen von David Baggett und im MultimediaWiki, übereinstimmend; Atari,
   „Introduction to the STE“ für die STE-Palette.
 - MacPaint: Apple Technical Note PT24 (MacPaint Document Format); Apple Technical Note
   TN1023 (PackBits).
+- C64: Commodore 64 Programmer's Reference Guide für Bitmap, Bildschirmspeicher und Farb-RAM;
+  der Aufbau der Dateien von Koala Painter und Art Studio nach mehreren übereinstimmenden
+  Beschreibungen.
+- MSX: TMS9918A Data Manual (Texas Instruments) für Graphics II und Multicolor; der
+  BSAVE-Kopf nach mehreren übereinstimmenden Beschreibungen.
+- Apple II: Apple II Reference Manual (1979) für die Grafikseite; der Kopf der B-Datei von
+  DOS 3.3 nach übereinstimmenden Beschreibungen.
+- CPC: Speicheraufbau, Punktbits und AMSDOS-Kopf nach cpcwiki und dem Quelltext des
+  Assemblers Pasmo, übereinstimmend; die Palettendatei von OCP Art Studio nach cpcwiki.
+- BBC Micro: Bitlage und Speicheraufbau nach zwei übereinstimmenden Beschreibungen; die
+  Standardfarben von Mode 1 bestätigt RECOIL.
+
+Gegenprobe mit RECOIL 7.0.1:
+
+- **Wie erwartet gelesen:** IFF (indiziert, Extra Half-Brite, HAM6, HAM8), alle
+  Degas-Varianten samt STE, MacPaint, Koala, Art Studio, SC2, SC3, die CPC-Dateien in allen
+  drei Modi und die BBC-Abzüge.
+- **Apple II `.hgr`:** RECOIL zeigt sie einfarbig. Die Bits stimmen mit dem Ergebnis überein.
+- **Nicht gelesen:** die `.bin` mit DOS-3.3-Kopf und PCX. Für PCX dienen Pillow und ein
+  eigener Leser nach der ZSoft-Beschreibung als Gegenprobe.

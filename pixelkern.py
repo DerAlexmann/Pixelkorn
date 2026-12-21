@@ -20,6 +20,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -2274,19 +2275,28 @@ class Systemformat:
     def anzeigename(self, sprache: str = "de") -> str:
         return self.name if sprache == "de" else self.name_en
 
+    def dateityp(self, sprache: str = "de") -> str:
+        """Name im Speicherdialog: Format, System und alle Endungen, die entstehen."""
+        endungen = " + ".join(f"*{e}" for e in (self.endung, *self.begleitung))
+        return f"{self.anzeigename(sprache)} – {endungen}"
+
 
 _FORMATE = {
     "iff": ("IFF/ILBM (Amiga)", "IFF/ILBM (Amiga)", ".iff"),
     "pcx": ("PCX (PC Paintbrush)", "PCX (PC Paintbrush)", ".pcx"),
     "degas": ("Degas (Atari ST)", "Degas (Atari ST)", ""),
-    "macpaint": ("MacPaint", "MacPaint", ".mac"),
+    "macpaint": ("MacPaint (Macintosh)", "MacPaint (Macintosh)", ".mac"),
     "koala": ("Koala Painter (C64)", "Koala Painter (C64)", ".koa"),
     "artstudio": ("Art Studio (C64)", "Art Studio (C64)", ".art"),
-    "sc2": ("SC2 (MSX, Screen 2)", "SC2 (MSX, Screen 2)", ".sc2"),
-    "sc3": ("SC3 (MSX, Screen 3)", "SC3 (MSX, Screen 3)", ".sc3"),
-    "hgr": ("Apple II Hi-Res (roh)", "Apple II hi-res (raw)", ".hgr"),
-    "dos33": ("Apple II Hi-Res (DOS 3.3)", "Apple II hi-res (DOS 3.3)", ".bin"),
-    "cpc": ("OCP Art Studio (CPC)", "OCP Art Studio (CPC)", ".scr"),
+    "sc2": ("SC2, Screen 2 (MSX)", "SC2, Screen 2 (MSX)", ".sc2"),
+    "sc3": ("SC3, Screen 3 (MSX)", "SC3, Screen 3 (MSX)", ".sc3"),
+    "hgr": ("Hi-Res roh (Apple II)", "Hi-res raw (Apple II)", ".hgr"),
+    "dos33": (
+        "Hi-Res mit DOS-3.3-Kopf (Apple II)",
+        "Hi-res with DOS 3.3 header (Apple II)",
+        ".bin",
+    ),
+    "cpc": ("OCP Art Studio (Amstrad CPC)", "OCP Art Studio (Amstrad CPC)", ".scr"),
     "bbc": ("Bildschirmabzug (BBC Micro)", "Screen dump (BBC Micro)", ""),
 }
 SYSTEMFORMATE = tuple(_FORMATE)
@@ -3312,6 +3322,11 @@ def begleitpfade(pfad: str | Path, format_: Systemformat) -> list[Path]:
     return [pfad.with_suffix(endung) for endung in format_.begleitung]
 
 
+def _temp_pfad(ziel: Path) -> Path:
+    # Mit Faden-Kennung: Zwei Speichervorgänge der Oberfläche dürfen sich nicht treffen.
+    return ziel.with_name(f".{ziel.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+
+
 def systemformat_speichern(
     kennung: str,
     bild: np.ndarray,
@@ -3321,30 +3336,55 @@ def systemformat_speichern(
     hinweise: list[tuple[str, str]] | None = None,
 ) -> None:
     """Schreibt die Hauptdatei nach ``pfad`` und Begleitdateien daneben (gleicher Name,
-    deren Endung); vorhandene Dateien werden ersetzt. Scheitert eine Begleitdatei,
-    werden die schon geschriebenen Dateien wieder entfernt, damit kein Bild ohne seine
-    Palette liegen bleibt."""
+    deren Endung); vorhandene Dateien werden ersetzt.
+
+    Erst entstehen alle Dateien als Temp-Dateien, dann werden sie umbenannt. Scheitert
+    das Schreiben (Datenträger voll, Schreibschutz), bleiben die früheren Dateien also
+    unberührt. Scheitert erst ein Umbenennen, sagt die Meldung, welche Dateien schon neu
+    sind – Bild und Palette passen dann nicht zusammen."""
     pfad = Path(pfad)
     dateien = systemformat_dateien(kennung, bild, palette, modus, hinweise, pfad.stem)
-    geschrieben: list[Path] = []
-    for endung, daten in dateien:
-        ziel = pfad.with_suffix(endung) if endung else pfad
+    ziele = [pfad.with_suffix(endung) if endung else pfad for endung, _ in dateien]
+    temps = [_temp_pfad(ziel) for ziel in ziele]
+
+    def aufraeumen(reste: list[Path]) -> None:
+        # Scheitert auch das Aufräumen (Virenscanner hält die Datei), soll der eigentliche
+        # Fehler sichtbar bleiben; der Name der Temp-Datei steht dann in seiner Meldung.
+        for temp in reste:
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+
+    geschrieben = 0
+    try:
+        for temp, (_endung, daten) in zip(temps, dateien, strict=True):
+            temp.write_bytes(daten)
+            geschrieben += 1
+    except BaseException as fehler:
+        aufraeumen(temps)
+        if len(ziele) == 1 or not isinstance(fehler, OSError):
+            raise
+        name = ziele[geschrieben].name
+        raise PixelkornFehler(
+            f"{name} ließ sich nicht schreiben ({fehler}); es wurde nichts gespeichert, "
+            "vorhandene Dateien sind unverändert.",
+            f"{name} could not be written ({fehler}); nothing was saved, existing files "
+            "are unchanged.",
+        ) from fehler
+    for nummer, (temp, ziel) in enumerate(zip(temps, ziele, strict=True)):
         try:
-            sicher_schreiben(ziel, lambda datei, inhalt=daten: datei.write_bytes(inhalt))
-        except OSError as fehler:
-            if not geschrieben:
+            os.replace(temp, ziel)
+        except BaseException as fehler:
+            aufraeumen(temps[nummer:])
+            if nummer == 0 or not isinstance(fehler, OSError):
                 raise
-            for frueher in geschrieben:
-                with contextlib.suppress(OSError):
-                    frueher.unlink()
-            namen = ", ".join(frueher.name for frueher in geschrieben)
+            neu = ", ".join(z.name for z in ziele[:nummer])
             raise PixelkornFehler(
-                f"{ziel.name} ließ sich nicht schreiben ({fehler}); {namen} wurde wieder "
-                "entfernt, weil die Dateien nur zusammen passen.",
-                f"{ziel.name} could not be written ({fehler}); {namen} was removed again "
-                "because the files only fit together.",
+                f"{ziel.name} ließ sich nicht speichern ({fehler}); {neu} ist schon neu "
+                "gespeichert, die Dateien passen so nicht zusammen. Bitte noch einmal "
+                "speichern.",
+                f"{ziel.name} could not be saved ({fehler}); {neu} is already saved anew, so "
+                "the files do not fit together. Please save again.",
             ) from fehler
-        geschrieben.append(ziel)
 
 
 # ---------------------------------------------------------------------------

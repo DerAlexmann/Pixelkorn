@@ -31,8 +31,9 @@
 - **Speichern**: PNG im echten Raster, auf Wunsch indiziert oder ganzzahlig vergrößert; die
   genutzte Palette lässt sich als Palettendatei speichern.
 - **Systemformate**: das Ergebnis im Dateiformat des Systems, etwa IFF/ILBM mit HAM für den
-  Amiga, PCX für CGA bis VGA, Degas für den Atari ST und MacPaint; als Dateityp im
-  Speicherdialog oder mit `--format` (siehe [docs/formate.md](docs/formate.md)).
+  Amiga, PCX für CGA bis VGA, Degas für den Atari ST, MacPaint, Koala und Art Studio für den
+  C64, SC2/SC3 für MSX, Apple II Hi-Res, OCP Art Studio für den CPC und Bildschirmabzüge des
+  BBC Micro; als Dateityp im Speicherdialog oder mit `--format` (siehe [docs/formate.md](docs/formate.md)).
 - **CRT-Vorschau**: das Ergebnis wie auf einem Röhrenbildschirm mit Scanlines, Leuchtmaske und
   Leuchten, auf Wunsch auch als Bild zum Vorzeigen gespeichert.
 - **Voreinstellungen und Stapel**: alle Reglerwerte als JSON-Datei, viele Bilder auf einmal,
@@ -44,8 +45,8 @@
 Farbgrenzen je Zelle (C64 Hi-Res und Multicolor, TMS9918A) und Unterpaletten je Kachel (NES,
 Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color und Advance) hält
 Pixelkorn ein, ebenso Hold-and-Modify (HAM6, HAM8) beim Amiga, die Farbregel von Apple II
-Hi-Res und zwei Farben je Zeile beim Atari 2600. Geplant sind weitere Systemformate für
-C64, MSX, Apple II, CPC, BBC und die Konsolen (siehe [docs/konzept.md](docs/konzept.md)).
+Hi-Res und zwei Farben je Zeile beim Atari 2600. Geplant sind Systemformate für die
+Konsolen (siehe [docs/konzept.md](docs/konzept.md)).
 
 ## Systemvoraussetzungen
 
@@ -106,7 +107,7 @@ vergrößert; `--crt-scanlines` und `--crt-leuchten` (0–100, Vorgabe 50 und 30
 `--crt-maske keine|streifen|lochmaske` stellen ihn ein. Mit `--indiziert` und `--nur-sheet`
 geht das nicht; ein Sprite-Sheet bleibt Pixel-Art in der normalen Vergrößerung.
 `--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
-`--format iff|pcx|degas|macpaint` speichert im Dateiformat des Systems (braucht `--profil`);
+`--format iff|pcx|degas|macpaint|koala|…` speichert im Dateiformat des Systems (braucht `--profil`);
 ohne Angabe wählt eine bekannte Endung von `-o` das Format ([docs/formate.md](docs/formate.md)).
 
 Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
@@ -195,7 +196,8 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
   wie unter „Vergrößern“, mindestens 3-fach, mit „Pixelform des Systems“ auch in dieser Form.
   „Bild speichern“ bleibt Pixel-Art, und das CRT-Bild zählt nicht als gespeichertes Ergebnis.
 - **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
-  einen freien Dateinamen vor. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
+  einen freien Dateinamen vor, im Ordner der Vorlage oder in dem, in dem zuletzt gespeichert
+  wurde; dieser gilt bis zur nächsten Vorlage, auch nach einem Systemwechsel. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
   Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder
   Abbrechen.
 - **Leeren**: entfernt Vorlage und Ergebnis aus dem Fenster, die Einstellungen bleiben. Das lässt

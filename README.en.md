@@ -29,8 +29,9 @@
 - **Save**: PNG in the true grid, optionally indexed or scaled up by a whole factor; the palette
   in use can be saved as a palette file.
 - **System formats**: the result in the system's file format, such as IFF/ILBM with HAM for
-  the Amiga, PCX for CGA to VGA, Degas for the Atari ST and MacPaint; as a file type in the
-  save dialog or with `--format` (see [docs/formate.en.md](docs/formate.en.md)).
+  the Amiga, PCX for CGA to VGA, Degas for the Atari ST, MacPaint, Koala and Art Studio for
+  the C64, SC2/SC3 for MSX, Apple II hi-res, OCP Art Studio for the CPC and BBC Micro screen
+  dumps; as a file type in the save dialog or with `--format` (see [docs/formate.en.md](docs/formate.en.md)).
 - **CRT preview**: the result as on a tube screen with scanlines, phosphor mask and glow,
   optionally also saved as an image to show off.
 - **Presets and batches**: all slider values as a JSON file, many images at once, optionally
@@ -42,9 +43,8 @@
 Pixelkorn keeps colour limits per cell (C64 hi-res and multicolour, TMS9918A) and subpalettes
 per tile (NES, Master System, Game Gear, Mega Drive, PC Engine, SNES, Game Boy Color and
 Advance), as well as hold-and-modify (HAM6, HAM8) on the Amiga, the Apple II hi-res colour
-rule and two colours per line on the Atari 2600. Planned are further system formats for the
-C64, MSX, Apple II, CPC, BBC and the consoles (see [docs/konzept.md](docs/konzept.md), in
-German).
+rule and two colours per line on the Atari 2600. Planned are system formats for the consoles
+(see [docs/konzept.md](docs/konzept.md), in German).
 
 ## System requirements
 
@@ -105,7 +105,7 @@ images in the tube look instead of as pixel art, scaled at least 3×; `--crt-sca
 (none, stripes, shadow mask) adjust it. It does not work with `--indiziert` or `--nur-sheet`;
 a sprite sheet stays pixel art at the normal scale. [docs/stapel.en.md](docs/stapel.en.md) describes `--voreinstellung`
 (preset), `--gemeinsame-palette` (shared palette) and `--sheet`.
-`--format iff|pcx|degas|macpaint` saves in the system's file format (needs `--profil`);
+`--format iff|pcx|degas|macpaint|koala|…` saves in the system's file format (needs `--profil`);
 without it a known extension of `-o` chooses the format ([docs/formate.en.md](docs/formate.en.md)).
 
 The options are in German (`--breite` width, `--farben` colours, `--skalieren` scale,
@@ -194,7 +194,8 @@ The window tests need a display and are skipped without one. Setting the environ
   system” also in that shape. “Save image” stays pixel art, and the CRT image does not count as
   a saved result.
 - **Save**: Ctrl+S saves the image, Ctrl+Shift+S the palette. The dialog suggests a free file
-  name. If the result has changed since it was last saved, Pixelkorn asks before a new image,
+  name, in the folder of the template or in the one last saved to; that folder applies until the
+  next template, also after switching systems. If the result has changed since it was last saved, Pixelkorn asks before a new image,
   before "Clear" and before closing: Save, Discard or Cancel.
 - **Clear**: removes source and result from the window; the settings stay. This cannot be undone,
   so Pixelkorn asks first.

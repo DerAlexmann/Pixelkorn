@@ -7,6 +7,7 @@ jedes Format wurde zusätzlich mit RECOIL gegengeprüft.
 
 import dataclasses
 import struct
+import threading
 
 import numpy as np
 import pytest
@@ -692,41 +693,110 @@ def test_speichern_nimmt_den_namen_vom_ziel(tmp_path):
     assert (tmp_path / "bild.v2.pal").read_bytes()[1:12] == b"BILDV2  PAL"
 
 
-def _zweiter_schreibt_nicht(monkeypatch, welcher=2):
-    echt = pk.sicher_schreiben
-    aufrufe = []
+def _sperren(ziel):
+    """Ein Ordner an der Stelle der Temp-Datei lässt das Schreiben von ``ziel`` scheitern."""
+    sperre = pk._temp_pfad(ziel)
+    sperre.mkdir()
+    return sperre
 
-    def schreiben(pfad, funktion):
-        aufrufe.append(pfad)
-        if len(aufrufe) == welcher:
+
+def _cpc_speichern(tmp_path):
+    _profil, modus = _modus("cpc:3")
+    farben = _cpc_farben(2)
+    pk.systemformat_speichern("cpc", _zufall(farben, 2, 8), farben, modus, tmp_path / "b.scr")
+
+
+def _alte_dateien(tmp_path):
+    for name in ("b.scr", "b.pal"):
+        (tmp_path / name).write_bytes(b"alt")
+
+
+@pytest.mark.parametrize("gesperrt", ["b.scr", "b.pal"])
+def test_schreiben_scheitert_laesst_die_alten_dateien(tmp_path, gesperrt):
+    _alte_dateien(tmp_path)
+    sperre = _sperren(tmp_path / gesperrt)
+    with pytest.raises(pk.PixelkornFehler, match=f"{gesperrt} ließ sich nicht schreiben.*nichts"):
+        _cpc_speichern(tmp_path)
+    assert (tmp_path / "b.scr").read_bytes() == (tmp_path / "b.pal").read_bytes() == b"alt"
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["b.pal", "b.scr", sperre.name])
+
+
+def test_schreiben_scheitert_ohne_alte_dateien(tmp_path):
+    sperre = _sperren(tmp_path / "b.pal")
+    with pytest.raises(pk.PixelkornFehler):
+        _cpc_speichern(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == [sperre.name]
+
+
+def test_einzelne_datei_scheitert_mit_dem_ursprungsfehler(tmp_path):
+    _profil, modus = _modus("c64:2")
+    (tmp_path / "x.koa").write_bytes(b"alt")
+    _sperren(tmp_path / "x.koa")
+    farben = modus.palette[:4]
+    with pytest.raises(OSError):
+        pk.systemformat_speichern("koala", _zufall(farben, 4, 8), farben, modus, tmp_path / "x.koa")
+    assert (tmp_path / "x.koa").read_bytes() == b"alt"
+
+
+def _ersetzen_scheitert(monkeypatch, endung):
+    echt = pk.os.replace
+
+    def ersetzen(quelle, ziel):
+        if str(ziel).endswith(endung):
             raise PermissionError("gesperrt")
-        echt(pfad, funktion)
+        echt(quelle, ziel)
 
-    monkeypatch.setattr(pk, "sicher_schreiben", schreiben)
-
-
-def test_begleitdatei_scheitert_entfernt_die_hauptdatei(tmp_path, monkeypatch):
-    _profil, modus = _modus("cpc:3")
-    farben = _cpc_farben(2)
-    _zweiter_schreibt_nicht(monkeypatch)
-    with pytest.raises(pk.PixelkornFehler, match="b.pal ließ sich nicht schreiben.*b.scr wurde"):
-        pk.systemformat_speichern("cpc", _zufall(farben, 2, 8), farben, modus, tmp_path / "b.scr")
-    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setattr(pk.os, "replace", ersetzen)
 
 
-def test_hauptdatei_scheitert_meldet_den_fehler(tmp_path, monkeypatch):
-    _profil, modus = _modus("cpc:3")
-    farben = _cpc_farben(2)
-    _zweiter_schreibt_nicht(monkeypatch, welcher=1)
+def test_ersetzen_der_begleitdatei_scheitert(tmp_path, monkeypatch):
+    _alte_dateien(tmp_path)
+    _ersetzen_scheitert(monkeypatch, ".pal")
+    with pytest.raises(
+        pk.PixelkornFehler, match="b.pal ließ sich nicht speichern.*b.scr ist schon"
+    ):
+        _cpc_speichern(tmp_path)
+    assert (tmp_path / "b.scr").read_bytes() != b"alt"
+    assert (tmp_path / "b.pal").read_bytes() == b"alt"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b.pal", "b.scr"]
+
+
+def test_ersetzen_der_hauptdatei_scheitert(tmp_path, monkeypatch):
+    _alte_dateien(tmp_path)
+    _ersetzen_scheitert(monkeypatch, ".scr")
     with pytest.raises(PermissionError):
-        pk.systemformat_speichern("cpc", _zufall(farben, 2, 8), farben, modus, tmp_path / "b.scr")
+        _cpc_speichern(tmp_path)
+    assert (tmp_path / "b.scr").read_bytes() == (tmp_path / "b.pal").read_bytes() == b"alt"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["b.pal", "b.scr"]
 
 
-def test_cli_begleitdatei_scheitert(vorlage, tmp_path, monkeypatch, capsys):
-    _zweiter_schreibt_nicht(monkeypatch)
+def test_abbruch_beim_ersetzen_laesst_keine_temp_datei(tmp_path, monkeypatch):
+    echt = pk.os.replace
+
+    def ersetzen(quelle, ziel):
+        echt(quelle, ziel)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pk.os, "replace", ersetzen)
+    with pytest.raises(KeyboardInterrupt):
+        _cpc_speichern(tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == ["b.scr"]
+
+
+def test_temp_pfad_je_faden_verschieden(tmp_path):
+    namen = []
+    faden = threading.Thread(target=lambda: namen.append(pk._temp_pfad(tmp_path / "b.scr")))
+    faden.start()
+    faden.join(10)
+    assert namen and namen[0] != pk._temp_pfad(tmp_path / "b.scr")
+    assert namen[0].name.startswith(".b.scr.") and namen[0].suffix == ".tmp"
+
+
+def test_cli_begleitdatei_scheitert(vorlage, tmp_path, capsys):
+    sperre = _sperren(tmp_path / "b.pal")
     assert pk.main([str(vorlage), "--profil", "cpc:2", "-o", str(tmp_path / "b.scr")]) == 1
-    assert "wieder entfernt" in capsys.readouterr().err
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["v.png"]
+    assert "nichts gespeichert" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["v.png", sperre.name])
 
 
 def test_gruppe_reservieren_ueberspringt_teilbelegte(tmp_path):
