@@ -16,6 +16,7 @@ def test_version_ist_gesetzt():
     [
         ("couldn't read init.tcl", 2, True),
         ("couldn't read init.tcl", 3, False),
+        ("Can't find a usable tk.tcl", 2, True),
         ("no display", 1, False),
     ],
 )

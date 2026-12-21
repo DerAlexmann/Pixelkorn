@@ -45,14 +45,14 @@ def _unsichtbar(fenster) -> None:
 
 
 def tk_starten():
-    """tk.Tk(); Tcl 8.6 kann unter Windows vereinzelt seine init.tcl nicht lesen, dann nochmal."""
+    """tk.Tk(); liest Tcl 8.6 unter Windows eine eigene Startdatei (*.tcl) mal nicht, nochmal."""
     import tkinter as tk
 
     for _ in range(3):
         try:
             return tk.Tk()
         except tk.TclError as fehler:
-            if "init.tcl" not in str(fehler):
+            if ".tcl" not in str(fehler):
                 raise
             letzter = fehler
     raise letzter
