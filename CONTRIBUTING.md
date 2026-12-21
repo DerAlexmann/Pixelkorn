@@ -24,6 +24,7 @@ gehören nicht ins Issue, sondern in eine private Meldung – siehe [SECURITY.md
 | `icon_erzeugen.py` | Programmsymbol erzeugen |
 | `werkzeuge/bildschirmfotos.py` | Bilder der READMEs erzeugen |
 | `build.cmd`, `pixelkorn.spec`, `werkzeuge/exe_bauen.py` | EXE bauen (PyInstaller), Lizenzen beilegen, ZIP packen |
+| `.github/workflows/`, `werkzeuge/release_text.py` | Prüfungen auf GitHub, Release-Entwurf bei einem Versions-Tag |
 
 ## Entwickeln
 

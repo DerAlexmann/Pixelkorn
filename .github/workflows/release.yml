@@ -1,0 +1,80 @@
+name: Release
+
+# Baut bei einem Versions-Tag (z. B. v1.0.0) das ZIP für Windows und legt damit
+# einen Release-Entwurf an. Veröffentlicht wird er von Hand.
+#
+# Probelauf ohne Tag über workflow_dispatch: Er baut und prüft alles, nur der
+# Job „Entwurf anlegen“ bleibt aus.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Schreiben darf allein der Job, der den Entwurf anlegt.
+permissions:
+  contents: read
+
+jobs:
+  # Ein Tag startet ci.yml nicht von selbst; ohne diesen Job entstünde der Entwurf
+  # auch von einem Commit, dessen Tests rot sind.
+  pruefen:
+    name: Prüfen
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    name: Windows-Version bauen
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # Prüft auch Versionsangaben, Lizenzen, Links und ZIP-Inhalt und lässt
+      # beide EXEs einmal laufen (werkzeuge/exe_bauen.py).
+      - name: Bauen, Lizenzen beilegen, Rauchtest
+        shell: cmd
+        run: build.cmd
+
+      # Verlangt ZIP und Prüfsumme einzeln; bei einem Tag müssen Version und
+      # CHANGELOG dazu passen.
+      - name: Anhänge prüfen und Release-Text schreiben
+        run: python werkzeuge/release_text.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            dist/Pixelkorn-*-win64.zip
+            dist/Pixelkorn-*-win64.zip.sha256
+            dist/release-text.md
+
+  entwurf:
+    name: Entwurf anlegen
+    needs: [pruefen, windows]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: dist
+
+      # gh ist auf dem Runner vorinstalliert. Eine fremde Action liefe hier mit
+      # Schreibrecht auf das Repository.
+      - name: Entwurf mit ZIP und Prüfsumme
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          zip="dist/Pixelkorn-${TAG#v}-win64.zip"
+          (cd dist && sha256sum --check "$(basename "$zip").sha256")
+          gh release create "$TAG" "$zip" "$zip.sha256" --draft --verify-tag \
+            --title "Pixelkorn ${TAG#v}" --notes-file dist/release-text.md

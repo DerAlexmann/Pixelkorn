@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # release.yml verlangt dieselben Prüfungen
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruff:
+    name: Ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install "ruff>=0.6"
+      - run: ruff check --output-format=github .
+      - run: ruff format --check .
+
+  tests:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Die älteste zugesagte Fassung. Die Tests des Baus entfallen hier: Die
+          # EXE entsteht nie damit, und die festen Bauversionen gibt es dafür nicht.
+          - python-version: "3.10"
+            pakete: -r requirements-dev.txt
+            auswahl: --ignore-glob=*test_auslieferung*.py
+          # Die Fassung, mit der die EXE entsteht, samt festen Bauversionen
+          - python-version: "3.14"
+            pakete: -r requirements-dev.txt -r requirements-build.txt
+            auswahl: ""
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install ${{ matrix.pakete }}
+      - name: Tests
+        env:
+          # Ohne Bildschirm fielen die Fenstertests sonst still weg
+          PIXELKORN_UI_PFLICHT: "1"
+        run: python -m pytest -q ${{ matrix.auswahl }}
+
+  bau:
+    name: Probebau der EXE
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      # Derselbe Bau wie beim Release: Eine unverträgliche Bauversion von
+      # Dependabot fällt so im Pull Request auf und nicht erst beim Tag.
+      - name: Bauen, Lizenzen beilegen, Rauchtest
+        shell: cmd
+        run: build.cmd

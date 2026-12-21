@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # increase-if-necessary lässt die Untergrenzen in requirements.txt in Ruhe: Sie
+  # nennen die älteste laufende Fassung. Angehoben werden nur die festen
+  # Bauversionen in requirements-build.txt.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    versioning-strategy: increase-if-necessary
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5

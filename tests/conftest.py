@@ -33,6 +33,8 @@ def ui_modul():
 def ui(ui_modul, tmp_path, monkeypatch):
     """Die Oberfläche mit Einstellungen in einem leeren Testordner."""
     monkeypatch.setattr(ui_modul, "_APP_ORDNER", tmp_path)
+    # Die Tests erwarten deutsche Texte, auch auf einem englischen Windows.
+    monkeypatch.setattr(ui_modul, "system_sprache", lambda: "de")
     return ui_modul
 
 
