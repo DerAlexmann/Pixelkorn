@@ -2298,6 +2298,21 @@ _FORMATE = {
     ),
     "cpc": ("OCP Art Studio (Amstrad CPC)", "OCP Art Studio (Amstrad CPC)", ".scr"),
     "bbc": ("Bildschirmabzug (BBC Micro)", "Screen dump (BBC Micro)", ""),
+    "nes": ("Kacheln (NES)", "Tiles (NES)", ".chr"),
+    "sms": ("Kacheln (Master System)", "Tiles (Master System)", ".chr"),
+    "gg": ("Kacheln (Game Gear)", "Tiles (Game Gear)", ".chr"),
+    "md": ("Kacheln (Mega Drive)", "Tiles (Mega Drive)", ".chr"),
+    "snes": ("Kacheln 4 Bit (SNES)", "4-bit tiles (SNES)", ".chr"),
+    "snes8": ("Kacheln 8 Bit (SNES)", "8-bit tiles (SNES)", ".chr"),
+    "gbc": ("Kacheln (Game Boy Color)", "Tiles (Game Boy Color)", ".chr"),
+    "gba": ("Kacheln 4 Bit (Game Boy Advance)", "4-bit tiles (Game Boy Advance)", ".chr"),
+    "gba8": ("Kacheln 8 Bit (Game Boy Advance)", "8-bit tiles (Game Boy Advance)", ".chr"),
+    "gba-bitmap": (
+        "Bitmap Modus 4 (Game Boy Advance)",
+        "Bitmap mode 4 (Game Boy Advance)",
+        ".bin",
+    ),
+    "pce": ("Kacheln (PC Engine)", "Tiles (PC Engine)", ".chr"),
 }
 SYSTEMFORMATE = tuple(_FORMATE)
 _SYSTEM_ENDUNGEN = (
@@ -2317,8 +2332,17 @@ _SYSTEM_ENDUNGEN = (
     ".bb0",
     ".bb1",
     ".bb2",
+    ".chr",
 )
-_BEGLEITUNG = {"cpc": (".pal",)}
+_KACHEL_BEGLEITUNG = (".pal", ".map")
+_BEGLEITUNG = {
+    "cpc": (".pal",),
+    **dict.fromkeys(
+        ("nes", "sms", "gg", "md", "snes", "snes8", "gba", "gba8", "pce"), _KACHEL_BEGLEITUNG
+    ),
+    "gbc": (*_KACHEL_BEGLEITUNG, ".atr"),
+    "gba-bitmap": (".pal",),
+}
 _PROFIL_FORMATE = {
     "amiga-ocs": "iff",
     "amiga-aga": "iff",
@@ -2334,6 +2358,14 @@ _PROFIL_FORMATE = {
     "apple-ii": ("hgr", "dos33"),
     "cpc": "cpc",
     "bbc": "bbc",
+    "nes": "nes",
+    "master-system": "sms",
+    "game-gear": "gg",
+    "mega-drive": "md",
+    "snes": "snes",
+    "game-boy-color": "gbc",
+    "game-boy-advance": "gba",
+    "pc-engine": "pce",
 }
 # Degas: Auflösungswort 0, 1, 2 mit Bildschirmgröße und Zahl der Bitebenen.
 _DEGAS_AUFLOESUNGEN = ((320, 200, 4), (640, 200, 2), (640, 400, 1))
@@ -2379,6 +2411,28 @@ HINWEIS_FORMAT_KLEINER = (
     "The result is smaller than the format's screen; it sits top left, the rest has "
     "colour number 0.",
 )
+HINWEIS_FORMAT_DURCHSICHTIG_KACHEL = (
+    "Das Format kennt keine Durchsichtigkeit; durchsichtige Pixel bekommen Farbe 0 ihrer "
+    "Unterpalette, halbdurchsichtige werden deckend.",
+    "The format has no transparency; transparent pixels get colour 0 of their subpalette, "
+    "semi-transparent ones become opaque.",
+)
+HINWEIS_FORMAT_DURCHSICHTIG_HINTERGRUND = (
+    "Durchsichtige Pixel bekommen Farbe 0; dort zeigt die Konsole die Hintergrundfarbe. "
+    "Halbdurchsichtige werden deckend.",
+    "Transparent pixels get colour 0, where the console shows the backdrop colour. "
+    "Semi-transparent ones become opaque.",
+)
+HINWEIS_KACHELN_AUFGEFUELLT = (
+    "Das Ergebnis ist rechts und unten auf ganze Kacheln aufgefüllt; der Rand hat Farbe 0.",
+    "The result is padded to whole tiles on the right and bottom; the margin has colour 0.",
+)
+HINWEIS_SCHATTEN_LICHT = (
+    "Schatten und Licht stehen nicht in den Dateien: Pixel mit abgedunkelter oder "
+    "aufgehellter Farbe haben dort ihre Grundfarbe, alle Kacheln die Priorität 1.",
+    "Shadow and highlight are not in the files: pixels with a darkened or brightened "
+    "colour have their base colour there, all tiles have priority 1.",
+)
 HINWEIS_FORMAT_KLEINER_HINTERGRUND = (
     "Das Ergebnis ist kleiner als der Bildschirm des Formats; es steht oben links, der "
     "Rest hat die Hintergrundfarbe.",
@@ -2399,6 +2453,10 @@ def systemformate(profil: Profil | None, modus: Modus | None) -> tuple[Systemfor
         kennungen = ("artstudio",) if modus.zellen.breite == 8 else ("koala",)
     elif profil.kennung == "tms9918a":
         kennungen = {(256, 192): ("sc2",), (64, 48): ("sc3",)}.get((modus.breite, modus.hoehe), ())
+    elif profil.kennung == "snes" and modus.kacheln is None:
+        kennungen = ("snes8",)
+    elif profil.kennung == "game-boy-advance" and modus.kacheln is None:
+        kennungen = ("gba8", "gba-bitmap")
     formate = []
     for kennung in kennungen:
         name, name_en, endung = _FORMATE[kennung]
@@ -2473,6 +2531,24 @@ def _farbnummern(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
     return np.where(sichtbar, ordnung[lage], 0)
 
 
+def _flaeche_pruefen(
+    w: int,
+    h: int,
+    breite: int,
+    hoehe: int,
+    hinweise: list[tuple[str, str]] | None,
+    kleiner: tuple[str, str] = HINWEIS_FORMAT_KLEINER,
+) -> None:
+    if h > hoehe or w > breite:
+        raise PixelkornFehler(
+            f"Das Ergebnis ({w} × {h}) ist größer als der Bildschirm des Formats "
+            f"({breite} × {hoehe}).",
+            f"The result ({w} × {h}) is larger than the format's screen ({breite} × {hoehe}).",
+        )
+    if (h, w) != (hoehe, breite) and hinweise is not None:
+        hinweise.append(kleiner)
+
+
 def _auf_flaeche(
     nummern: np.ndarray,
     breite: int,
@@ -2483,14 +2559,7 @@ def _auf_flaeche(
 ) -> np.ndarray:
     """Die Nummern oben links auf eine Fläche fester Größe, der Rest ``fuellung``."""
     h, w = nummern.shape
-    if h > hoehe or w > breite:
-        raise PixelkornFehler(
-            f"Das Ergebnis ({w} × {h}) ist größer als der Bildschirm des Formats "
-            f"({breite} × {hoehe}).",
-            f"The result ({w} × {h}) is larger than the format's screen ({breite} × {hoehe}).",
-        )
-    if (h, w) != (hoehe, breite) and hinweise is not None:
-        hinweise.append(kleiner)
+    _flaeche_pruefen(w, h, breite, hoehe, hinweise, kleiner)
     flaeche = np.full((hoehe, breite), fuellung, np.int64)
     flaeche[:h, :w] = nummern
     return flaeche
@@ -3252,6 +3321,559 @@ def bbc_daten(
     return werte.reshape(32, 8, 80).transpose(0, 2, 1).astype(np.uint8).tobytes()
 
 
+# ---------------------------------------------------------------------------
+# Konsolen: Kacheln, Palette und Kachelkarte im Format der Hardware
+# ---------------------------------------------------------------------------
+# Belege (Hardware-Referenzen der Entwicklergemeinden, Herstellerhandbücher waren nicht
+# erreichbar); jede Belegung ist mit SuperFamiconv bzw. NESTiler gegengeprüft:
+# NES nesdev-Wiki (PPU pattern tables, nametables, attribute tables, palettes);
+# SNES fullsnes und SNES-Dev-Wiki; Game Boy Color Pan Docs; Game Boy Advance GBATEK;
+# Master System und Game Gear SMS Power (Talbot-Watkins, VDP-Doku; CRAM des Game Gear);
+# Mega Drive WSdev-Wiki und Sega-Retro „Plane mappings“; PC Engine Data Crystal
+# „Video (TG-16)“ und „VDC Reference Manual“.
+
+KACHEL = 8
+
+
+def _ebenen_bytes(kacheln: np.ndarray, ebenen: int) -> np.ndarray:
+    """Je Kachel, Bitebene und Zeile ein Byte, das höchste Bit ist der linke Pixel
+    (Kacheln × Ebenen × 8)."""
+    gewichte = 1 << np.arange(7, -1, -1)
+    return np.stack(
+        [(((kacheln >> ebene) & 1) * gewichte).sum(-1) for ebene in range(ebenen)], axis=1
+    ).astype(np.uint8)
+
+
+def _kacheln_nes(k: np.ndarray) -> np.ndarray:
+    # Ebene 0 mit 8 Zeilen, dann Ebene 1.
+    return _ebenen_bytes(k, 2)
+
+
+def _kacheln_gb(k: np.ndarray) -> np.ndarray:
+    # Je Zeile das Byte der niedrigen, dann das der hohen Bits.
+    return _ebenen_bytes(k, 2).transpose(0, 2, 1)
+
+
+def _kacheln_paarweise(k: np.ndarray, ebenen: int) -> np.ndarray:
+    # SNES, PC Engine: je zwei Ebenen zeilenweise verschränkt, dann die nächsten zwei.
+    e = _ebenen_bytes(k, ebenen).reshape(len(k), ebenen // 2, 2, KACHEL)
+    return e.transpose(0, 1, 3, 2)
+
+
+def _kacheln_sms(k: np.ndarray) -> np.ndarray:
+    # Je Zeile vier Bytes, Ebene 0 zuerst.
+    return _ebenen_bytes(k, 4).transpose(0, 2, 1)
+
+
+def _kacheln_md(k: np.ndarray) -> np.ndarray:
+    # Je Byte zwei Pixel, das hohe Halbbyte ist der linke.
+    return ((k[..., 0::2] << 4) | k[..., 1::2]).astype(np.uint8)
+
+
+def _kacheln_gba4(k: np.ndarray) -> np.ndarray:
+    # Je Byte zwei Pixel, das niedrige Halbbyte ist der linke.
+    return (k[..., 0::2] | (k[..., 1::2] << 4)).astype(np.uint8)
+
+
+def _kacheln_gba8(k: np.ndarray) -> np.ndarray:
+    return k.astype(np.uint8)
+
+
+def _kanal_stufen(farben: np.ndarray, stufen: Sequence[int], system: str) -> np.ndarray:
+    """Je Farbe und Kanal die Nummer der Stufe (M × 3); Farben außerhalb der Stufen sind
+    ein Fehler, denn das Ergebnis besteht nur aus Farben des Systems."""
+    stufen_ = np.asarray(stufen, np.int64)
+    lage = np.abs(farben.astype(np.int64)[..., None] - stufen_).argmin(-1)
+    falsch = (stufen_[lage] != farben).any(1)
+    if falsch.any():
+        r, g, b = (int(c) for c in farben[int(np.argmax(falsch))])
+        raise PixelkornFehler(
+            f"Die Farbe #{r:02x}{g:02x}{b:02x} kann {system} nicht zeigen.",
+            f"{system} cannot show the colour #{r:02x}{g:02x}{b:02x}.",
+        )
+    return lage
+
+
+def _farben_bgr555(farben: np.ndarray) -> bytes:
+    s = _kanal_stufen(farben, _stufen(5), "die Konsole")
+    return (s[:, 0] | s[:, 1] << 5 | s[:, 2] << 10).astype("<u2").tobytes()
+
+
+def _farben_sms(farben: np.ndarray) -> bytes:
+    s = _kanal_stufen(farben, _stufen(2), "das Master System")
+    return (s[:, 0] | s[:, 1] << 2 | s[:, 2] << 4).astype(np.uint8).tobytes()
+
+
+def _farben_gg(farben: np.ndarray) -> bytes:
+    s = _kanal_stufen(farben, _stufen(4), "der Game Gear")
+    return (s[:, 0] | s[:, 1] << 4 | s[:, 2] << 8).astype("<u2").tobytes()
+
+
+def _farben_md(farben: np.ndarray) -> bytes:
+    s = _kanal_stufen(farben, MEGA_DRIVE_STUFEN, "der Mega Drive")
+    return (s[:, 0] << 1 | s[:, 1] << 5 | s[:, 2] << 9).astype(">u2").tobytes()
+
+
+def _farben_pce(farben: np.ndarray) -> bytes:
+    s = _kanal_stufen(farben, _stufen(3), "die PC Engine")
+    return (s[:, 2] | s[:, 0] << 3 | s[:, 1] << 6).astype("<u2").tobytes()
+
+
+def nes_nummern(farben: np.ndarray) -> np.ndarray:
+    """Je Farbe ihre Nummer im NES-Farbraum. Schwarz wird $0F, denn $0D liegt unter dem
+    Austastpegel und stört manche Fernseher; sonst gilt bei gleichen Farben die
+    kleinste Nummer."""
+    tabelle = _rgb_schluessel(nes_farben())
+    reihenfolge = [0x0F, *(n for n in range(64) if n not in (0x0D, 0x0F))]
+    nummern = {}
+    for n in reversed(reihenfolge):
+        nummern[int(tabelle[n])] = n
+    ergebnis = []
+    for farbe, schluessel in zip(farben, _rgb_schluessel(farben), strict=True):
+        if int(schluessel) not in nummern:
+            r, g, b = (int(c) for c in farbe)
+            raise PixelkornFehler(
+                f"Die Farbe #{r:02x}{g:02x}{b:02x} kann das NES nicht zeigen.",
+                f"The NES cannot show the colour #{r:02x}{g:02x}{b:02x}.",
+            )
+        ergebnis.append(nummern[int(schluessel)])
+    return np.array(ergebnis, np.uint8)
+
+
+def _farben_nes(farben: np.ndarray) -> bytes:
+    return nes_nummern(farben).tobytes()
+
+
+@dataclass(frozen=True)
+class _Konsole:
+    name: tuple[str, str]
+    kachel: Callable[[np.ndarray], np.ndarray]
+    farbe: Callable[[np.ndarray], bytes]
+    # Platz im Kachelspeicher und Zahl der Kachelnummern, die die Karte fassen kann.
+    grenze: int
+    feld: int
+    spiegeln: bool
+    # Bitlage eines Karteneintrags: Spiegeln waagerecht, senkrecht, Unterpalette,
+    # Priorität (je ``None``, wenn es das nicht gibt) und Byte-Reihenfolge.
+    h_bit: int | None = None
+    v_bit: int | None = None
+    pal_bit: int | None = None
+    prio_bit: int | None = None
+    format_: str = "<u2"
+    # Was die Hardware für die Kachelregel des Modus zulässt: Größe der Farbregion,
+    # Farben und Unterpaletten; ``None`` für die Formate mit 256 Farben ohne Regel.
+    regel: tuple[int, int, int, int] | None = (8, 8, 16, 16)
+
+    def eintraege(
+        self, nummer: np.ndarray, pal: np.ndarray, h: np.ndarray, v: np.ndarray, prio: int
+    ) -> bytes:
+        wert = nummer & (self.feld - 1)
+        if self.h_bit is not None:
+            wert = wert | h << self.h_bit | v << self.v_bit
+        if self.pal_bit is not None:
+            wert = wert | pal << self.pal_bit
+        if self.prio_bit is not None:
+            wert = wert | prio << self.prio_bit
+        return wert.astype(self.format_).tobytes()
+
+
+_KONSOLEN = {
+    "nes": _Konsole(
+        ("Das NES", "The NES"),
+        _kacheln_nes,
+        _farben_nes,
+        grenze=256,
+        feld=256,
+        spiegeln=False,
+        regel=(16, 16, 4, 4),
+    ),
+    "sms": _Konsole(
+        ("Das Master System", "The Master System"),
+        _kacheln_sms,
+        _farben_sms,
+        grenze=448,
+        feld=512,
+        spiegeln=True,
+        h_bit=9,
+        v_bit=10,
+        pal_bit=11,
+        regel=(8, 8, 16, 2),
+    ),
+    "gg": _Konsole(
+        ("Der Game Gear", "The Game Gear"),
+        _kacheln_sms,
+        _farben_gg,
+        grenze=448,
+        feld=512,
+        spiegeln=True,
+        h_bit=9,
+        v_bit=10,
+        pal_bit=11,
+        regel=(8, 8, 16, 2),
+    ),
+    "md": _Konsole(
+        ("Der Mega Drive", "The Mega Drive"),
+        _kacheln_md,
+        _farben_md,
+        grenze=2048,
+        feld=2048,
+        spiegeln=True,
+        h_bit=11,
+        v_bit=12,
+        pal_bit=13,
+        prio_bit=15,
+        format_=">u2",
+        regel=(8, 8, 16, 4),
+    ),
+    "snes": _Konsole(
+        ("Das SNES", "The SNES"),
+        lambda k: _kacheln_paarweise(k, 4),
+        _farben_bgr555,
+        grenze=1024,
+        feld=1024,
+        spiegeln=True,
+        h_bit=14,
+        v_bit=15,
+        pal_bit=10,
+        regel=(8, 8, 16, 8),
+    ),
+    "snes8": _Konsole(
+        ("Das SNES", "The SNES"),
+        lambda k: _kacheln_paarweise(k, 8),
+        _farben_bgr555,
+        grenze=1024,
+        feld=1024,
+        spiegeln=True,
+        h_bit=14,
+        v_bit=15,
+        regel=None,
+    ),
+    # Der Game Boy Color hat eine eigene Attributkarte (siehe konsole_dateien).
+    "gbc": _Konsole(
+        ("Der Game Boy Color", "The Game Boy Color"),
+        _kacheln_gb,
+        _farben_bgr555,
+        grenze=512,
+        feld=512,
+        spiegeln=True,
+        regel=(8, 8, 4, 8),
+    ),
+    "gba": _Konsole(
+        ("Der Game Boy Advance", "The Game Boy Advance"),
+        _kacheln_gba4,
+        _farben_bgr555,
+        grenze=1024,
+        feld=1024,
+        spiegeln=True,
+        h_bit=10,
+        v_bit=11,
+        pal_bit=12,
+        regel=(8, 8, 16, 16),
+    ),
+    "gba8": _Konsole(
+        ("Der Game Boy Advance", "The Game Boy Advance"),
+        _kacheln_gba8,
+        _farben_bgr555,
+        grenze=1024,
+        feld=1024,
+        spiegeln=True,
+        h_bit=10,
+        v_bit=11,
+        regel=None,
+    ),
+    "pce": _Konsole(
+        ("Die PC Engine", "The PC Engine"),
+        lambda k: _kacheln_paarweise(k, 4),
+        _farben_pce,
+        grenze=2048,
+        feld=4096,
+        spiegeln=False,
+        pal_bit=12,
+        regel=(8, 8, 16, 16),
+    ),
+}
+# Hier ist Farbe 0 jeder Unterpalette durchsichtig, die Konsole zeigt dort die
+# Hintergrundfarbe; beim Master System, Game Gear und Game Boy Color nicht.
+_FARBE0_HINTERGRUND = ("nes", "md", "snes", "snes8", "gba", "gba8", "pce")
+NES_BREITE, NES_HOEHE = 256, 240
+
+
+def _auf_kacheln(
+    bild: np.ndarray, hinweise: list[tuple[str, str]] | None, flaeche: tuple[int, int] | None
+) -> np.ndarray:
+    """Das Bild oben links auf ganze Kacheln (oder eine feste Fläche B × H), der Rest
+    durchsichtig."""
+    h, w = bild.shape[:2]
+    if flaeche is not None:
+        _flaeche_pruefen(w, h, *flaeche, hinweise)
+        breite, hoehe = flaeche
+    else:
+        breite, hoehe = -(-w // KACHEL) * KACHEL, -(-h // KACHEL) * KACHEL
+        if (breite, hoehe) != (w, h) and hinweise is not None:
+            hinweise.append(HINWEIS_KACHELN_AUFGEFUELLT)
+    neu = np.zeros((hoehe, breite, 4), np.uint8)
+    neu[:h, :w] = bild
+    return neu
+
+
+def _pruefe_unterpaletten(unterpaletten: object, palette: np.ndarray, modus: Modus) -> np.ndarray:
+    kacheln = modus.kacheln
+    spalten = kacheln.farben * (1 + len(modus.ableitungen))
+    if not isinstance(unterpaletten, np.ndarray):
+        raise PixelkornFehler(
+            "Für das Kachelformat fehlen die Unterpaletten des Ergebnisses.",
+            "The tile format needs the result's subpalettes.",
+        )
+    if (
+        unterpaletten.ndim != 2
+        or not 1 <= len(unterpaletten) <= kacheln.unterpaletten
+        or unterpaletten.shape[1] != spalten
+        or not np.issubdtype(unterpaletten.dtype, np.integer)
+    ):
+        form = " × ".join(map(str, unterpaletten.shape))
+        raise PixelkornFehler(
+            f"Die Unterpaletten haben die Form {form} ({unterpaletten.dtype}); der Modus "
+            f"braucht 1 bis {kacheln.unterpaletten} Reihen mit je {spalten} ganzen Zahlen.",
+            f"The subpalettes have the shape {form} ({unterpaletten.dtype}); the mode needs "
+            f"1 to {kacheln.unterpaletten} rows of {spalten} integers each.",
+        )
+    if unterpaletten.min() < 0 or unterpaletten.max() >= len(palette):
+        raise PixelkornFehler(
+            f"Die Unterpaletten verweisen auf Farbe {int(unterpaletten.min())} bis "
+            f"{int(unterpaletten.max())}; die Palette hat nur 0 bis {len(palette) - 1}.",
+            f"The subpalettes refer to colours {int(unterpaletten.min())} to "
+            f"{int(unterpaletten.max())}; the palette only has 0 to {len(palette) - 1}.",
+        )
+    return unterpaletten
+
+
+def unterpaletten_zuordnen(
+    bild: np.ndarray, palette: np.ndarray, unterpaletten: np.ndarray, kacheln: Kacheln
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Je Pixel die Farbnummer in der Unterpalette seiner Kachel (0 … ``farben`` − 1),
+    die Nummer dieser Unterpalette und ob die Farbe eine abgeleitete ist (H × W je).
+
+    Jede Kachel nimmt die erste Unterpalette, die alle ihre sichtbaren Farben als
+    Grundfarben enthält, sonst die erste, die sie mit abgeleiteten Farben enthält; bei
+    gleichen Farben zählt die kleinste Nummer, also die Grundfarbe vor der abgeleiteten.
+    Durchsichtige Pixel bekommen Farbe 0."""
+    h, w = bild.shape[:2]
+    sichtbar = bild[..., 3] > 0
+    pixel = _rgb_schluessel(bild[..., :3])
+    nummer, zahl = _kachel_nummern(h, w, kacheln)
+    spalten = np.empty((len(unterpaletten), h, w), np.int64)
+    gueltig = np.empty((len(unterpaletten), zahl), bool)
+    exakt = np.empty((len(unterpaletten), zahl), bool)
+    for p, reihe in enumerate(unterpaletten):
+        schluessel = _rgb_schluessel(palette[reihe])
+        ordnung = np.argsort(schluessel, kind="stable")
+        sortiert = schluessel[ordnung]
+        lage = np.minimum(np.searchsorted(sortiert, pixel), len(sortiert) - 1)
+        passt = sortiert[lage] == pixel
+        spalten[p] = np.where(passt, ordnung[lage], -1)
+        gueltig[p] = np.bincount(nummer[sichtbar & ~passt], minlength=zahl) == 0
+        grund = passt & (spalten[p] < kacheln.farben)
+        exakt[p] = np.bincount(nummer[sichtbar & ~grund], minlength=zahl) == 0
+    irgendeine = gueltig.any(0)
+    if not irgendeine.all():
+        k = int(np.argmin(irgendeine))
+        nx = -(-w // kacheln.breite)
+        x, y = (k % nx) * kacheln.breite, (k // nx) * kacheln.hoehe
+        raise PixelkornFehler(
+            f"Die Kachel bei ({x}, {y}) passt in keine Unterpalette des Ergebnisses.",
+            f"The tile at ({x}, {y}) fits no subpalette of the result.",
+        )
+    wahl = np.where(exakt.any(0), exakt.argmax(0), gueltig.argmax(0))[nummer]
+    spalte = np.where(sichtbar, np.take_along_axis(spalten, wahl[None], 0)[0], 0)
+    return spalte % kacheln.farben, wahl, spalte >= kacheln.farben
+
+
+def kacheln_sammeln(
+    nummern: np.ndarray, spiegeln: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Zerlegt die Farbnummern (H × W, Vielfache von 8) in Kacheln 8 × 8: liefert die
+    verschiedenen Kacheln (N × 8 × 8) in der Reihenfolge ihres ersten Auftretens und je
+    Kachelplatz Nummer, Spiegeln waagerecht und senkrecht. Mit ``spiegeln`` stehen auch
+    gespiegelte Kacheln nur einmal im Satz."""
+    h, w = nummern.shape
+    ty, tx = h // KACHEL, w // KACHEL
+    bloecke = nummern.reshape(ty, KACHEL, tx, KACHEL).transpose(0, 2, 1, 3).astype(np.uint8)
+    nummer = np.zeros((ty, tx), np.int64)
+    waagerecht = np.zeros((ty, tx), np.int64)
+    senkrecht = np.zeros((ty, tx), np.int64)
+    gesehen: dict[bytes, int] = {}
+    satz = []
+    for y in range(ty):
+        for x in range(tx):
+            block = bloecke[y, x]
+            varianten = [(block, 0, 0)]
+            if spiegeln:
+                varianten += [
+                    (block[:, ::-1], 1, 0),
+                    (block[::-1], 0, 1),
+                    (block[::-1, ::-1], 1, 1),
+                ]
+            for variante, hs, vs in varianten:
+                # Zeigt die Hardware den gespeicherten Block gespiegelt, ergibt sich dieser.
+                schon = gesehen.get(variante.tobytes())
+                if schon is not None:
+                    nummer[y, x], waagerecht[y, x], senkrecht[y, x] = schon, hs, vs
+                    break
+            else:
+                gesehen[block.tobytes()] = nummer[y, x] = len(satz)
+                satz.append(block)
+    return np.array(satz, np.uint8).reshape(-1, KACHEL, KACHEL), nummer, waagerecht, senkrecht
+
+
+def _nes_attribute(pal: np.ndarray) -> bytes:
+    """Attributtabelle (64 Bytes): je Byte vier Bereiche 16 × 16, links oben in den
+    niedrigsten Bits, rechts unten in den höchsten."""
+    bereiche = np.zeros((16, 16), np.int64)
+    bereiche[: pal.shape[0], : pal.shape[1]] = pal
+    viertel = bereiche.reshape(8, 2, 8, 2)
+    werte = (
+        viertel[:, 0, :, 0]
+        | viertel[:, 0, :, 1] << 2
+        | viertel[:, 1, :, 0] << 4
+        | viertel[:, 1, :, 1] << 6
+    )
+    return werte.astype(np.uint8).tobytes()
+
+
+def _genitiv(name: str) -> str:
+    """„Das NES“ → „des NES“, „Der Game Gear“ → „des Game Gear“, „Die PC Engine“ →
+    „der PC Engine“."""
+    artikel, _, rest = name.partition(" ")
+    return f"{'der' if artikel == 'Die' else 'des'} {rest}"
+
+
+def _pruefe_kachelregel(konsole: _Konsole, modus: Modus) -> None:
+    kacheln = modus.kacheln
+    if konsole.regel is None:
+        passt = kacheln is None
+    else:
+        breite, hoehe, farben, unterpaletten = konsole.regel
+        passt = (
+            kacheln is not None
+            and (kacheln.breite, kacheln.hoehe) == (breite, hoehe)
+            and kacheln.farben <= farben
+            and kacheln.unterpaletten <= unterpaletten
+        )
+    if not passt:
+        de, en = konsole.name
+        raise PixelkornFehler(
+            f"Der Modus „{modus.name}“ passt nicht zum Kachelformat; "
+            f"{de[0].lower() + de[1:]} braucht eine andere Kachelregel.",
+            f"The mode “{modus.name}” does not fit the tile format; "
+            f"{en[0].lower() + en[1:]} needs a different tile rule.",
+        )
+
+
+def konsole_dateien(
+    kennung: str,
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+    unterpaletten: np.ndarray | None = None,
+) -> list[tuple[str, bytes]]:
+    """Kacheln (``.chr``), Palette (``.pal``) und Kachelkarte (``.map``, beim Game Boy
+    Color dazu die Attribute ``.atr``) im Format der Konsole.
+
+    Die Karte hat die Größe des Bildes (auf ganze Kacheln aufgefüllt), beim NES immer
+    die ganze Nametable mit Attributtabelle. Kachelnummern zählen ab 0. Die Palette
+    enthält alle Unterpaletten des Modus nacheinander, bei Modi ohne Kachelregel 256
+    Farben."""
+    konsole = _KONSOLEN[kennung]
+    _pruefe_kachelregel(konsole, modus)
+    flaeche = (NES_BREITE, NES_HOEHE) if kennung == "nes" else None
+    bild = _auf_kacheln(bild, hinweise, flaeche)
+    h, w = bild.shape[:2]
+    kacheln = modus.kacheln
+    if kacheln is None:
+        if len(palette) > 256:
+            raise PixelkornFehler(
+                f"Das Format fasst 256 Farben, das Ergebnis hat {len(palette)}.",
+                f"The format holds 256 colours, the result has {len(palette)}.",
+            )
+        nummern = _farbnummern(bild, palette)
+        pal = np.zeros((h, w), np.int64)
+        farben = _auffuellen(palette, 256)
+    else:
+        unterpaletten = _pruefe_unterpaletten(unterpaletten, palette, modus)
+        nummern, pal, abgeleitet = unterpaletten_zuordnen(bild, palette, unterpaletten, kacheln)
+        if abgeleitet.any() and hinweise is not None:
+            hinweise.append(HINWEIS_SCHATTEN_LICHT)
+        reihen = unterpaletten[:, : kacheln.farben]
+        reihen = np.vstack([reihen, np.repeat(reihen[:1], kacheln.unterpaletten - len(reihen), 0)])
+        farben = palette[reihen].reshape(-1, 3)
+    satz, nummer, waagerecht, senkrecht = kacheln_sammeln(nummern, konsole.spiegeln)
+    de, en = konsole.name
+    if len(satz) > konsole.feld:
+        # Die Karte könnte diese Kacheln nicht erreichen; die Dateien wären unbrauchbar.
+        raise PixelkornFehler(
+            f"{len(satz)} verschiedene Kacheln; die Karte {_genitiv(de)} kann nur "
+            f"{konsole.feld} nummerieren. Weniger Farben, eine kleinere Zielgröße oder "
+            "kein Dithering ergeben weniger verschiedene Kacheln.",
+            f"{len(satz)} different tiles; the map of {en[0].lower() + en[1:]} can only "
+            f"number {konsole.feld}. Fewer colours, a smaller target size or no dithering "
+            "give fewer different tiles.",
+        )
+    if len(satz) > konsole.grenze and hinweise is not None:
+        hinweise.append(
+            (
+                f"{len(satz)} verschiedene Kacheln; {de} fasst höchstens {konsole.grenze} "
+                "im Kachelspeicher.",
+                f"{len(satz)} different tiles; {en} holds at most {konsole.grenze} in tile memory.",
+            )
+        )
+    dateien = [("", konsole.kachel(satz).tobytes()), (".pal", konsole.farbe(farben))]
+    pal_kachel = pal[::KACHEL, ::KACHEL]
+    if kennung == "nes":
+        karte = (nummer & 0xFF).astype(np.uint8).tobytes() + _nes_attribute(pal[::16, ::16])
+        dateien.append((".map", karte))
+    elif kennung == "gbc":
+        attribute = pal_kachel | (nummer >> 8 & 1) << 3 | waagerecht << 5 | senkrecht << 6
+        dateien.append((".map", (nummer & 0xFF).astype(np.uint8).tobytes()))
+        dateien.append((".atr", attribute.astype(np.uint8).tobytes()))
+    else:
+        # Mit Schatten und Licht dunkelt die Hardware Kacheln mit Priorität 0 ab.
+        prio = 1 if kennung == "md" and modus.ableitungen else 0
+        dateien.append((".map", konsole.eintraege(nummer, pal_kachel, waagerecht, senkrecht, prio)))
+    return dateien
+
+
+GBA_BREITE, GBA_HOEHE = 240, 160
+
+
+def gba_bitmap_dateien(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+    stamm: str = "",
+) -> list[tuple[str, bytes]]:
+    """Game Boy Advance, Bitmap-Modus 4: je Pixel ein Byte (240 × 160), dazu die
+    Palette mit 256 Farben in BGR555."""
+    if modus.kacheln is not None:
+        raise PixelkornFehler(
+            f"Der Modus „{modus.name}“ passt nicht zum Bitmap-Modus 4; dafür braucht es "
+            "256 Farben ohne Kachelregel.",
+            f"The mode “{modus.name}” does not fit bitmap mode 4; it needs 256 colours "
+            "without a tile rule.",
+        )
+    if len(palette) > 256:
+        raise PixelkornFehler(
+            f"Das Format fasst 256 Farben, das Ergebnis hat {len(palette)}.",
+            f"The format holds 256 colours, the result has {len(palette)}.",
+        )
+    nummern = _auf_flaeche(_farbnummern(bild, palette), GBA_BREITE, GBA_HOEHE, hinweise)
+    return [
+        ("", nummern.astype(np.uint8).tobytes()),
+        (".pal", _farben_bgr555(_auffuellen(palette, 256))),
+    ]
+
+
 _SCHREIBER = {
     "iff": ilbm_daten,
     "pcx": pcx_daten,
@@ -3265,7 +3887,7 @@ _SCHREIBER = {
     "dos33": dos33_daten,
     "bbc": bbc_daten,
 }
-_MEHRERE = {"cpc": cpc_dateien}
+_MEHRERE = {"cpc": cpc_dateien, "gba-bitmap": gba_bitmap_dateien}
 _DURCHSICHTIG = {
     "koala": HINWEIS_FORMAT_DURCHSICHTIG_ZELLE,
     "artstudio": HINWEIS_FORMAT_DURCHSICHTIG_ZELLE,
@@ -3273,6 +3895,8 @@ _DURCHSICHTIG = {
     "sc3": HINWEIS_FORMAT_DURCHSICHTIG_TMS,
     "hgr": HINWEIS_FORMAT_DURCHSICHTIG_APPLE,
     "dos33": HINWEIS_FORMAT_DURCHSICHTIG_APPLE,
+    **dict.fromkeys(("sms", "gg", "gbc"), HINWEIS_FORMAT_DURCHSICHTIG_KACHEL),
+    **dict.fromkeys((*_FARBE0_HINTERGRUND, "gba-bitmap"), HINWEIS_FORMAT_DURCHSICHTIG_HINTERGRUND),
 }
 
 
@@ -3283,13 +3907,15 @@ def systemformat_dateien(
     modus: Modus,
     hinweise: list[tuple[str, str]] | None = None,
     stamm: str = "",
+    unterpaletten: np.ndarray | None = None,
 ) -> list[tuple[str, bytes]]:
     """Das Ergebnis (unvergrößert) mit seiner Palette als Dateien im Systemformat: zuerst
     die Hauptdatei (Endung ""), dann Begleitdateien mit ihrer Endung. ``stamm`` ist der
-    Dateiname ohne Endung, wo das Format ihn mitspeichert."""
+    Dateiname ohne Endung, wo das Format ihn mitspeichert. Kachelformate brauchen die
+    ``unterpaletten`` des Ergebnisses (siehe ``verarbeiten``)."""
     _pruefe_bild(bild)
     palette = np.asarray(palette, np.uint8).reshape(-1, 3)
-    if kennung not in _SCHREIBER and kennung not in _MEHRERE:
+    if kennung not in _SCHREIBER and kennung not in _MEHRERE and kennung not in _KONSOLEN:
         raise PixelkornFehler(
             f"Unbekanntes Systemformat „{kennung}“.", f"Unknown system format “{kennung}”."
         )
@@ -3300,6 +3926,8 @@ def systemformat_dateien(
                 HINWEIS_FORMAT_DURCHSICHTIG_HAM if modus.ham else HINWEIS_FORMAT_DURCHSICHTIG,
             )
         )
+    if kennung in _KONSOLEN:
+        return konsole_dateien(kennung, bild, palette, modus, hinweise, unterpaletten)
     if kennung in _MEHRERE:
         return _MEHRERE[kennung](bild, palette, modus, hinweise, stamm)
     return [("", _SCHREIBER[kennung](bild, palette, modus, hinweise))]
@@ -3311,9 +3939,12 @@ def systemformat_daten(
     palette: np.ndarray,
     modus: Modus,
     hinweise: list[tuple[str, str]] | None = None,
+    unterpaletten: np.ndarray | None = None,
 ) -> bytes:
     """Die Hauptdatei des Systemformats (ohne Begleitdateien)."""
-    return systemformat_dateien(kennung, bild, palette, modus, hinweise)[0][1]
+    return systemformat_dateien(
+        kennung, bild, palette, modus, hinweise, unterpaletten=unterpaletten
+    )[0][1]
 
 
 def begleitpfade(pfad: str | Path, format_: Systemformat) -> list[Path]:
@@ -3334,6 +3965,7 @@ def systemformat_speichern(
     modus: Modus,
     pfad: str | Path,
     hinweise: list[tuple[str, str]] | None = None,
+    unterpaletten: np.ndarray | None = None,
 ) -> None:
     """Schreibt die Hauptdatei nach ``pfad`` und Begleitdateien daneben (gleicher Name,
     deren Endung); vorhandene Dateien werden ersetzt.
@@ -3343,7 +3975,9 @@ def systemformat_speichern(
     unberührt. Scheitert erst ein Umbenennen, sagt die Meldung, welche Dateien schon neu
     sind – Bild und Palette passen dann nicht zusammen."""
     pfad = Path(pfad)
-    dateien = systemformat_dateien(kennung, bild, palette, modus, hinweise, pfad.stem)
+    dateien = systemformat_dateien(
+        kennung, bild, palette, modus, hinweise, pfad.stem, unterpaletten
+    )
     ziele = [pfad.with_suffix(endung) if endung else pfad for endung, _ in dateien]
     temps = [_temp_pfad(ziel) for ziel in ziele]
 
@@ -6214,6 +6848,7 @@ def verarbeiten(
     e: Einstellungen,
     erkannt: Raster | None = None,
     hinweise: list[tuple[str, str]] | None = None,
+    unterpaletten_aus: list[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Vorlage → Pixel-Art im echten Raster; liefert Bild und genutzte Palette.
 
@@ -6221,6 +6856,8 @@ def verarbeiten(
     reicht es durch, damit ein Farbregler nicht die Erkennung neu anstößt.
     ``hinweise`` bekommt (deutsch, englisch) für Einstellungen, die nichts bewirkt
     haben, damit Oberfläche und Kommandozeile sie nennen können.
+    ``unterpaletten_aus`` bekommt bei Modi mit Kachelregel die Unterpaletten (Zeilen mit
+    Palettennummern, siehe ``kacheln_waehlen``); die Kachelformate brauchen sie.
     """
     if e.modus is not None and e.palette is not None:
         raise PixelkornFehler(
@@ -6326,6 +6963,8 @@ def verarbeiten(
             else (1, 1)
         )
         klein = auf_inhalt_zuschneiden(klein, e.auf_inhalt_rand, raster, nur_senkrecht=bool(ham))
+    if kacheln is not None and unterpaletten_aus is not None:
+        unterpaletten_aus.append(unterpaletten)
     return klein, palette
 
 
@@ -7091,7 +7730,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             vorlage = _vorlage(eingabe, args.zuschnitt)
             hinweise: list[tuple[str, str]] = []
-            ergebnis, palette = verarbeiten(vorlage, einstellungen, hinweise=hinweise)
+            unterpaletten: list[np.ndarray] = []
+            ergebnis, palette = verarbeiten(
+                vorlage, einstellungen, hinweise=hinweise, unterpaletten_aus=unterpaletten
+            )
             for text, _englisch in hinweise:
                 print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
             ziel = None
@@ -7127,6 +7769,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                             modus,
                             pfade[0],
                             format_hinweise,
+                            unterpaletten[0] if unterpaletten else None,
                         )
                     except BaseException:
                         for pfad in pfade:

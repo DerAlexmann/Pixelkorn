@@ -229,7 +229,7 @@ def test_systemformate_je_modus(angabe, erwartet):
         assert pk.systemformat_finden(profil, modus, kennung).endung == endung
 
 
-def test_nur_cpc_hat_eine_begleitdatei():
+def test_cpc_hat_eine_begleitdatei():
     profil, modus = _modus("cpc:2")
     (format_,) = pk.systemformate(profil, modus)
     assert format_.begleitung == (".pal",)

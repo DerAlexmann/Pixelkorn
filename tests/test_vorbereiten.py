@@ -189,9 +189,9 @@ def test_kommandozeile_reicht_faktoren_durch(monkeypatch, tmp_path, vier_felder,
     gesehen = []
     echt = pk.verarbeiten
 
-    def merken(bild, e, erkannt=None, hinweise=None):
+    def merken(bild, e, erkannt=None, hinweise=None, **weitere):
         gesehen.append(e)
-        return echt(bild, e, erkannt, hinweise)
+        return echt(bild, e, erkannt, hinweise, **weitere)
 
     monkeypatch.setattr(pk, "verarbeiten", merken)
     assert pk.main([str(vorlage), "--block", "4", schalter, "0.25"]) == 0
