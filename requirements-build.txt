@@ -1,0 +1,21 @@
+# Abhaengigkeiten fuer den Bau der Windows-EXE / dependencies for building the EXE
+#
+# Genaue Versionen statt der Untergrenzen aus requirements.txt: Derselbe Tag
+# soll zweimal dieselbe EXE ergeben, und eine fehlerhafte neue Fassung von
+# PyInstaller, NumPy oder Pillow soll keinen Release kippen. Dependabot hebt
+# diese Zeilen an - dann wird die neue Fassung einmal bewusst geprueft.
+#
+# Nicht festgenagelt: die Pakete, die pip hier mitzieht, und das Laufzeitabbild
+# des Python-Interpreters. Das sind keine Hash-Pins (--require-hashes); Bit fuer
+# Bit reproduzierbar ist der Bau damit nicht.
+#
+# Exact versions on purpose: the same tag should produce the same executable.
+# requirements.txt keeps its lower bounds for people running the scripts
+# themselves. These are not hash pins, so the build is not bit-for-bit
+# reproducible.
+
+numpy==2.5.2
+Pillow==12.3.0
+
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

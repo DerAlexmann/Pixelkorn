@@ -41,6 +41,7 @@ import pixelkern as pk  # noqa: E402
 APP_NAME = pk.APP_NAME
 APP_VERSION = pk.APP_VERSION
 CONFIG_NAME = "pixelkorn.json"
+SYMBOL_NAME = "pixelkorn.ico"
 # Die Einstellungen sind wenige Kilobyte; mehr ist keine echte Einstellungsdatei.
 MAX_CONFIG = 1024 * 1024
 LOG_NAME = "pixelkorn_fehler.log"
@@ -6904,7 +6905,75 @@ class App:
         self.root.destroy()
 
 
+def symbol_quelle() -> Path:
+    """Woher die Titelleiste ihr Symbol nimmt.
+
+    Die EXE trägt das Symbol als Ressource, Windows liest es direkt aus ihr;
+    das Skript nimmt die .ico neben sich. Bewusst nicht ``app_ordner()``: Der
+    weicht bei schreibgeschütztem Programmordner auf das Benutzerverzeichnis aus.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable)
+    return Path(__file__).resolve().parent / SYMBOL_NAME
+
+
+def fenstersymbol_setzen(root: tk.Tk) -> None:
+    quelle = symbol_quelle()
+    if sys.platform != "win32" or not quelle.is_file():
+        return
+    try:
+        root.iconbitmap(default=str(quelle))
+    except tk.TclError as fehler:
+        # Ohne Symbol ist das Programm unschön, aber benutzbar – kein Startabbruch.
+        log.error("Programmsymbol nicht gesetzt: %s", fehler)
+
+
+def selbsttest(bericht: Path) -> int:
+    """Oberfläche einmal aufbauen und wieder schließen – Rauchtest der fertigen EXE.
+
+    Die Einstellungen gehen in einen Wegwerfordner, damit neben der EXE nichts
+    entsteht, was danach ins ZIP gepackt würde. Das Ergebnis steht in ``bericht``,
+    weil eine Fenster-EXE keine Konsole hat; protokollierte Fehler zählen mit.
+    """
+    global _APP_ORDNER
+    import shutil
+    import traceback
+
+    class Sammler(logging.Handler):
+        def __init__(self) -> None:
+            super().__init__(logging.ERROR)
+            self.meldungen: list[str] = []
+
+        def emit(self, record: logging.LogRecord) -> None:
+            self.meldungen.append(self.format(record))
+
+    sammler = Sammler()
+    log.addHandler(sammler)
+    log.setLevel(logging.ERROR)
+    vorher, ordner = _APP_ORDNER, Path(tempfile.mkdtemp(prefix="pixelkorn-selbsttest-"))
+    _APP_ORDNER = ordner
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        fenstersymbol_setzen(root)
+        App(root)
+        root.update_idletasks()
+        root.destroy()
+        ergebnis = "\n".join(sammler.meldungen)
+    except Exception:  # der Bericht ist der einzige Weg nach draußen
+        ergebnis = traceback.format_exc()
+    finally:
+        log.removeHandler(sammler)
+        _APP_ORDNER = vorher
+        shutil.rmtree(ordner, ignore_errors=True)
+    bericht.write_text(ergebnis or "ok", encoding="utf-8")
+    return 1 if ergebnis else 0
+
+
 def main() -> None:
+    argumente = sys.argv[1:]
+    if len(argumente) == 2 and argumente[0] == "--selbsttest":
+        sys.exit(selbsttest(Path(argumente[1])))
     protokoll_einrichten()
     if sys.platform == "win32":
         import ctypes
@@ -6915,6 +6984,7 @@ def main() -> None:
         except (AttributeError, OSError):
             pass
     root = tk.Tk()
+    fenstersymbol_setzen(root)
     App(root)
     root.mainloop()
 

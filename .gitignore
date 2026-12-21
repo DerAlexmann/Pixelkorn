@@ -18,11 +18,11 @@ __pycache__/
 build/
 dist/
 *.egg-info/
-*.spec
 
 # Virtuelle Umgebungen
 .venv/
 venv/
+.venv-build/
 env/
 
 # Test- und Linter-Caches

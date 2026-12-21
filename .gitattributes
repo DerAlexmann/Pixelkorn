@@ -9,6 +9,7 @@
 *.yaml  text
 *.txt   text
 *.toml  text
+*.spec  text diff=python
 
 # Windows-Skripte brauchen CRLF
 *.bat   text eol=crlf
@@ -24,3 +25,6 @@
 *.webp  binary
 *.exe   binary
 *.dll   binary
+
+# Lizenztexte byte-genau so, wie die Quelle sie liefert
+LICENSES/*.txt text eol=lf
