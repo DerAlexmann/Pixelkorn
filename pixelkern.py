@@ -2269,6 +2269,7 @@ class Systemformat:
     name: str
     name_en: str
     endung: str
+    begleitung: tuple[str, ...] = ()
 
     def anzeigename(self, sprache: str = "de") -> str:
         return self.name if sprache == "de" else self.name_en
@@ -2279,9 +2280,35 @@ _FORMATE = {
     "pcx": ("PCX (PC Paintbrush)", "PCX (PC Paintbrush)", ".pcx"),
     "degas": ("Degas (Atari ST)", "Degas (Atari ST)", ""),
     "macpaint": ("MacPaint", "MacPaint", ".mac"),
+    "koala": ("Koala Painter (C64)", "Koala Painter (C64)", ".koa"),
+    "artstudio": ("Art Studio (C64)", "Art Studio (C64)", ".art"),
+    "sc2": ("SC2 (MSX, Screen 2)", "SC2 (MSX, Screen 2)", ".sc2"),
+    "sc3": ("SC3 (MSX, Screen 3)", "SC3 (MSX, Screen 3)", ".sc3"),
+    "hgr": ("Apple II Hi-Res (roh)", "Apple II hi-res (raw)", ".hgr"),
+    "dos33": ("Apple II Hi-Res (DOS 3.3)", "Apple II hi-res (DOS 3.3)", ".bin"),
+    "cpc": ("OCP Art Studio (CPC)", "OCP Art Studio (CPC)", ".scr"),
+    "bbc": ("Bildschirmabzug (BBC Micro)", "Screen dump (BBC Micro)", ""),
 }
 SYSTEMFORMATE = tuple(_FORMATE)
-_SYSTEM_ENDUNGEN = (".iff", ".pcx", ".pi1", ".pi2", ".pi3", ".mac")
+_SYSTEM_ENDUNGEN = (
+    ".iff",
+    ".pcx",
+    ".pi1",
+    ".pi2",
+    ".pi3",
+    ".mac",
+    ".koa",
+    ".art",
+    ".sc2",
+    ".sc3",
+    ".hgr",
+    ".bin",
+    ".scr",
+    ".bb0",
+    ".bb1",
+    ".bb2",
+)
+_BEGLEITUNG = {"cpc": (".pal",)}
 _PROFIL_FORMATE = {
     "amiga-ocs": "iff",
     "amiga-aga": "iff",
@@ -2294,6 +2321,9 @@ _PROFIL_FORMATE = {
     "atari-st-mono": "degas",
     "atari-ste": "degas",
     "mac": "macpaint",
+    "apple-ii": ("hgr", "dos33"),
+    "cpc": "cpc",
+    "bbc": "bbc",
 }
 # Degas: Auflösungswort 0, 1, 2 mit Bildschirmgröße und Zahl der Bitebenen.
 _DEGAS_AUFLOESUNGEN = ((320, 200, 4), (640, 200, 2), (640, 400, 1))
@@ -2318,11 +2348,32 @@ HINWEIS_FORMAT_DURCHSICHTIG_HAM = (
     "Das Format kennt keine Durchsichtigkeit; durchsichtige Pixel zeigen die gehaltene Farbe.",
     "The format has no transparency; transparent pixels show the held colour.",
 )
+HINWEIS_FORMAT_DURCHSICHTIG_ZELLE = (
+    "Das Format kennt keine Durchsichtigkeit; durchsichtige Pixel bekommen die "
+    "Hintergrundfarbe ihrer Zelle.",
+    "The format has no transparency; transparent pixels get the background colour of their cell.",
+)
+HINWEIS_FORMAT_DURCHSICHTIG_TMS = (
+    "Durchsichtige Pixel bekommen Farbe 0 des TMS9918A; dort scheint die Hintergrundfarbe durch.",
+    "Transparent pixels get colour 0 of the TMS9918A, which shows the backdrop colour.",
+)
+HINWEIS_FORMAT_DURCHSICHTIG_APPLE = (
+    "Das Format kennt keine Durchsichtigkeit; unter durchsichtigen Pixeln wählt Pixelkorn "
+    "die Punkte, die zu den Nachbarn passen.",
+    "The format has no transparency; under transparent pixels Pixelkorn chooses the dots "
+    "that suit the neighbours.",
+)
 HINWEIS_FORMAT_KLEINER = (
     "Das Ergebnis ist kleiner als der Bildschirm des Formats; es steht oben links, der "
     "Rest hat Farbnummer 0.",
     "The result is smaller than the format's screen; it sits top left, the rest has "
     "colour number 0.",
+)
+HINWEIS_FORMAT_KLEINER_HINTERGRUND = (
+    "Das Ergebnis ist kleiner als der Bildschirm des Formats; es steht oben links, der "
+    "Rest hat die Hintergrundfarbe.",
+    "The result is smaller than the format's screen; it sits top left, the rest has the "
+    "background colour.",
 )
 
 
@@ -2331,16 +2382,30 @@ def systemformate(profil: Profil | None, modus: Modus | None) -> tuple[Systemfor
     werden kann; leer ohne Profil."""
     if profil is None or modus is None:
         return ()
-    kennung = _PROFIL_FORMATE.get(profil.kennung)
-    if kennung is None:
-        return ()
-    name, name_en, endung = _FORMATE[kennung]
-    if kennung == "degas":
-        aufloesung = _degas_aufloesung(modus)
-        if aufloesung is None:
-            return ()
-        endung = f".pi{aufloesung + 1}"
-    return (Systemformat(kennung, name, name_en, endung),)
+    kennungen = _PROFIL_FORMATE.get(profil.kennung, ())
+    if isinstance(kennungen, str):
+        kennungen = (kennungen,)
+    if profil.kennung == "c64" and modus.zellen is not None:
+        kennungen = ("artstudio",) if modus.zellen.breite == 8 else ("koala",)
+    elif profil.kennung == "tms9918a":
+        kennungen = {(256, 192): ("sc2",), (64, 48): ("sc3",)}.get((modus.breite, modus.hoehe), ())
+    formate = []
+    for kennung in kennungen:
+        name, name_en, endung = _FORMATE[kennung]
+        if kennung == "degas":
+            aufloesung = _degas_aufloesung(modus)
+            if aufloesung is None:
+                continue
+            endung = f".pi{aufloesung + 1}"
+        elif kennung == "bbc":
+            nummer = _bbc_modus(modus)
+            if nummer is None:
+                continue
+            endung = f".bb{nummer}"
+        elif kennung == "cpc" and (modus.breite, modus.hoehe) not in _CPC_GROESSEN:
+            continue
+        formate.append(Systemformat(kennung, name, name_en, endung, _BEGLEITUNG.get(kennung, ())))
+    return tuple(formate)
 
 
 def profil_zum_modus(modus: Modus | None) -> Profil | None:
@@ -2353,6 +2418,11 @@ def profil_zum_modus(modus: Modus | None) -> Profil | None:
 def systemformat_finden(profil: Profil | None, modus: Modus | None, angabe: str) -> Systemformat:
     """Das Systemformat zu einer Kennung (``iff``) oder Endung (``.iff``)."""
     angabe = angabe.strip().lower()
+    if profil is not None and modus is not None and not systemformate(profil, modus):
+        raise PixelkornFehler(
+            f"Für {profil.name}, {modus.name} gibt es kein Systemformat.",
+            f"There is no system format for {profil.name_en}, {modus.name_en}.",
+        )
     if not systemformate(profil, modus):
         raise PixelkornFehler(
             "Für dieses Profil und diesen Modus gibt es kein Systemformat; Systemformate gibt "
@@ -2394,9 +2464,14 @@ def _farbnummern(bild: np.ndarray, palette: np.ndarray) -> np.ndarray:
 
 
 def _auf_flaeche(
-    nummern: np.ndarray, breite: int, hoehe: int, hinweise: list[tuple[str, str]] | None
+    nummern: np.ndarray,
+    breite: int,
+    hoehe: int,
+    hinweise: list[tuple[str, str]] | None,
+    fuellung: int = 0,
+    kleiner: tuple[str, str] = HINWEIS_FORMAT_KLEINER,
 ) -> np.ndarray:
-    """Die Nummern oben links auf eine Fläche fester Größe, der Rest Nummer 0."""
+    """Die Nummern oben links auf eine Fläche fester Größe, der Rest ``fuellung``."""
     h, w = nummern.shape
     if h > hoehe or w > breite:
         raise PixelkornFehler(
@@ -2405,8 +2480,8 @@ def _auf_flaeche(
             f"The result ({w} × {h}) is larger than the format's screen ({breite} × {hoehe}).",
         )
     if (h, w) != (hoehe, breite) and hinweise is not None:
-        hinweise.append(HINWEIS_FORMAT_KLEINER)
-    flaeche = np.zeros((hoehe, breite), np.int64)
+        hinweise.append(kleiner)
+    flaeche = np.full((hoehe, breite), fuellung, np.int64)
     flaeche[:h, :w] = nummern
     return flaeche
 
@@ -2737,7 +2812,487 @@ def macpaint_daten(
     return bytes(512) + b"".join(_packbits(z.tobytes()) for z in zeilen)
 
 
-_SCHREIBER = {"iff": ilbm_daten, "pcx": pcx_daten, "degas": degas_daten, "macpaint": macpaint_daten}
+# --- Etappe 8b: C64, MSX, Apple II, Amstrad CPC, BBC Micro ---------------------------
+#
+# Durchsichtige Pixel bekommen in diesen Formaten Nummer −1 (``_LEER``); jedes Format
+# entscheidet, was dort steht.
+
+_LEER = -1
+C64_BREITE, C64_HOEHE = 320, 200
+KOALA_GROESSE = 2 + 8000 + 1000 + 1000 + 1
+ARTSTUDIO_GROESSE = 2 + 8000 + 1000
+TMS_GROESSE = 0x4000
+APPLE_BREITE, APPLE_HOEHE = 280, 192
+APPLE_SEITE = 0x2000
+CPC_GROESSE = 0x4000
+CPC_PAL_GROESSE = 239
+BBC_GROESSE = 20480
+_BBC_BREITEN = (640, 320, 160)
+# Standardpalette je Modus: logische Farbe → physische Farbe (Bit 0 Rot, 1 Grün, 2 Blau).
+_BBC_PALETTEN = ((0, 7), (0, 1, 3, 7), tuple(range(8)))
+_BBC_NAMEN = (
+    ("Schwarz", "black"),
+    ("Rot", "red"),
+    ("Grün", "green"),
+    ("Gelb", "yellow"),
+    ("Blau", "blue"),
+    ("Magenta", "magenta"),
+    ("Cyan", "cyan"),
+    ("Weiß", "white"),
+)
+# Hardware-Farbnummer des Gate Arrays je Firmware-Farbe 0–26 (Firmware-Farbe =
+# 9 · Grün + 3 · Rot + Blau mit Stufen 0, 1, 2); gegengeprüft mit RECOIL.
+_CPC_HARDWARE = (
+    20, 4, 21, 28, 24, 29, 12, 5, 13, 22, 6, 23, 30, 0, 31, 14, 7, 15,
+    18, 2, 19, 26, 25, 27, 10, 3, 11,
+)  # fmt: skip
+
+
+def _nummern_leer(bild: np.ndarray, farben: np.ndarray) -> np.ndarray:
+    """Wie ``_farbnummern``, durchsichtige Pixel aber −1."""
+    return np.where(bild[..., 3] > 0, _farbnummern(bild, farben), _LEER)
+
+
+def _zellen_von(nummern: np.ndarray, zb: int, zh: int) -> np.ndarray:
+    """Zellen (Zeilen × Spalten × zh × zb) einer Fläche, deren Größe aufgeht."""
+    h, w = nummern.shape
+    return nummern.reshape(h // zh, zh, w // zb, zb).transpose(0, 2, 1, 3)
+
+
+def _c64_farben(modus: Modus) -> np.ndarray:
+    if modus.palette is None or len(modus.palette) != 16:
+        raise PixelkornFehler(
+            "Die C64-Formate brauchen die 16 Farben des C64 in seiner Reihenfolge.",
+            "The C64 formats need the 16 colours of the C64 in its order.",
+        )
+    return modus.palette
+
+
+def _bitmap_c64(zellen: np.ndarray, bits: int) -> bytes:
+    """8000 Bytes Bitmap: je Zelle 8 Bytes, Zellen zeilenweise; ``zellen`` enthält den
+    Bitwert je Pixel (Zeilen × Spalten × 8 × Pixel je Byte), der linke oben im Byte."""
+    je_byte = 8 // bits
+    gewicht = 1 << (bits * np.arange(je_byte - 1, -1, -1))
+    return (zellen * gewicht).sum(-1).astype(np.uint8).tobytes()
+
+
+def koala_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Koala Painter: Ladeadresse $6000, 8000 Bytes Bitmap, 1000 Bytes Bildschirmspeicher,
+    1000 Bytes Farb-RAM, 1 Byte Hintergrund. Je 4 × 8 Punkte: 00 Hintergrund, 01 oberes
+    und 10 unteres Halbbyte des Bildschirmspeichers, 11 Farb-RAM (Programmer's Reference
+    Guide, S. 128)."""
+    nummern = _auf_flaeche(
+        _nummern_leer(bild, _c64_farben(modus)),
+        C64_BREITE // 2,
+        C64_HOEHE,
+        hinweise,
+        _LEER,
+        HINWEIS_FORMAT_KLEINER_HINTERGRUND,
+    )
+    zellen = _zellen_von(nummern, 4, 8).reshape(25, 40, 32)
+    belegt = np.zeros((25, 40, 16), bool)
+    for farbe in range(16):
+        belegt[..., farbe] = (zellen == farbe).any(-1)
+    zahl = belegt.sum(-1)
+    # Hintergrund: eine Farbe, ohne die jede Zelle mit höchstens drei Farben auskommt;
+    # unter mehreren die häufigste.
+    moeglich = [f for f in range(16) if (zahl - belegt[..., f] <= 3).all()]
+    if not moeglich:
+        raise PixelkornFehler(
+            "Das Ergebnis hält die Multicolor-Regel nicht ein (höchstens drei Farben je "
+            "Zelle neben der gemeinsamen Hintergrundfarbe).",
+            "The result breaks the multicolour rule (at most three colours per cell besides "
+            "the shared background colour).",
+        )
+    hintergrund = max(moeglich, key=lambda f: (int((nummern == f).sum()), -f))
+    # Hintergrund und leere Pixel behalten Code 0.
+    bitwerte = np.zeros_like(zellen)
+    bildschirm = np.zeros((25, 40), np.uint8)
+    farb_ram = np.zeros((25, 40), np.uint8)
+    for zy in range(25):
+        for zx in range(40):
+            echte = [int(f) for f in np.flatnonzero(belegt[zy, zx]) if f != hintergrund]
+            eigene = echte + [0] * (3 - len(echte))
+            bildschirm[zy, zx] = (eigene[0] << 4) | eigene[1]
+            farb_ram[zy, zx] = eigene[2]
+            zelle = zellen[zy, zx]
+            for code, farbe in enumerate(echte, 1):
+                bitwerte[zy, zx][zelle == farbe] = code
+    return (
+        b"\x00\x60"
+        + _bitmap_c64(bitwerte.reshape(25, 40, 8, 4), 2)
+        + bildschirm.tobytes()
+        + farb_ram.tobytes()
+        + bytes((hintergrund,))
+    )
+
+
+def artstudio_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Art Studio (Hires): Ladeadresse $2000, 8000 Bytes Bitmap, 1000 Bytes
+    Bildschirmspeicher. Je 8 × 8 Punkte zwei Farben: gesetztes Bit oberes, gelöschtes
+    unteres Halbbyte (Programmer's Reference Guide, S. 121/122)."""
+    nummern = _auf_flaeche(
+        _nummern_leer(bild, _c64_farben(modus)), C64_BREITE, C64_HOEHE, hinweise, _LEER
+    )
+    zellen = _zellen_von(nummern, 8, 8).reshape(25, 40, 64)
+    bitwerte = np.zeros_like(zellen)
+    bildschirm = np.zeros((25, 40), np.uint8)
+    for zy in range(25):
+        for zx in range(40):
+            zelle = zellen[zy, zx]
+            farben = np.unique(zelle[zelle != _LEER])
+            if len(farben) > 2:
+                raise PixelkornFehler(
+                    f"Die Zelle bei ({zx * 8}, {zy * 8}) hat mehr als zwei Farben.",
+                    f"The cell at ({zx * 8}, {zy * 8}) has more than two colours.",
+                )
+            unten = int(farben[0]) if len(farben) else 0
+            oben = int(farben[-1]) if len(farben) == 2 else 0
+            bildschirm[zy, zx] = (oben << 4) | unten
+            bitwerte[zy, zx] = (zelle == oben) & (len(farben) == 2)
+    return b"\x00\x20" + _bitmap_c64(bitwerte.reshape(25, 40, 8, 8), 1) + bildschirm.tobytes()
+
+
+def _tms_nummern(bild: np.ndarray, modus: Modus, breite: int, hoehe: int, hinweise) -> np.ndarray:
+    """Farbnummern des TMS9918A (1–15, 0 durchsichtig) auf der vollen Fläche."""
+    if modus.palette is None or len(modus.palette) != 15:
+        raise PixelkornFehler(
+            "Die MSX-Formate brauchen die 15 Farben des TMS9918A in seiner Reihenfolge.",
+            "The MSX formats need the 15 colours of the TMS9918A in its order.",
+        )
+    return _auf_flaeche(_nummern_leer(bild, modus.palette) + 1, breite, hoehe, hinweise)
+
+
+def _bsave(vram: bytearray) -> bytes:
+    """BSAVE-Kopf: &HFE, Start-, End- (einschließlich) und Ausführadresse."""
+    vram[0x1B00] = 0xD0  # Ende der Sprite-Liste: keine Sprites
+    return struct.pack("<BHHH", 0xFE, 0, len(vram) - 1, 0) + bytes(vram)
+
+
+def sc2_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """MSX Screen 2 als BSAVE-Abzug des VRAM (0000–3FFF): Mustertabelle 0000, Namen
+    1800 (in jedem Drittel 0–255 der Reihe nach), Farben 2000. Je 8 × 1 Punkte zwei
+    Farben: gesetztes Bit oberes Halbbyte (TMS9918A Data Manual, 2.4.2)."""
+    nummern = _tms_nummern(bild, modus, 256, 192, hinweise)
+    reihen = _zellen_von(nummern, 8, 1).reshape(192, 32, 8)
+    muster = np.zeros((192, 32), np.uint8)
+    farben = np.zeros((192, 32), np.uint8)
+    for y in range(192):
+        for x in range(32):
+            reihe = reihen[y, x]
+            werte = np.unique(reihe)
+            if len(werte) > 2:
+                raise PixelkornFehler(
+                    f"Die Musterzeile bei ({x * 8}, {y}) hat mehr als zwei Farben.",
+                    f"The pattern row at ({x * 8}, {y}) has more than two colours.",
+                )
+            vorn, hinten = int(werte[-1]), int(werte[0])
+            farben[y, x] = (vorn << 4) | hinten
+            muster[y, x] = np.packbits(reihe == vorn)[0] if len(werte) == 2 else 0
+    vram = bytearray(TMS_GROESSE)
+    # Byte einer Zeile: Drittel · 0x800 + (Zeichen im Drittel) · 8 + Zeile im Zeichen.
+    lage = muster.reshape(3, 8, 8, 32).transpose(0, 1, 3, 2).reshape(-1)
+    vram[0:0x1800] = lage.tobytes()
+    vram[0x1800:0x1B00] = bytes(range(256)) * 3
+    vram[0x2000:0x3800] = farben.reshape(3, 8, 8, 32).transpose(0, 1, 3, 2).tobytes()
+    return _bsave(vram)
+
+
+def sc3_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """MSX Screen 3 (Multicolor) als BSAVE-Abzug: Muster 0000, Namen 0800. Jede Farbe
+    gilt für einen Block von 4 × 4 Punkten; ein Musterbyte hält zwei Blöcke, den linken
+    im oberen Halbbyte. Namen wie MSX-BASIC: Zeile r, Spalte c → (r ÷ 4) · 32 + c, das
+    Byte (r mod 4) · 2 + oben/unten (TMS9918A Data Manual, 2.4.3)."""
+    bloecke = _tms_nummern(bild, modus, 64, 48, hinweise)
+    vram = bytearray(TMS_GROESSE)
+    for r in range(24):
+        for c in range(32):
+            name = (r // 4) * 32 + c
+            vram[0x800 + r * 32 + c] = name
+            for halb in range(2):
+                links, rechts = bloecke[r * 2 + halb, c * 2 : c * 2 + 2]
+                vram[name * 8 + (r % 4) * 2 + halb] = (int(links) << 4) | int(rechts)
+    return _bsave(vram)
+
+
+def _apple_seite(bild: np.ndarray, modus: Modus, hinweise) -> bytes:
+    """8192 Bytes der Hi-Res-Seite: Zeile y bei (y mod 8) · $400 + ((y ÷ 8) mod 8) · $80
+    + (y ÷ 64) · $28, Bit 0 der linke Punkt (Apple II Reference Manual)."""
+    if not modus.apple_hires:
+        raise PixelkornFehler(
+            "Die Apple-II-Formate brauchen den Hi-Res-Modus.",
+            "The Apple II formats need the hi-res mode.",
+        )
+    h, w = bild.shape[:2]
+    if h > APPLE_HOEHE or w > APPLE_BREITE:
+        raise PixelkornFehler(
+            f"Das Ergebnis ({w} × {h}) ist größer als der Bildschirm des Formats "
+            f"({APPLE_BREITE} × {APPLE_HOEHE}).",
+            f"The result ({w} × {h}) is larger than the format's screen "
+            f"({APPLE_BREITE} × {APPLE_HOEHE}).",
+        )
+    if (h, w) != (APPLE_HOEHE, APPLE_BREITE) and hinweise is not None:
+        hinweise.append(HINWEIS_FORMAT_KLEINER)
+    farben = apple_farben()
+    rgb = np.zeros((APPLE_HOEHE, APPLE_BREITE, 3), np.uint8)
+    sichtbar = np.zeros((APPLE_HOEHE, APPLE_BREITE), bool)
+    rgb[:h, :w] = bild[..., :3]
+    sichtbar[:h, :w] = bild[..., 3] > 0
+    werte = apple_bytes(rgb, sichtbar, farben)
+    anzeige = farben[apple_anzeige(werte)]
+    falsch = sichtbar & (anzeige != rgb).any(-1)
+    if falsch.any():
+        y, x = np.argwhere(falsch)[0]
+        raise PixelkornFehler(
+            f"Das Ergebnis hält die Hi-Res-Regel bei ({int(x)}, {int(y)}) nicht ein.",
+            f"The result breaks the hi-res rule at ({int(x)}, {int(y)}).",
+        )
+    seite = bytearray(APPLE_SEITE)
+    for y in range(APPLE_HOEHE):
+        start = (y % 8) * 0x400 + ((y // 8) % 8) * 0x80 + (y // 64) * 0x28
+        seite[start : start + 40] = werte[y].astype(np.uint8).tobytes()
+    return bytes(seite)
+
+
+def hgr_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Apple II Hi-Res, die rohen 8192 Bytes der Seite ab $2000."""
+    return _apple_seite(bild, modus, hinweise)
+
+
+def dos33_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """Apple II Hi-Res als B-Datei von DOS 3.3: Ladeadresse und Länge vor den Daten."""
+    return struct.pack("<HH", APPLE_SEITE, APPLE_SEITE) + _apple_seite(bild, modus, hinweise)
+
+
+_CPC_GROESSEN = ((160, 200), (320, 200), (640, 200))
+
+
+def _cpc_modus(modus: Modus) -> int:
+    if (modus.breite, modus.hoehe) in _CPC_GROESSEN:
+        return _CPC_GROESSEN.index((modus.breite, modus.hoehe))
+    raise PixelkornFehler(
+        "OCP Art Studio gibt es nur für 160, 320 und 640 × 200.",
+        "OCP Art Studio exists only for 160, 320 and 640 × 200.",
+    )
+
+
+def _cpc_hardware(farbe: np.ndarray) -> int:
+    stufen = np.round(farbe.astype(np.float64) / 127.5).astype(int)
+    if (np.abs(stufen * 127.5 - farbe) > 2).any():
+        raise PixelkornFehler(
+            f"Die Farbe #{int(farbe[0]):02x}{int(farbe[1]):02x}{int(farbe[2]):02x} gibt es "
+            "beim CPC nicht.",
+            f"The colour #{int(farbe[0]):02x}{int(farbe[1]):02x}{int(farbe[2]):02x} does not "
+            "exist on the CPC.",
+        )
+    rot, gruen, blau = (int(v) for v in stufen)
+    return _CPC_HARDWARE[9 * gruen + 3 * rot + blau]
+
+
+def _amsdos_name(stamm: str) -> bytes:
+    zeichen = "".join(z for z in stamm.upper() if z.isascii() and z.isalnum())
+    return (zeichen[:8] or "PIXELKOR").ljust(8).encode("ascii")
+
+
+def _amsdos_kopf(stamm: str, endung: str, laenge: int, laden: int) -> bytes:
+    """AMSDOS-Kopf, 128 Bytes: Name, Typ 2 (binär), Länge, Ladeadresse und die Summe der
+    Bytes 0–66 in 67–68."""
+    kopf = bytearray(128)
+    kopf[1:9] = _amsdos_name(stamm)
+    kopf[9:12] = endung.encode("ascii")
+    kopf[18] = 2
+    kopf[19:23] = struct.pack("<HH", laenge, laden)
+    kopf[24:26] = struct.pack("<H", laenge)
+    kopf[64:67] = laenge.to_bytes(3, "little")
+    kopf[67:69] = struct.pack("<H", sum(kopf[:67]))
+    return bytes(kopf)
+
+
+def cpc_dateien(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+    stamm: str = "",
+) -> list[tuple[str, bytes]]:
+    """OCP Art Studio: .scr (16 KB Bildschirmspeicher ab &C000, Zeile y bei (y mod 8) ·
+    &800 + (y ÷ 8) · 80) und .pal (Modus, 16 Stifte zu je 12 Hardware-Farben, Rand),
+    beide mit AMSDOS-Kopf. Stift n ist Farbe n der Ergebnispalette."""
+    nummer = _cpc_modus(modus)
+    if not 1 <= len(palette) <= modus.farbzahl:
+        raise PixelkornFehler(
+            f"Dieser Modus zeigt höchstens {modus.farbzahl} Farben.",
+            f"This mode shows at most {modus.farbzahl} colours.",
+        )
+    hardware = [_cpc_hardware(f) for f in palette]
+    stifte = _auf_flaeche(_farbnummern(bild, palette), modus.breite, 200, hinweise)
+    bits = (4, 2, 1)[nummer]
+    je_byte = 8 // bits
+    gruppen = stifte.reshape(200, 80, je_byte)
+    werte = np.zeros((200, 80), np.int64)
+    for pixel in range(je_byte):
+        stift = gruppen[..., pixel]
+        if nummer == 0:
+            # Bit 7/6: Stiftbit 0, 5/4: Bit 2, 3/2: Bit 1, 1/0: Bit 3 (links/rechts).
+            for stiftbit, bytebit in ((0, 7), (2, 5), (1, 3), (3, 1)):
+                werte |= ((stift >> stiftbit) & 1) << (bytebit - pixel)
+        elif nummer == 1:
+            werte |= (stift & 1) << (7 - pixel)
+            werte |= ((stift >> 1) & 1) << (3 - pixel)
+        else:
+            werte |= stift << (7 - pixel)
+    speicher = bytearray(CPC_GROESSE)
+    for y in range(200):
+        start = (y % 8) * 0x800 + (y // 8) * 80
+        speicher[start : start + 80] = werte[y].astype(np.uint8).tobytes()
+    pal = bytearray(CPC_PAL_GROESSE)
+    pal[0] = nummer
+    # Unbenutzte Stifte bekommen die Farbe von Stift 0: Leser erwarten in allen 16
+    # gültige Hardware-Farben.
+    for stift in range(16):
+        farbe = hardware[stift] if stift < len(hardware) else hardware[0]
+        pal[3 + 12 * stift : 15 + 12 * stift] = bytes([0x40 | farbe]) * 12
+    pal[195:207] = bytes([0x40 | hardware[0]]) * 12
+    return [
+        ("", _amsdos_kopf(stamm, "SCR", CPC_GROESSE, 0xC000) + bytes(speicher)),
+        (".pal", _amsdos_kopf(stamm, "PAL", CPC_PAL_GROESSE, 0x8809) + bytes(pal)),
+    ]
+
+
+def _bbc_modus(modus: Modus) -> int | None:
+    if modus.hoehe != 256 or modus.breite not in _BBC_BREITEN:
+        return None
+    return _BBC_BREITEN.index(modus.breite)
+
+
+def bbc_daten(
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+) -> bytes:
+    """BBC Micro, Abzug des Bildschirmspeichers ab &3000 (20 KB) in Mode 0, 1 oder 2:
+    je Zeichenzelle 8 Bytes für 8 Zeilen, je Zeichenzeile 640 Bytes. Die Farben müssen
+    zur Standardpalette des Modus passen, die der Abzug nicht mitspeichert."""
+    nummer = _bbc_modus(modus)
+    if nummer is None:
+        raise PixelkornFehler(
+            "Ein BBC-Bildschirmabzug geht nur in Mode 0, 1 und 2.",
+            "A BBC screen dump works only in mode 0, 1 and 2.",
+        )
+    physisch = _BBC_PALETTEN[nummer]
+    farben = np.array([[(p & 1) * 255, (p >> 1 & 1) * 255, (p >> 2 & 1) * 255] for p in physisch])
+    try:
+        logisch = _farbnummern(bild, farben.astype(np.uint8))
+    except PixelkornFehler as fehler:
+        de = ", ".join(_BBC_NAMEN[p][0] for p in physisch)
+        en = ", ".join(_BBC_NAMEN[p][1] for p in physisch)
+        raise PixelkornFehler(
+            f"{fehler} Mode {nummer} speichert nur die Farben seiner Standardpalette ({de}); "
+            f"dafür gibt es den Modus „Mode {nummer}, Standardfarben“.",
+            f"{fehler.text('en')} Mode {nummer} stores only the colours of its default "
+            f"palette ({en}); use the mode “mode {nummer}, default colours” for that.",
+        ) from fehler
+    breite = _BBC_BREITEN[nummer]
+    logisch = _auf_flaeche(logisch, breite, 256, hinweise)
+    je_byte = (8, 4, 2)[nummer]
+    gruppen = logisch.reshape(256, 80, je_byte)
+    werte = np.zeros((256, 80), np.int64)
+    for pixel in range(je_byte):
+        farbe = gruppen[..., pixel]
+        if nummer == 0:
+            werte |= farbe << (7 - pixel)
+        elif nummer == 1:
+            werte |= ((farbe >> 1) & 1) << (7 - pixel)
+            werte |= (farbe & 1) << (3 - pixel)
+        else:
+            for farbbit in range(4):
+                werte |= ((farbe >> farbbit) & 1) << (2 * farbbit + 1 - pixel)
+    # Zeichenzeile, Zeichenspalte, Zeile in der Zelle.
+    return werte.reshape(32, 8, 80).transpose(0, 2, 1).astype(np.uint8).tobytes()
+
+
+_SCHREIBER = {
+    "iff": ilbm_daten,
+    "pcx": pcx_daten,
+    "degas": degas_daten,
+    "macpaint": macpaint_daten,
+    "koala": koala_daten,
+    "artstudio": artstudio_daten,
+    "sc2": sc2_daten,
+    "sc3": sc3_daten,
+    "hgr": hgr_daten,
+    "dos33": dos33_daten,
+    "bbc": bbc_daten,
+}
+_MEHRERE = {"cpc": cpc_dateien}
+_DURCHSICHTIG = {
+    "koala": HINWEIS_FORMAT_DURCHSICHTIG_ZELLE,
+    "artstudio": HINWEIS_FORMAT_DURCHSICHTIG_ZELLE,
+    "sc2": HINWEIS_FORMAT_DURCHSICHTIG_TMS,
+    "sc3": HINWEIS_FORMAT_DURCHSICHTIG_TMS,
+    "hgr": HINWEIS_FORMAT_DURCHSICHTIG_APPLE,
+    "dos33": HINWEIS_FORMAT_DURCHSICHTIG_APPLE,
+}
+
+
+def systemformat_dateien(
+    kennung: str,
+    bild: np.ndarray,
+    palette: np.ndarray,
+    modus: Modus,
+    hinweise: list[tuple[str, str]] | None = None,
+    stamm: str = "",
+) -> list[tuple[str, bytes]]:
+    """Das Ergebnis (unvergrößert) mit seiner Palette als Dateien im Systemformat: zuerst
+    die Hauptdatei (Endung ""), dann Begleitdateien mit ihrer Endung. ``stamm`` ist der
+    Dateiname ohne Endung, wo das Format ihn mitspeichert."""
+    _pruefe_bild(bild)
+    palette = np.asarray(palette, np.uint8).reshape(-1, 3)
+    if kennung not in _SCHREIBER and kennung not in _MEHRERE:
+        raise PixelkornFehler(
+            f"Unbekanntes Systemformat „{kennung}“.", f"Unknown system format “{kennung}”."
+        )
+    if hinweise is not None and (bild[..., 3] < 255).any():
+        hinweise.append(
+            _DURCHSICHTIG.get(
+                kennung,
+                HINWEIS_FORMAT_DURCHSICHTIG_HAM if modus.ham else HINWEIS_FORMAT_DURCHSICHTIG,
+            )
+        )
+    if kennung in _MEHRERE:
+        return _MEHRERE[kennung](bild, palette, modus, hinweise, stamm)
+    return [("", _SCHREIBER[kennung](bild, palette, modus, hinweise))]
 
 
 def systemformat_daten(
@@ -2747,18 +3302,14 @@ def systemformat_daten(
     modus: Modus,
     hinweise: list[tuple[str, str]] | None = None,
 ) -> bytes:
-    """Das Ergebnis (unvergrößert) mit seiner Palette als Datei im Systemformat."""
-    _pruefe_bild(bild)
-    palette = np.asarray(palette, np.uint8).reshape(-1, 3)
-    if kennung not in _SCHREIBER:
-        raise PixelkornFehler(
-            f"Unbekanntes Systemformat „{kennung}“.", f"Unknown system format “{kennung}”."
-        )
-    if hinweise is not None and (bild[..., 3] < 255).any():
-        hinweise.append(
-            HINWEIS_FORMAT_DURCHSICHTIG_HAM if modus.ham else HINWEIS_FORMAT_DURCHSICHTIG
-        )
-    return _SCHREIBER[kennung](bild, palette, modus, hinweise)
+    """Die Hauptdatei des Systemformats (ohne Begleitdateien)."""
+    return systemformat_dateien(kennung, bild, palette, modus, hinweise)[0][1]
+
+
+def begleitpfade(pfad: str | Path, format_: Systemformat) -> list[Path]:
+    """Die Pfade der Begleitdateien neben ``pfad``."""
+    pfad = Path(pfad)
+    return [pfad.with_suffix(endung) for endung in format_.begleitung]
 
 
 def systemformat_speichern(
@@ -2769,8 +3320,31 @@ def systemformat_speichern(
     pfad: str | Path,
     hinweise: list[tuple[str, str]] | None = None,
 ) -> None:
-    daten = systemformat_daten(kennung, bild, palette, modus, hinweise)
-    sicher_schreiben(pfad, lambda ziel: ziel.write_bytes(daten))
+    """Schreibt die Hauptdatei nach ``pfad`` und Begleitdateien daneben (gleicher Name,
+    deren Endung); vorhandene Dateien werden ersetzt. Scheitert eine Begleitdatei,
+    werden die schon geschriebenen Dateien wieder entfernt, damit kein Bild ohne seine
+    Palette liegen bleibt."""
+    pfad = Path(pfad)
+    dateien = systemformat_dateien(kennung, bild, palette, modus, hinweise, pfad.stem)
+    geschrieben: list[Path] = []
+    for endung, daten in dateien:
+        ziel = pfad.with_suffix(endung) if endung else pfad
+        try:
+            sicher_schreiben(ziel, lambda datei, inhalt=daten: datei.write_bytes(inhalt))
+        except OSError as fehler:
+            if not geschrieben:
+                raise
+            for frueher in geschrieben:
+                with contextlib.suppress(OSError):
+                    frueher.unlink()
+            namen = ", ".join(frueher.name for frueher in geschrieben)
+            raise PixelkornFehler(
+                f"{ziel.name} ließ sich nicht schreiben ({fehler}); {namen} wurde wieder "
+                "entfernt, weil die Dateien nur zusammen passen.",
+                f"{ziel.name} could not be written ({fehler}); {namen} was removed again "
+                "because the files only fit together.",
+            ) from fehler
+        geschrieben.append(ziel)
 
 
 # ---------------------------------------------------------------------------
@@ -3793,8 +4367,12 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
             "bbc",
             "BBC Micro",
             "BBC Micro",
-            "8 Farben aus 1 Bit je Kanal; Blinkfarben nicht nachgebildet.",
-            "8 colours from 1 bit per channel; flashing colours not modelled.",
+            "8 Farben aus 1 Bit je Kanal; Blinkfarben nicht nachgebildet. Die Modi mit "
+            "Standardfarben nutzen die Palette nach dem Einschalten (Mode 0 Schwarz und Weiß, "
+            "Mode 1 Schwarz, Rot, Gelb, Weiß); nur so passt ein Bildschirmabzug ohne VDU 19.",
+            "8 colours from 1 bit per channel; flashing colours not modelled. The modes with "
+            "default colours use the palette after power-on (mode 0 black and white, mode 1 "
+            "black, red, yellow, white); only then does a screen dump fit without VDU 19.",
             tuple(
                 _auswahl(
                     f"Mode {m}, {b} × 256, {n} aus 8 Farben",
@@ -3805,6 +4383,19 @@ def _eingebaute_profile() -> tuple[Profil, ...]:
                     bits=(1, 1, 1),
                 )
                 for m, b, n in ((0, 640, 2), (1, 320, 4), (2, 160, 8))
+            )
+            + tuple(
+                _fest(
+                    f"Mode {m}, {b} × 256, Standardfarben",
+                    f"mode {m}, {b} × 256, default colours",
+                    b,
+                    256,
+                    np.array(
+                        [[(c & 1) * 255, (c >> 1 & 1) * 255, (c >> 2 & 1) * 255] for c in farben],
+                        np.uint8,
+                    ),
+                )
+                for m, b, farben in ((0, 640, (0, 7)), (1, 320, (0, 1, 3, 7)))
             ),
         ),
         bits_profil(
@@ -6484,14 +7075,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 else:
                     format_hinweise: list[tuple[str, str]] = []
-                    ziel = _reserviert_speichern(
+                    pfade = gruppe_reservieren(
                         _zielpfad(eingabe, args.ausgabe).with_suffix(systemformat.endung),
-                        lambda pfad, bild=ergebnis, farben=palette, h=format_hinweise: (
-                            systemformat_speichern(
-                                systemformat.kennung, bild, farben, modus, pfad, h
-                            )
-                        ),
+                        systemformat.begleitung,
                     )
+                    try:
+                        systemformat_speichern(
+                            systemformat.kennung,
+                            ergebnis,
+                            palette,
+                            modus,
+                            pfade[0],
+                            format_hinweise,
+                        )
+                    except BaseException:
+                        for pfad in pfade:
+                            reservierung_freigeben(pfad)
+                        raise
+                    ziel = pfade[0]
+                    if len(pfade) > 1:
+                        begleit_namen = ", ".join(pfad.name for pfad in pfade[1:])
+                        format_hinweise.append(
+                            (f"Begleitdatei: {begleit_namen}", f"Companion file: {begleit_namen}")
+                        )
                     for text, _englisch in format_hinweise:
                         print(f"Hinweis zu {eingabe}: {text}", file=sys.stderr)
         except (PixelkornFehler, OSError) as fehler:
@@ -6540,30 +7146,39 @@ def eindeutig(name: str, vergeben: set[str]) -> str:
     return f"{name}_{nummer}"
 
 
-def paar_reservieren(pfad: Path) -> tuple[Path, Path]:
-    """Reserviert ``name.png`` und ``name.json`` mit derselben Nummer, damit die
-    Koordinaten erkennbar zum Sheet gehören."""
+def gruppe_reservieren(pfad: str | Path, begleitung: Sequence[str]) -> list[Path]:
+    """Reserviert ``pfad`` und daneben denselben Namen mit den Endungen ``begleitung``,
+    alle mit derselben Nummer (``name_2.ext``, ``name_2.pal`` …), damit zusammengehörige
+    Dateien erkennbar zusammenbleiben und keine vorhandene überschrieben wird."""
+    pfad = Path(pfad)
     for nummer in range(1, MAX_NUMMER + 1):
         stamm = pfad.stem if nummer == 1 else f"{pfad.stem}_{nummer}"
-        bild = pfad.with_name(stamm + pfad.suffix)
-        json_pfad = bild.with_suffix(".json")
+        haupt = pfad.with_name(stamm + pfad.suffix)
+        pfade = [haupt] + [haupt.with_suffix(endung) for endung in begleitung]
+        angelegt: list[Path] = []
         try:
-            with open(bild, "xb"):
-                pass
+            for kandidat in pfade:
+                with open(kandidat, "xb"):
+                    angelegt.append(kandidat)
+            return pfade
         except FileExistsError:
-            continue
-        try:
-            with open(json_pfad, "xb"):
-                return bild, json_pfad
-        except FileExistsError:
-            reservierung_freigeben(bild)
+            for kandidat in angelegt:
+                reservierung_freigeben(kandidat)
         except BaseException:
-            reservierung_freigeben(bild)
+            for kandidat in angelegt:
+                reservierung_freigeben(kandidat)
             raise
     raise PixelkornFehler(
         f"Keine freie Nummer bis {MAX_NUMMER} für {pfad}",
         f"No free number up to {MAX_NUMMER} for {pfad}",
     )
+
+
+def paar_reservieren(pfad: Path) -> tuple[Path, Path]:
+    """Reserviert ``name.png`` und ``name.json`` mit derselben Nummer, damit die
+    Koordinaten erkennbar zum Sheet gehören."""
+    bild, json_pfad = gruppe_reservieren(pfad, (".json",))
+    return bild, json_pfad
 
 
 def _sheet_speichern(

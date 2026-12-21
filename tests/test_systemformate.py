@@ -245,7 +245,7 @@ def test_systemformate_je_profil(angabe, kennung, endung):
     assert pk.systemformat_finden(profil, modus, kennung.upper()).kennung == kennung
 
 
-@pytest.mark.parametrize("angabe", ["nes", "c64", "pc-98", "atari-2600", "neo-geo"])
+@pytest.mark.parametrize("angabe", ["nes", "tms9918a:2", "pc-98", "atari-2600", "neo-geo"])
 def test_ohne_systemformat(angabe):
     profil, modus = _modus(angabe)
     assert pk.systemformate(profil, modus) == ()

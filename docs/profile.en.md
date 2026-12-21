@@ -18,7 +18,7 @@ if it had been made on that system.
 | `amiga-ocs` | Amiga OCS/ECS | 320 × 256 (PAL) and 320 × 200 (NTSC) with 32, 640 × 256 and 640 × 200 with 16 of 4096; lowres also as EHB with 32 + 32 half-bright and as HAM6 with 16 base colours |
 | `amiga-aga` | Amiga AGA | the same resolutions and SuperHires 1280 × 256 and 1280 × 200, each with 256 of 16.7 million colours; all also as HAM8 with 64 base colours |
 | `cpc` | Amstrad CPC | mode 0 160 × 200 with 16, mode 1 320 × 200 with 4, mode 2 640 × 200 with 2 of 27 colours |
-| `bbc` | BBC Micro | mode 0 640 × 256 with 2, mode 1 320 × 256 with 4, mode 2 160 × 256 with 8 colours |
+| `bbc` | BBC Micro | mode 0 640 × 256 with 2, mode 1 320 × 256 with 4, mode 2 160 × 256 with 8 colours; mode 0 and 1 also with the default colours (black/white; black, red, yellow, white) |
 | `pc-98` | NEC PC-98 | 640 × 400 with 16 of 4096 colours |
 | `lynx` | Atari Lynx | 160 × 102 with 16 of 4096 colours |
 | `hercules` | Hercules | 720 × 348 black/white |
