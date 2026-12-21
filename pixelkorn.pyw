@@ -2103,6 +2103,8 @@ class Ergebnis:
     hinweise: tuple[tuple[str, str], ...] = ()
     # Der Modus, mit dem gerechnet wurde (für die Systemformate beim Speichern).
     modus: pk.Modus | None = None
+    # Unterpaletten je Kachel (Konsolenformate brauchen sie für die Kachelkarte).
+    unterpaletten: np.ndarray | None = None
 
 
 class ErkennungsFehler(pk.PixelkornFehler):
@@ -2123,7 +2125,10 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
             raise ErkennungsFehler(str(fehler), fehler.englisch) from fehler
     raster = erkannt if e.automatisch else pk.raster_waehlen(auftrag.vorlage, e)
     hinweise: list[tuple[str, str]] = []
-    bild, palette = pk.verarbeiten(auftrag.vorlage, e, erkannt, hinweise)
+    unterpaletten: list[np.ndarray] = []
+    bild, palette = pk.verarbeiten(
+        auftrag.vorlage, e, erkannt, hinweise, unterpaletten_aus=unterpaletten
+    )
     pixelform = e.modus.pixelform if e.modus is not None else None
     zellen = (e.modus.zellen or e.modus.kacheln) if e.modus is not None else None
     haeufigkeit = tuple(farb_haeufigkeit(bild))
@@ -2139,6 +2144,7 @@ def rechnen(auftrag: Auftrag) -> Ergebnis:
         ham,
         tuple(hinweise),
         e.modus,
+        unterpaletten[0] if unterpaletten else None,
     )
 
 
@@ -6738,7 +6744,13 @@ class App:
         def arbeit() -> Path:
             if systemformat is not None:
                 pk.systemformat_speichern(
-                    systemformat.kennung, bild, ergebnis.palette, ergebnis.modus, pfad, hinweise
+                    systemformat.kennung,
+                    bild,
+                    ergebnis.palette,
+                    ergebnis.modus,
+                    pfad,
+                    hinweise,
+                    ergebnis.unterpaletten,
                 )
             else:
                 pk.png_speichern(pk.vergroessern(bild, *faktoren), pfad, indiziert)

@@ -748,6 +748,38 @@ def test_bild_speichern_im_systemformat(app, ui, monkeypatch, vorlage_pfad, tmp_
         "hgr", e.bild, e.palette, e.modus
     )
     app._sprache_setzen("de")
+    # SNES: Kacheln, Palette und Kachelkarte; die Karte braucht die Unterpaletten der Rechnung.
+    app.vars["profil"].set("snes")
+    app.vars["profil_modus"].set(3)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus.kacheln is not None)
+    e = app.ergebnis
+    assert e.unterpaletten is not None
+    (snes,) = app._systemformate()
+    typen[:] = [snes.dateityp("de")]
+    nachfragen["antwort"] = "ersetzen"
+    ziele.append(tmp_path / "konsole")
+    assert app.bild_speichern(warten=True)
+    erwartet = pk.systemformat_dateien(
+        "snes", e.bild, e.palette, e.modus, stamm="konsole", unterpaletten=e.unterpaletten
+    )
+    for endung, daten in erwartet:
+        assert (tmp_path / f"konsole{endung or '.chr'}").read_bytes() == daten
+    assert "konsole.pal, konsole.map" in app.status[1]
+    # Game Boy Advance mit 256 Farben: ohne Kachelregel keine Unterpaletten, Bitmap ohne Karte.
+    app.vars["profil"].set("game-boy-advance")
+    app.vars["profil_modus"].set(1)
+    warten(app.root, lambda: fertig(app) and app.ergebnis.modus.name.startswith("240"))
+    e = app.ergebnis
+    assert e.unterpaletten is None
+    kacheln8, bitmap = app._systemformate()
+    assert (kacheln8.kennung, bitmap.kennung) == ("gba8", "gba-bitmap")
+    typen[:] = [bitmap.dateityp("de")]
+    ziele.append(tmp_path / "gba")
+    assert app.bild_speichern(warten=True)
+    erwartet = pk.systemformat_dateien("gba-bitmap", e.bild, e.palette, e.modus, stamm="gba")
+    for endung, daten in erwartet:
+        assert (tmp_path / f"gba{endung or '.bin'}").read_bytes() == daten
+    assert not (tmp_path / "gba.map").exists()
     typen.clear()
 
 

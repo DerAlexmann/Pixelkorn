@@ -13,6 +13,10 @@ colour number 0, and Pixelkorn points this out. Exceptions:
 - **C64**: Transparent pixels get the background colour of their cell.
 - **MSX**: Transparent pixels get colour 0 of the TMS9918A, which shows the backdrop colour.
 - **Apple II**: Under transparent pixels Pixelkorn chooses the dots that suit the neighbours.
+- **Consoles**: Transparent pixels get colour 0 of their subpalette. On the NES, Mega Drive,
+  SNES, Game Boy Advance and PC Engine the backdrop colour shows through there, as on the
+  hardware; on the Master System, Game Gear and Game Boy Color colour 0 is an ordinary colour
+  of the tile.
 
 ## Formats per profile
 
@@ -29,8 +33,18 @@ colour number 0, and Pixelkorn points this out. Exceptions:
 | Apple II | hi-res raw, hi-res with DOS 3.3 header | `.hgr`, `.bin` |
 | Amstrad CPC | OCP Art Studio with palette | `.scr` and `.pal` |
 | BBC Micro | screen dump | `.bb0`, `.bb1`, `.bb2` |
+| NES | tiles, palette, nametable | `.chr`, `.pal`, `.map` |
+| Master System, Game Gear | tiles, palette, tile map | `.chr`, `.pal`, `.map` |
+| Mega Drive, shadow/highlight included | tiles, palette, tile map | `.chr`, `.pal`, `.map` |
+| SNES, mode 1 | 4-bit tiles, palette, tile map | `.chr`, `.pal`, `.map` |
+| SNES, 256 colours | 8-bit tiles, palette, tile map | `.chr`, `.pal`, `.map` |
+| Game Boy Color | tiles, palette, tile map, attributes | `.chr`, `.pal`, `.map`, `.atr` |
+| Game Boy Advance, 4-bit tiles | 4-bit tiles, palette, tile map | `.chr`, `.pal`, `.map` |
+| Game Boy Advance, 256 colours | 8-bit tiles or bitmap mode 4 | `.chr`, `.pal`, `.map` or `.bin`, `.pal` |
+| PC Engine | tiles, palette, tile map | `.chr`, `.pal`, `.map` |
 
-Without a profile, with your own profiles and for the TMS9918A in text mode there is only PNG.
+Without a profile, with your own profiles, for the TMS9918A in text mode and for the PC-98,
+Lynx, Neo Geo and Atari 2600 there is only PNG.
 
 For the **BBC Micro** the dump stores no palette; it applies with the mode's default palette.
 In Mode 2 that is all 8 colours, which always fits. Mode 0 shows black and white, Mode 1
@@ -53,19 +67,25 @@ status line afterwards. Pixelkorn first writes both files as temporary files and
 replaces the old ones. If writing fails, existing files stay unchanged. If only replacing the
 `.pal` fails, the message names the files that are already new.
 
+For the consoles this gives three or four files with the same name, e.g. `level.chr`,
+`level.pal` and `level.map`. For the tile map Pixelkorn needs the subpalettes of the
+calculation; they belong to the result currently shown.
+
 ## Command line
 
 ```powershell
 py -3 pixelkern.py foto.jpg --profil amiga-ocs:7 --format iff
 py -3 pixelkern.py foto.jpg --profil atari-st -o bild.pi1
 py -3 pixelkern.py foto.jpg --profil cpc:1 -o bild.scr
+py -3 pixelkern.py level.png --profil snes:3 -o level.chr
 ```
 
 `--format` chooses the format: `png`, `iff`, `pcx`, `degas`, `macpaint`, `koala`,
-`artstudio`, `sc2`, `sc3`, `hgr`, `dos33`, `cpc` or `bbc`. Without it a known extension of
-`-o` decides. This does not work with `--crt`, `--indiziert`, `--bildschirm`, `--nur-sheet`
-or `--skalieren` above 1. A sprite sheet stays PNG. When Pixelkorn looks for a free name, the
-CPC's `.pal` gets the same number as the `.scr`.
+`artstudio`, `sc2`, `sc3`, `hgr`, `dos33`, `cpc`, `bbc`, `nes`, `sms`, `gg`, `md`, `snes`,
+`snes8`, `gbc`, `gba`, `gba8`, `gba-bitmap` or `pce`. Without it a known extension of `-o`
+decides; `.chr` chooses the mode's tile format, `.bin` the bitmap on the Game Boy Advance. This does not work with `--crt`, `--indiziert`, `--bildschirm`, `--nur-sheet`
+or `--skalieren` above 1. A sprite sheet stays PNG. When Pixelkorn looks for a free name,
+companion files (`.pal`, `.map`, `.atr`) get the same number as the main file.
 
 ## Layout of the formats
 
@@ -160,9 +180,55 @@ CPC's `.pal` gets the same number as the `.scr`.
   character cell, 640 bytes per character row.
 - The extension names the mode (`.bb0`, `.bb1`, `.bb2`). No palette is stored in the file.
 
+### Consoles
+
+Common to all consoles:
+
+- Tiles are 8 × 8 pixels. Identical tiles appear only once in the `.chr`; where the hardware
+  can mirror (all except the NES and PC Engine), so do tiles mirrored horizontally,
+  vertically or both ways. The map then sets the mirror bits.
+- The tile map has the size of the result, padded to whole tiles, and counts tiles from 0,
+  row by row, without the split into pages of 32 tiles that some tools write. On the NES it
+  is always the whole nametable.
+- The `.pal` holds all subpalettes of the mode one after another; unused ones repeat the
+  first. With 256 colours and no tile rule it holds 256 colours.
+- Each tile takes the first subpalette that holds all of its colours.
+
+| Console | Tiles (`.chr`) | Colours (`.pal`) | Map entry (`.map`) |
+|---|---|---|---|
+| NES | 16 bytes: plane 0 with 8 rows, then plane 1 | 1 byte per colour, NES colour number | 960-byte nametable + 64-byte attribute table |
+| Master System | 32 bytes: 4 bytes per row, plane 0 first | 1 byte: `00BBGGRR` | 2 bytes, little endian: tile bits 0–8, mirror bits 9/10, palette bit 11 |
+| Game Gear | as Master System | 2 bytes, little endian: red bits 0–3, green 4–7, blue 8–11 | as Master System |
+| Mega Drive | 32 bytes: two pixels per byte, left in the high nibble | 2 bytes, big endian: `0000BBB0GGG0RRR0` | 2 bytes, big endian: tile bits 0–10, mirror 11/12, palette 13/14, priority 15 |
+| SNES 4-bit | 32 bytes: planes 0/1 interleaved by row, then 2/3 | 2 bytes BGR555, little endian | 2 bytes, little endian: tile bits 0–9, palette 10–12, mirror 14/15 |
+| SNES 8-bit | 64 bytes: planes in pairs as with 4-bit | 256 colours BGR555 | as SNES 4-bit, palette 0 |
+| Game Boy Color | 16 bytes: 2 bytes per row, plane 0 first | 2 bytes BGR555 | `.map` 1 byte tile; `.atr` 1 byte: palette bits 0–2, bank bit 3, mirror 5/6 |
+| Game Boy Advance 4-bit | 32 bytes: two pixels per byte, left in the low nibble | 2 bytes BGR555 | 2 bytes, little endian: tile bits 0–9, mirror 10/11, palette 12–15 |
+| Game Boy Advance 8-bit | 64 bytes: one byte per pixel | 256 colours BGR555 | as 4-bit, palette 0 |
+| PC Engine | 32 bytes: planes in pairs as on the SNES | 2 bytes, little endian: blue bits 0–2, red 3–5, green 6–8 | 2 bytes, little endian: tile bits 0–11, palette 12–15 |
+
+On the **NES** each byte of the attribute table holds the subpalette of four areas of
+16 × 16 pixels, top left in the lowest bits. Black gets the number `$0F`, never `$0D`.
+
+On the **Mega Drive with shadow/highlight** Pixelkorn writes the base colours and sets
+priority 1 so the tiles are not darkened. Shadow and highlight colours arise on the hardware
+from priorities and sprites; a tile that needs them gets the nearest base colour, and a note
+says so.
+
+**Bitmap mode 4** of the Game Boy Advance (`.bin`) is 240 × 160 bytes, one colour number per
+pixel, plus the `.pal` with 256 colours.
+
+More different tiles than the map can number are an error, and nothing is written: NES 256,
+Game Boy Color 512, SNES and Game Boy Advance 1024, Mega Drive 2048, Master System and Game
+Gear 512, PC Engine 4096. On the Master System and Game Gear tile memory holds only 448 tiles,
+on the PC Engine 2048; above that there is a note, and the files are valid. Dithering across a
+whole image usually gives too many tiles on the NES.
+
 ## Fixed image size
 
-Apart from IFF and PCX, all formats store a whole screen. If the result is smaller, for
+Apart from IFF, PCX and the consoles' tile formats, all formats store a whole screen; on the
+NES that is the nametable with 256 × 240, for the Game Boy Advance bitmap 240 × 160. The other
+tile formats only pad the result to whole tiles, with a note. If the result is smaller, for
 example after cropping, it sits top left and Pixelkorn points this out. The rest has colour
 number 0; it is white for MacPaint and has the background colour for Koala. A larger result
 is an error.
@@ -189,6 +255,22 @@ is an error.
   assembler, which agree; the OCP Art Studio palette file after cpcwiki.
 - BBC Micro: bit layout and memory layout after two matching descriptions; RECOIL confirms
   the default colours of Mode 1.
+
+- Consoles: manufacturer manuals could not be reached; there are only descriptions from the
+  scene, hence the cross-checks below. The bit layouts follow nesdev (NES), SMS Power (Master
+  System, Game Gear), plutiedev and the SGDK source (Mega Drive), fullsnes (SNES), Pan Docs
+  (Game Boy Color) and GBATEK (Game Boy Advance); the PC Engine after matching descriptions.
+  The Game Gear colours follow the MAME source.
+
+Cross-check of the console formats with third-party tools:
+
+- **SuperFamiconv 0.12.0-beta4** reads the files for the SNES (4 and 8 bit), Game Boy Color,
+  Game Boy Advance (4 and 8 bit), Master System and PC Engine pixel for pixel as expected,
+  and the maps with their mirror bits too.
+- **NESTiler 1.2** writes byte for byte the same NES files for the same image.
+- In two places SuperFamiconv differs from the sources, and Pixelkorn follows the sources: on
+  the Mega Drive the left pixel is in the high nibble (SGDK), on the Game Gear red is in bits
+  0 to 3 (MAME).
 
 Cross-check with RECOIL 7.0.1:
 

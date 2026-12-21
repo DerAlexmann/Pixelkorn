@@ -318,8 +318,13 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   ST mono, STE), MacPaint. Feste Paletten behalten die Reihenfolge des Systems; feste
   Bildgrößen oben links, Rest Farbe 0 (Koala: Hintergrund). 8b: C64 (Koala, Art Studio), MSX
   (SC2, SC3), Apple II (roh und DOS 3.3), CPC (OCP Art Studio, `.scr` mit Begleitdatei `.pal`),
-  BBC (Abzug, dazu feste Modi „Mode 0/1, Standardfarben“); 8c: Konsolen als Kacheln, Palette
-  und Kachelkarte. Kein Format
+  BBC (Abzug, dazu feste Modi „Mode 0/1, Standardfarben“); 8c: Konsolen als Kacheln (`.chr`),
+  Palette (`.pal`) und Kachelkarte (`.map`, GBC dazu `.atr`) für NES, Master System, Game Gear,
+  Mega Drive (Shadow/Highlight mit Grundfarben, Priorität 1), SNES 4 und 8 Bit, GBC, GBA 4 und
+  8 Bit samt Bitmap Modus 4, PC Engine. `verarbeiten` reicht die Unterpaletten heraus
+  (`unterpaletten_aus`), die Oberfläche hält sie im Ergebnis. Gleiche und, wo die Hardware es
+  kann, gespiegelte Kacheln einmal; Karte zeilenweise in Bildbreite. Über dem Kachelspeicher
+  Hinweis, über dem Kartenfeld Fehler. Gegenprobe SuperFamiconv und NESTiler. Kein Format
   für PC-98, Lynx, Neo Geo, Atari 2600 und die Textmodi des TMS9918A. Einzelheiten und
   Quellen in `docs/formate.md`.
 
