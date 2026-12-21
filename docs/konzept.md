@@ -9,8 +9,8 @@ Farben und Grenzen eines Systems der 80er und 90er.
 - **Eigene App**, kein Modul der Bild-Toolbox.
 - Für den Eigenbedarf gedacht, **veröffentlicht wie alle Werkzeuge**: MIT,
   öffentliches Repository, Deutsch und Englisch, Info-Reiter mit Copyright und
-  KI-Hinweis, README nach `F:\ClaudeWorkspace\README-Vorlage.md`, EXE mit
-  Programmsymbol, Eintrag im Profil-README, Arbeitskopien nach `F:\AI Tools`.
+  KI-Hinweis, README im Aufbau der anderen Werkzeuge, EXE mit
+  Programmsymbol, Eintrag im Profil-README.
 - **Name Pixelkorn**, immer mit K. Namensprüfung vom 13.12.2026: kein
   Programm, Paket oder Firma dieses Namens; ein leeres GitHub-Konto
   `Pixelkorn` (2019). Ähnlich klingt der portugiesische Browser-Zeicheneditor
@@ -100,8 +100,8 @@ Zustände: leer (Bild hineinziehen), rechnet, Fehler im Statusbereich.
 
 ## Stand der Umsetzung
 
-Stand: 15.12.2026, Etappen 1, 2, 3a und 3b abgeschlossen, aus Etappe 4 das Dithering und
-Systemprofile Stufe 1 mit Formel-Paletten (4a).
+Stand: 21.12.2026, Etappen 1 bis 8 abgeschlossen, von Etappe 9 der EXE-Bau und die
+Dokumentation. Offen sind das öffentliche Repository und das erste Release.
 
 - **Kern und Kommandozeile** (`pixelkern.py`): Vorbereiten (Helligkeit,
   Kontrast, Sättigung, Schärfe als Faktor 0–3; Kontrast gegen die mittlere
@@ -255,8 +255,8 @@ Systemprofile Stufe 1 mit Formel-Paletten (4a).
   Stapel-Dialog: eigenes, nicht modales Fenster aus der Karte „Vorlage“ (Liste, Ziehen,
   Zielordner, Ausgabe Einzelbilder/Sheet/beides, Spalten, Abstand, gemeinsame Palette nur bei
   freier Farbanzahl ohne Profil); rechnet im Hintergrund-Thread, Abbrechen vor dem nächsten
-  Bild, Fehlerliste je Datei. Offen: Ordner `profile` und `voreinstellungen` der gepackten EXE
-  prüfen.
+  Bild, Fehlerliste je Datei. In der gepackten Fassung liegen `profile` und
+  `voreinstellungen` neben der EXE, wie `pixelkorn.json`.
 - **Sprite-Optionen** (Etappe 7c, Teil 1): `farbe_transparent` (wahlweise nur Flächen, die
   zusammenhängend den Rand berühren; ohne Schleife je Pixel: waagerechte Läufe als Knoten, Wurzeln hängen an die kleinere Nachbarwurzel und alle
   Wege werden verkürzt – auch verschlungene Flächen in wenigen Runden, 4096² unter 1 s),

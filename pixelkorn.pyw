@@ -938,7 +938,7 @@ TEXTE: dict[str, tuple[str, str]] = {
         "Speichert das Ergebnis im Röhrenlook als PNG, etwa zum Vorzeigen. Vergrößert wird "
         "wie unter „Vergrößern“, mindestens 3×; „Pixelform des Systems“ gilt auch hier.",
         "Saves the result in the tube look as PNG, for example to show it off. Scaled as set "
-        "under “Scale”, at least 3×; “Pixel shape of the system” applies here too.",
+        "under “Scale”, at least 3×; “System pixel shape” applies here too.",
     ),
     "tipp_bild_speichern": (
         "Das Ergebnis als PNG speichern (Strg+S), mit passendem Systemprofil auch im "

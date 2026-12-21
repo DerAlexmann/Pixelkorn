@@ -3,11 +3,16 @@
 **Pixelkorn - turns images into true pixel art: one pixel per pixel, a limited palette.**<br>
 **Pixelkorn - verwandelt Bildvorlagen in echte Pixel-Art: jedes Pixel ein Pixel, eine begrenzte Palette.**
 
+[![CI](https://github.com/DerAlexmann/Pixelkorn/actions/workflows/ci.yml/badge.svg)](https://github.com/DerAlexmann/Pixelkorn/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/DerAlexmann/Pixelkorn?sort=semver&display_name=tag&label=Version)](https://github.com/DerAlexmann/Pixelkorn/releases/latest)
+
 *[English version: README.en.md](README.en.md)*
 
-> **Version 0.0.1, in Entwicklung.** Kern, Kommandozeile und das Grundgerüst der Oberfläche
-> sind nutzbar. Bedienung, Einstellungen und Dateinamen können sich bis zur ersten
-> Veröffentlichung 0.1 noch ändern.
+![Pixelkorn mit einer Landschaft: links die Karten mit den Reglern, in der Mitte die Trennlinie zwischen Original und Pixel-Art, rechts die Farbliste](docs/bilder/de/hauptfenster.png)
+
+Dieselbe Vorlage in den Grenzen von vier Systemen – oben CGA und C64 Multicolor, unten NES und Amiga HAM6:
+
+![Eine Landschaft viermal als Pixel-Art: in vier CGA-Farben, mit den Farbzellen des C64, den Unterpaletten des NES und den feinen Verläufen von Amiga HAM6](docs/bilder/systeme.png)
 
 ---
 
@@ -53,8 +58,8 @@ Hi-Res und zwei Farben je Zeile beim Atari 2600.
 | | Mindestens |
 |---|---|
 | Betriebssystem | Windows 10 oder 11, 64 Bit |
-| Python | 3.10 oder neuer (entwickelt und getestet mit 3.14) |
-| Pakete | NumPy 1.22, Pillow 9.1 |
+| Python (nur für den Start als Skript) | 3.10 oder neuer (entwickelt und getestet mit 3.14) |
+| Pakete (nur für den Start als Skript) | NumPy 1.22, Pillow 9.1 |
 
 Der Kern und die Kommandozeile laufen auch auf anderen Systemen; Ziehen und Ablegen ins
 Fenster gibt es nur unter Windows.
@@ -69,52 +74,41 @@ Fenster gibt es nur unter Windows.
 
 ## Erste Schritte
 
-### 1. Aus dem Quelltext starten
+### 1. Als Programm (Windows)
 
-Im Ordner des Projekts:
+Das ZIP aus dem [Release](https://github.com/DerAlexmann/Pixelkorn/releases/latest) entpacken
+und `Pixelkorn.exe` starten – ohne Installation, ohne Adminrechte und ohne Python. Daneben
+liegt `pixelkern.exe` für die Kommandozeile.
+
+Die EXE ist nicht digital signiert. Windows SmartScreen warnt deshalb beim ersten Start;
+über **Weitere Informationen → Trotzdem ausführen** startet das Programm. Auch ein
+Virenschutz kann anschlagen. Wer sichergehen will, vergleicht vorher die SHA-256-Prüfsumme
+des ZIPs mit der aus den Release-Notizen oder baut die EXE selbst mit `build.cmd`:
 
 ```powershell
+Get-FileHash Pixelkorn-1.0.0-win64.zip -Algorithm SHA256
+```
+
+### 2. Aus dem Quelltext starten
+
+```powershell
+git clone https://github.com/DerAlexmann/Pixelkorn.git
+cd Pixelkorn
 py -3 -m pip install -r requirements.txt
 py -3 pixelkorn.pyw
 ```
 
-### 2. Kommandozeile
+### 3. Kommandozeile
 
 ```powershell
 py -3 pixelkern.py foto.jpg --breite 64 --farben 16
-py -3 pixelkern.py sprite.png --auto --skalieren 8 --indiziert
-py -3 pixelkern.py bild1.png bild2.png --block 4 --palette meine.gpl -o ausgabe
-py -3 pixelkern.py foto.jpg --breite 96 --farben 8 --dithering bayer4 --dither-staerke 70
-py -3 pixelkern.py foto.jpg --profil ega:3 --dithering floyd-steinberg --bildschirm
-py -3 pixelkern.py foto.jpg --voreinstellung voreinstellungen/gameboy.json --farben 8
-py -3 pixelkern.py a.png b.png c.png --block 4 --gemeinsame-palette --sheet set.png --nur-sheet
-py -3 pixelkern.py figur.png --breite 32 --transparent auto --auf-inhalt 1
-py -3 pixelkern.py foto.jpg --profil cga:4 --bildschirm --crt --crt-maske lochmaske
 py -3 pixelkern.py foto.jpg --profil amiga-ocs:7 --format iff
 ```
 
-`--profil SYSTEM:MODUS` passt das Bild in einen Systemmodus ein; `--profile` listet alle Modi.
-`--kontrast-pruefen` meldet die Farbpaare der Palette mit weniger als 3 : 1 Kontrast (WCAG).
-`--zuschnitt X,Y,B,H` schneidet die Vorlage vor allen anderen Schritten zu (Pixel der Vorlage).
-`--transparent RRGGBB` macht die nächstliegende Ergebnisfarbe durchsichtig, `--transparent auto`
-die häufigste Eckfarbe – wie in der Oberfläche nur Flächen, die den Bildrand berühren;
-`--ueberall` nimmt die Farbe auch im Motiv weg, `--nur-rand` stellt die Vorgabe gegen eine
-Voreinstellung wieder her. `--auf-inhalt RAND` schneidet den durchsichtigen Rand weg und lässt
-0 bis 16 Pixel stehen, `--auf-inhalt aus` schaltet das Zuschneiden einer Voreinstellung ab.
-Bewirkt der Hintergrund nichts, steht ein Hinweis auf der Fehlerausgabe.
-`--crt` speichert die Einzelbilder im Röhrenlook statt als Pixel-Art, mindestens 3-fach
-vergrößert; `--crt-scanlines` und `--crt-leuchten` (0–100, Vorgabe 50 und 30) und
-`--crt-maske keine|streifen|lochmaske` stellen ihn ein. Mit `--indiziert` und `--nur-sheet`
-geht das nicht; ein Sprite-Sheet bleibt Pixel-Art in der normalen Vergrößerung.
-`--voreinstellung`, `--gemeinsame-palette` und `--sheet` beschreibt [docs/stapel.md](docs/stapel.md).
-`--format iff|pcx|degas|macpaint|koala|snes|…` speichert im Dateiformat des Systems (braucht `--profil`);
-ohne Angabe wählt eine bekannte Endung von `-o` das Format ([docs/formate.md](docs/formate.md)).
+Im Programmordner der fertigen Version heißt der Aufruf `.\pixelkern.exe foto.jpg …`. Weitere
+Beispiele und alle Besonderheiten: [docs/kommandozeile.md](docs/kommandozeile.md).
 
-Ohne `-o` landet das Ergebnis neben der Vorlage als `<Name>_pixelkorn.png`; vorhandene Dateien
-werden nicht überschrieben, sondern bekommen `_2`, `_3` und so weiter. Alle Schalter zeigt
-`py -3 pixelkern.py --help`.
-
-### 3. Tests ausführen
+### 4. Tests ausführen
 
 ```powershell
 py -3 -m pip install -r requirements-dev.txt
@@ -127,107 +121,43 @@ Umgebungsvariable `PIXELKORN_UI_PFLICHT=1` wird daraus ein Fehler, etwa für CI.
 
 ## Bedienung
 
-- **Bild laden**: ins Fenster ziehen, mit Strg+O öffnen oder mit Strg+V aus der Zwischenablage
-  einfügen.
-- **Voreinstellung**: Die oberste Karte setzt alle Regler auf eine gespeicherte Voreinstellung;
-  „Speichern …“ legt die aktuellen Werte unter einem Namen ab, „Löschen …“ entfernt die gewählte
-  nach einer Rückfrage. Das Anwenden lässt sich rückgängig machen, der Zuschnitt bleibt. Die
-  Dateien liegen im Ordner `voreinstellungen` neben `pixelkorn.json` (`docs/stapel.md`).
-- **Stapel**: „Stapel …“ in der Karte „Vorlage“ wandelt viele Bilder mit den aktuellen Reglern um –
-  Bilder wählen oder ins Stapel-Fenster ziehen, Zielordner wählen, starten. Wahlweise mit
-  gemeinsamer Palette und Sprite-Sheet; Fortschritt, Abbrechen und eine Liste der gescheiterten
-  Dateien zeigt das Fenster.
-- **Einstellen**: Die Karten links folgen der Verarbeitungskette. Nach jeder Änderung rechnet
-  Pixelkorn im Hintergrund neu; das Fenster bleibt dabei bedienbar.
-- **Systemprofil**: Die Karte unter „Vorlage“ wählt ein System und seinen Modus. Pixelkorn
-  passt das Bild dann in dessen Auflösung ein („Ins Systemprofil einpassen“ unter Raster; Breite,
-  Höhe oder Blockgröße rechnen kleiner) und nimmt die Farben des Systems – die Karte „Farben“ ist
-  solange gesperrt. Beim Speichern macht „Pixelform des Systems“ nicht quadratische Pixel so
-  breit und hoch, wie das System sie zeigte; bei quadratischen Pixeln ist die Option gesperrt.
-  Die Liste nennt erst die eigenen Profile, dann die eingebauten, beide alphabetisch. „Neues
-  Profil …“ legt ein eigenes Profil an, mit dem gewählten als Vorlage; „Bearbeiten …“ ändert oder
-  löscht ein eigenes (`docs/profile.md`). Eigene Profile liegen als JSON-Dateien im Ordner `profile`
-  neben `pixelkorn.json`; fehlerhafte nennt Pixelkorn beim Start.
-- **Zuschnitt**: Der Knopf „Zuschnitt“ unter der Vorlage oder die Taste C schaltet ihn ein, Esc
-  beendet ihn. Eingeschaltet ein Rechteck über das Bild ziehen: Nur dieser Teil der Vorlage wird
-  umgewandelt. Ein weiteres Rechteck schneidet den Ausschnitt weiter zu, „Ganzes Bild“ hebt den
-  Zuschnitt auf. Er gilt nur für das aktuelle Bild und wird nicht gespeichert.
-- **Rückgängig**: Strg+Z oder ↶ nimmt die letzte Änderung an den Einstellungen oder am Zuschnitt
-  zurück, Strg+Y oder ↷ stellt sie wieder her, bis zu 200 Schritte. Ein gezogener Regler zählt
-  als ein Schritt. „Alles zurücksetzen“ stellt alle Einstellungen auf die Vorgaben und lässt sich
-  ebenfalls zurücknehmen. Ein neues Bild beginnt einen neuen Verlauf.
-- **Vorschau**: Original und Ergebnis stehen nebeneinander und zeigen beim Verschieben dieselbe
-  Stelle. Unter „Ansicht“ lässt sich auf „Überblenden“ umschalten: eine Fläche, links das Original,
-  rechts das Ergebnis, getrennt durch eine Linie mit rundem Griff, die du mit der Maus ziehst; ein
-  Doppelklick auf sie setzt sie in die Mitte. Gezoomt wird ganzzahlig über die Auswahl über der
-  Vorschau, mit Strg+Plus und Strg+Minus oder mit dem Mausrad um die Stelle unter dem Zeiger;
-  Strg+0 passt das Bild ein, ein Doppelklick ins Bild wechselt zwischen Einpassen und Nahansicht.
-  Bei sehr großen Ergebnissen bietet die Zoomauswahl nur die Stufen an, die die Vorschau noch
-  zeigen kann; die höchste ist die tatsächlich mögliche. Ein neues Bild beginnt
-  wieder eingepasst; die Reglerwerte bleiben.
-- **Rasterlinien**: zeigen auf dem Ergebnis die Pixelgrenzen und auf dem Original das verwendete
-  Raster – so siehst du, ob die Zellen die Blöcke der Vorlage treffen. Sie erscheinen ab 4-fachem
-  Zoom. Begrenzt das Systemprofil die Farben je Zelle (C64, TMS9918A) oder je Kachel (NES,
-  Sega, SNES, Game Boy, PC Engine), zeigt das Ergebnis zusätzlich die Zell- oder Kachelgrenzen
-  schwarz-weiß, schon ab 4 Bildschirmpixeln je Zelle.
-- **Pipette**: Der Knopf „Pipette“ über der Vorschau oder die Taste I schaltet sie ein, Esc
-  beendet sie. Eingeschaltet zeigt der Zeiger eine Pipette, und über dem Bild steht für das Pixel
-  darunter Position, Farbe und ihr Anteil am Ergebnis. Ein Klick hält die Farbe fest und markiert
-  sie in der Farbliste. Ziehen verschiebt die Vorschau immer; ohne Pipette bewirkt ein Klick ins
-  Bild nichts.
-- **Farbliste**: rechts neben der Vorschau, alle Farben des Ergebnisses nach Häufigkeit; ein Klick
-  auf eine Zeile markiert die Farbe und zeigt bei allen anderen Farben den Kontrast zu ihr (WCAG);
-  ▲ markiert Paare unter 3 : 1. Die Liste lässt sich über der Vorschau ausblenden.
-- **Sprite**: „Hintergrund durchsichtig“ macht eine Farbe des Ergebnisses durchsichtig. „Diese
-  Farbe“ nimmt die Ergebnisfarbe, die der gewählten am nächsten liegt; „Farbe …“ wählt sie,
-  „Festgehaltene“ übernimmt die mit Pipette oder Farbliste festgehaltene Farbe. „Eckfarbe“ nimmt
-  die häufigste Farbe der vier Ecken. „Nur vom Rand aus“ lässt gleiche Farben im Motiv stehen,
-  etwa Augen. Bewirkt die Einstellung nichts – alle Ecken schon durchsichtig oder die Farbe ohne
-  Verbindung zum Rand –, nennt die Statuszeile das. Ohne Farbgrenzen je Zelle oder Kachel und
-  ohne HAM fällt die Farbe aus der Palette, wenn sie nirgends mehr steht. Das geschieht vor dem
-  Umriss, der so das Sprite umschließt. „Auf Inhalt zuschneiden“
-  entfernt danach den durchsichtigen Rand bis auf die eingestellten Pixel; mit Farbgrenzen je
-  Zelle oder Kachel bleibt der Zuschnitt auf deren Raster, bei HAM schneidet er nur oben und unten.
-- **CRT**: Der Haken „CRT“ über der Vorschau zeigt das Ergebnis wie auf einem Röhrenbildschirm,
-  ab 3-fachem Zoom. Die Karte „CRT“ stellt die Scanlines (dunkle Lücken zwischen den Bildzeilen;
-  helle Pixel füllen sie stärker, wie der breitere Strahl einer echten Röhre), die Maske
-  (Streifen wie bei Trinitron, Lochmaske oder keine) und das Leuchten um helle Stellen ein.
-  Durchsichtiges erscheint schwarz. „CRT-Bild speichern …“ legt den Look als PNG ab, vergrößert
-  wie unter „Vergrößern“, mindestens 3-fach, mit „Pixelform des Systems“ auch in dieser Form.
-  „Bild speichern“ bleibt Pixel-Art, und das CRT-Bild zählt nicht als gespeichertes Ergebnis.
-- **Speichern**: Strg+S speichert das Bild, Strg+Umschalt+S die Palette. Der Dialog schlägt
-  einen freien Dateinamen vor, im Ordner der Vorlage oder in dem, in dem zuletzt gespeichert
-  wurde; dieser gilt bis zur nächsten Vorlage, auch nach einem Systemwechsel. Hat sich das Ergebnis seit dem letzten Speichern geändert, fragt
-  Pixelkorn vor einem neuen Bild, vor „Leeren“ und vor dem Schließen: Speichern, Verwerfen oder
-  Abbrechen.
-- **Leeren**: entfernt Vorlage und Ergebnis aus dem Fenster, die Einstellungen bleiben. Das lässt
-  sich nicht rückgängig machen; Pixelkorn fragt deshalb vorher.
-- **Sprache und Farbschema**: Deutsch oder Englisch, hell oder dunkel, oben rechts umschaltbar.
-- **Hilfe**: Jedes Bedienelement erklärt sich in einem Tooltip, wenn der Zeiger kurz darauf ruht
-  oder man es mit der Tab-Taste ansteuert. Ein Klick irgendwo im Fenster schließt ihn, sonst geht
-  er nach zehn Sekunden von selbst.
+Bild ins Fenster ziehen, links Raster, Farben oder ein Systemprofil wählen, speichern. Nach
+jeder Änderung rechnet Pixelkorn im Hintergrund neu; Strg+Z nimmt sie zurück. Jedes
+Bedienelement erklärt sich in einem Tooltip, mit der Maus und mit der Tab-Taste. Die Oberfläche
+gibt es auf Deutsch und Englisch, hell und dunkel.
 
-Einstellungen und Fenstergröße stehen in `pixelkorn.json` neben dem Programm; ist der Ordner
-schreibgeschützt, im Benutzerordner. Ältere Fassungen von Pixelkorn übergehen die Einstellungen
-neuerer Fassungen, die sie nicht kennen. Erst beim ersten unerwarteten Fehler entsteht dort auch
-`pixelkorn_fehler.log`.
+![Stapel-Fenster mit einer Liste von Bildern, Zielordner und den Einstellungen für das Sprite-Sheet](docs/bilder/de/stapel.png)
+
+Alle Karten, Werkzeuge und Tastenkürzel: [docs/bedienung.md](docs/bedienung.md).
 
 ## Datenschutz
 
 Pixelkorn arbeitet vollständig lokal und baut keine Netzverbindung auf. Bilder werden nur
 gelesen, wenn du sie lädst, und nur dorthin geschrieben, wo du speicherst. Die Einstellungsdatei
 enthält die Reglerwerte, Sprache, Farbschema, Fensterlage, die Vorschau-Einstellungen (Ansicht,
-Rasterlinien, Farbliste, CRT samt seinen Reglern) und den Pfad der zuletzt gewählten Palette.
+Rasterlinien, Farbliste, CRT samt seinen Reglern) und die Pfade der zuletzt benutzten Ordner und
+der zuletzt gewählten Palette. Bilder stehen dort nicht.
+
+`pixelkorn_fehler.log` entsteht erst beim ersten Fehler. Die Datei kann Pfade
+enthalten, also auch Benutzer- und Ordnernamen; vor dem Anhängen an eine Fehlermeldung lohnt ein
+Blick hinein.
 
 ## Mitwirken
 
-Fehlermeldungen und Ideen sind willkommen. Kurz gefasst:
+Fehlermeldungen, Ideen und Übersetzungen sind willkommen. Die Regeln stehen in
+[CONTRIBUTING.md](CONTRIBUTING.md), Sicherheitslücken bitte wie in [SECURITY.md](SECURITY.md)
+beschrieben melden. Kurz gefasst:
 
 1. Eigenen Branch anlegen, eine Änderung pro Pull Request.
 2. Tests und `ruff` müssen durchlaufen; jeder neue Test wird einmal absichtlich rot gesetzt.
 3. Commit-Titel deutsch und beschreibend, ohne Conventional-Commit-Präfixe.
+4. Sichtbare Änderungen im [CHANGELOG.md](CHANGELOG.md) unter „Unveröffentlicht“ eintragen.
 
 ## Lizenz
 
-Dieses Projekt steht unter der [MIT-Lizenz](LICENSE).
-Fremdanteile und ihre Lizenzen: [DRITTANBIETER-LIZENZEN.md](DRITTANBIETER-LIZENZEN.md).
+Dieses Projekt steht unter der [MIT-Lizenz](LICENSE). Pixelkorn ist mit Unterstützung von
+Claude AI entstanden.
+
+Fremdanteile und ihre Lizenzen: [DRITTANBIETER-LIZENZEN.md](DRITTANBIETER-LIZENZEN.md), Marken
+und Kurzübersicht: [NOTICE](NOTICE). Systemnamen wie Amiga oder SNES sind Marken ihrer Inhaber
+und beschreiben hier nur, welche Grenzen und Dateiformate Pixelkorn nachbildet.

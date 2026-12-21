@@ -133,7 +133,7 @@ def test_fehlender_internal_ordner_bricht_ab(bau, tmp_path):
 
 @pytest.mark.parametrize("name", ["Apache-2.0.txt", "Zlib.txt", "Unlicense-libtommath.txt"])
 def test_lizenztexte_der_interpreterteile_liegen_bei(bau, name):
-    assert name in {t for _m, _l, t in bau.INTERPRETER_TEILE.values()}
+    assert name in {t for _m, _l, t in bau.ZUSATZTEILE.values()}
     assert (PROJEKT / "LICENSES" / name).stat().st_size > 500
 
 

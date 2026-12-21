@@ -48,16 +48,19 @@ DLL_HERKUNFT = re.compile(
     r"|^numpy\.libs/"  # NumPy (OpenBLAS u. a., in NumPys Lizenztext)
 )
 
-# Was der Interpreter mitbringt, aber nicht in seiner LICENSE.txt steht:
+# Was Python und Pillow mitbringen, ohne es in ihrer eigenen Lizenzdatei zu nennen:
 # Komponente -> (Muster für die Datei im Bündel, Lizenzname, Text aus LICENSES/).
-# Die Fassungen stehen in PCbuild/get_externals.bat der jeweiligen CPython-Fassung.
-INTERPRETER_TEILE = {
+# Die Fassungen stehen in PCbuild/get_externals.bat der jeweiligen CPython-Fassung;
+# aom ist der AVIF-Encoder in Pillow, sein Text enthält auch die Patentlizenz.
+ZUSATZTEILE = {
     "OpenSSL": (r"^lib(ssl|crypto)-[^/]*\.dll$", "Apache-2.0", "Apache-2.0.txt"),
     "zlib-ng": (r"^zlib1\.dll$", "Zlib", "Zlib.txt"),
     "libtommath": (r"^libtommath\.dll$", "Unlicense", "Unlicense-libtommath.txt"),
     "liblzma": (r"^_lzma\.pyd$", "public domain", "PublicDomain-xz.txt"),
     "expat": (r"^pyexpat\.pyd$", "MIT", "MIT-expat.txt"),
     "mpdecimal": (r"^_decimal\.pyd$", "BSD-2-Clause", "BSD-2-Clause-mpdecimal.txt"),
+    "aom": (r"^pil/_avif(\.[^/]+)?\.pyd$", "BSD-2-Clause", "BSD-2-Clause-aom.txt"),
+    "Raqm": (r"^pil/_imagingft(\.[^/]+)?\.pyd$", "MIT", "MIT-raqm.txt"),
 }
 
 # Pakete, deren Lizenz im Bündel liegen muss – fehlen sie, stimmt module.json nicht
@@ -337,6 +340,13 @@ def tcl_tk_beilegen(ziel: Path) -> list[tuple[str, str, str]]:
     return liste
 
 
+def _fassung_aom() -> str:
+    from PIL import _avif
+
+    treffer = re.search(r"\baom\b[^,]*?:v?([\d.]+)", _avif.codec_versions())
+    return treffer.group(1) if treffer else ""
+
+
 def _fassung(name: str) -> str:
     import decimal
     import pyexpat
@@ -344,6 +354,8 @@ def _fassung(name: str) -> str:
 
     # zlib-ng nennt zur Laufzeit nur die Fassung seiner zlib-Schnittstelle (1.3.1),
     # nicht die eigene; ein leeres Feld ist ehrlicher als eine falsche Zahl.
+    if name == "aom":
+        return _fassung_aom()
     return {
         "OpenSSL": ssl.OPENSSL_VERSION.split()[1] if "OpenSSL" in ssl.OPENSSL_VERSION else "",
         "expat": pyexpat.EXPAT_VERSION.removeprefix("expat_"),
@@ -358,7 +370,7 @@ def interpreter_beilegen(
     (ziel / "Python").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(sys.base_prefix) / "LICENSE.txt", ziel / "Python" / "LICENSE.txt")
     liste = []
-    for name, (muster, lizenz, text) in INTERPRETER_TEILE.items():
+    for name, (muster, lizenz, text) in ZUSATZTEILE.items():
         if not any(re.search(muster, d.lower()) for d in vorhanden):
             continue
         unter = ziel / name / "LICENSE.txt"
@@ -435,7 +447,14 @@ def lizenzen_beilegen(ordner: Path = ORDNER) -> None:
 
 
 # Dateien aus dem Repository, die neben die EXE gehören
-PROJEKT_DATEIEN = ("LICENSE", "README.md", "README.en.md", "DRITTANBIETER-LIZENZEN.md")
+PROJEKT_DATEIEN = (
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "DRITTANBIETER-LIZENZEN.md",
+)
 
 
 def projekt_dateien(wurzel: Path = WURZEL, ordner: Path = ORDNER) -> None:
@@ -450,7 +469,7 @@ def projekt_dateien(wurzel: Path = WURZEL, ordner: Path = ORDNER) -> None:
 
 
 # Linkziele, die bewusst nicht ins ZIP kommen: auf GitHub gelesene Entwicklerdokumente
-NUR_IM_REPOSITORY = {"CONTRIBUTING.md", "CLAUDE.md"}
+NUR_IM_REPOSITORY = {"CONTRIBUTING.md", "SECURITY.md", "CLAUDE.md"}
 _LINK = re.compile(
     r"(!?)\[[^\]]*\]\(<?([^)>\s]+)>?(?:\s+\"[^\"]*\")?\)"  # [text](ziel)
     r"|^\[[^\]]+\]:\s*<?([^>\s]+)",  # [ref]: ziel
@@ -473,8 +492,8 @@ def genau_vorhanden(ordner: Path, pfad: str) -> bool:
 
 
 def tote_links(ordner: Path = ORDNER) -> list[str]:
-    """Relative Links der READMEs und docs/*.md, deren Ziel im Programmordner fehlt."""
-    dateien = [n for n in ("README.md", "README.en.md") if (ordner / n).is_file()]
+    """Relative Links der beigelegten *.md, deren Ziel im Programmordner fehlt."""
+    dateien = [n for n in PROJEKT_DATEIEN if n.endswith(".md") and (ordner / n).is_file()]
     if (ordner / "docs").is_dir():
         dateien += [f"docs/{p.name}" for p in sorted((ordner / "docs").glob("*.md"))]
     tot = []
@@ -512,7 +531,14 @@ def packen(dist: Path = DIST, ordner: Path = ORDNER) -> Path:
     return zip_pfad
 
 
-PFLICHT_IM_ZIP = (*PROGRAMME, "DRITTANBIETER.txt", "LICENSE", "lizenzen/Python/LICENSE.txt")
+PFLICHT_IM_ZIP = (
+    *PROGRAMME,
+    "DRITTANBIETER.txt",
+    "DRITTANBIETER-LIZENZEN.md",
+    "LICENSE",
+    "NOTICE",
+    "lizenzen/Python/LICENSE.txt",
+)
 
 
 def zip_fehler(zip_pfad: Path, ordner: Path = ORDNER) -> list[str]:

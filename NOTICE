@@ -1,0 +1,76 @@
+Pixelkorn
+Copyright 2026 Alexander Unverhau
+Created with assistance of Claude AI
+
+Licensed under the MIT License (see LICENSE). The grid detection in
+pixelkern.py is a Python port of spritefusion-pixel-snapper (MIT License,
+Copyright (c) 2025 Hugo Duprez); its licence text is in
+DRITTANBIETER-LIZENZEN.md.
+
+===========================================================================
+Third-party components
+===========================================================================
+
+Pixelkorn uses the following components. They are not part of this
+repository; pip installs NumPy and Pillow from the Python Package Index. A
+released executable bundles them together with their licence texts (folder
+lizenzen/, list with versions in DRITTANBIETER.txt). Details, including the
+libraries inside each component: DRITTANBIETER-LIZENZEN.md.
+
+Python
+  Copyright Python Software Foundation
+  Licence: PSF License Version 2
+  https://www.python.org/
+  A released executable contains the Python interpreter and what it brings
+  along: OpenSSL (Apache License 2.0), libffi (MIT), bzip2 (BSD-style),
+  Zstandard (BSD 3-Clause), liblzma (public domain), Expat (MIT) and
+  mpdecimal (BSD 2-Clause), as well as the Microsoft Visual C++ and Windows
+  runtime libraries under Microsoft's licence terms.
+
+Tcl/Tk
+  Copyright Regents of the University of California, Sun Microsystems, Inc.,
+  Scriptics Corporation, ActiveState Corporation and other parties
+  Licence: Tcl/Tk License (BSD-style)
+  https://www.tcl-lang.org/
+  Comes with Python and brings along zlib-ng (zlib License) and libtommath
+  (Unlicense).
+
+NumPy
+  Copyright NumPy Developers
+  Licence: BSD 3-Clause
+  https://numpy.org/
+  Contains OpenBLAS and LAPACK (BSD 3-Clause) and the GCC runtime library
+  (GPL-3.0 with the GCC Runtime Library Exception).
+
+Pillow
+  Copyright Jeffrey A. Clark and contributors; Copyright Secret Labs AB and
+  Fredrik Lundh
+  Licence: MIT-CMU (HPND)
+  https://python-pillow.github.io/
+  Contains aom, Copyright (c) 2016 Alliance for Open Media (BSD 2-Clause and
+  Alliance for Open Media Patent License 1.0), and Raqm, Copyright 2015
+  Information Technology Authority (ITA), 2016-2025 Khaled Hosny (MIT).
+  Portions of this software are copyright The FreeType Project
+  (www.freetype.org). All rights reserved.
+  This software is based in part on the work of the Independent JPEG Group.
+
+PyInstaller (bootloader of the released executables)
+  Copyright PyInstaller Development Team and others
+  Licence: GPL-2.0-or-later with an exception that allows distributing the
+  bundled applications under any licence
+  https://pyinstaller.org/
+
+===========================================================================
+Trademarks
+===========================================================================
+
+Python is a trademark of the Python Software Foundation.
+Windows and Microsoft are trademarks of Microsoft Corporation.
+The names of computers, consoles, graphics standards and programs that
+Pixelkorn mentions (such as Amiga, Apple II, Atari, Commodore 64, Game Boy,
+Macintosh, Master System, Mega Drive, MSX, NES, PC Engine and SNES) are
+trademarks of their respective owners.
+
+Pixelkorn is an independent project and is not affiliated with, endorsed or
+sponsored by any trademark owner. The names are used only to describe which
+resolutions, colour limits and file formats Pixelkorn reproduces.

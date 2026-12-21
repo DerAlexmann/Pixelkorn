@@ -154,7 +154,7 @@ def test_pyinstaller_ohne_lizenzdatei_bricht_ab(bau, tmp_path, monkeypatch):
 # --- Interpreterteile und .pyd -------------------------------------------------
 
 
-# Ein Satz, der nur im richtigen Lizenztext steht – unabhängig von INTERPRETER_TEILE
+# Ein Satz, der nur im richtigen Lizenztext steht – unabhängig von ZUSATZTEILE
 KENNZEICHEN = {
     "OpenSSL": "Apache License",
     "zlib-ng": "Jean-loup Gailly and Mark Adler",
@@ -162,6 +162,8 @@ KENNZEICHEN = {
     "liblzma": "XZ Utils Licensing",
     "expat": "Expat maintainers",
     "mpdecimal": "Stefan Krah",
+    "aom": "Alliance for Open Media Patent License 1.0",
+    "Raqm": "Khaled Hosny",
 }
 
 
@@ -175,6 +177,8 @@ KENNZEICHEN = {
         ("_lzma.pyd", "liblzma"),
         ("pyexpat.pyd", "expat"),
         ("_decimal.pyd", "mpdecimal"),
+        ("PIL/_avif.cp314-win_amd64.pyd", "aom"),
+        ("PIL/_imagingft.cp314-win_amd64.pyd", "Raqm"),
     ],
 )
 def test_jede_interpreterdatei_bekommt_ihren_lizenztext(bau, tmp_path, datei, teil):
@@ -190,16 +194,16 @@ def test_ohne_fremdteile_nur_python(bau, tmp_path):
 
 
 def test_jedes_interpreterteil_hat_eine_erlaubte_dll_oder_ist_pyd(bau):
-    for name, (muster, _l, _t) in bau.INTERPRETER_TEILE.items():
+    for name, (muster, _l, _t) in bau.ZUSATZTEILE.items():
         assert muster.endswith((r"\.dll$", r"\.pyd$")), name
 
 
-@pytest.mark.parametrize("name", ["OpenSSL", "expat", "mpdecimal"])
+@pytest.mark.parametrize("name", ["OpenSSL", "expat", "mpdecimal", "aom"])
 def test_fassungen_kommen_aus_dem_interpreter(bau, name):
     assert re.fullmatch(r"\d+\.\d+\.\d+", bau._fassung(name))
 
 
-@pytest.mark.parametrize("name", ["zlib-ng", "libtommath", "liblzma"])
+@pytest.mark.parametrize("name", ["zlib-ng", "libtommath", "liblzma", "Raqm"])
 def test_ohne_lesbare_fassung_bleibt_das_feld_leer(bau, name):
     assert bau._fassung(name) == ""
 
@@ -267,7 +271,9 @@ def _fertiger_ordner(tmp_path):
         "Pixelkorn.exe",
         "pixelkern.exe",
         "DRITTANBIETER.txt",
+        "DRITTANBIETER-LIZENZEN.md",
         "LICENSE",
+        "NOTICE",
         "lizenzen/Python/LICENSE.txt",
         "_internal/python314.dll",
     )
