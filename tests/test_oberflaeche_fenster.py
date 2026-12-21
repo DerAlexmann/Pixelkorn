@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import tk_starten
 from PIL import Image
 
 import pixelkern as pk
@@ -295,36 +296,42 @@ def _drehen(app, widget, ziel, delta=-120):
     app.root.update()
 
 
-def _hoeher(app):
-    # Seit der Voreinstellungsleiste liegt bei 760 Pixeln kein Regler mehr ganz im Bild.
-    app.root.geometry("1100x900+20+20")
+def _zum_regler(app):
+    """Rollt, bis ein Regler ganz im Bild ist – unabhängig von der Bildschirmhöhe."""
     app.root.update()
+    for _ in range(50):
+        if regler := _sichtbar(app, "TScale", None):
+            return regler
+        app._rollspalte.yview_scroll(1, "units")
+        app.root.update()
+    raise AssertionError("Kein Regler kommt ganz ins Bild")
 
 
-def _sichtbar(app, klasse):
+def _sichtbar(app, klasse, *vorgabe):
     spalte = app._rollspalte
     oben, unten = spalte.winfo_rooty(), spalte.winfo_rooty() + spalte.winfo_height()
-    return next(
+    treffer = (
         w
         for w in _alle(spalte)
         if w.winfo_class() == klasse
         and oben < w.winfo_rooty()
         and w.winfo_rooty() + w.winfo_height() < unten
     )
+    return next(treffer, *vorgabe)
 
 
 def test_mausrad_rollt_auch_ueber_reglern_und_feldern(app):
-    _hoeher(app)
-    regler = _sichtbar(app, "TScale")
+    regler = _zum_regler(app)
     spalte = app._rollspalte
-    assert spalte.yview()[0] == 0.0
+    anfang = spalte.yview()[0]
     _drehen(app, regler, regler)
-    nach_regler = spalte.yview()[0]
-    assert nach_regler > 0.0
+    assert spalte.yview()[0] > anfang
     feld = next(w for w in _alle(spalte) if w.winfo_class() == "TSpinbox")
     vorher = feld.get()
-    _drehen(app, feld, _sichtbar(app, "TScale"))
-    assert spalte.yview()[0] > nach_regler
+    regler = _zum_regler(app)
+    anfang = spalte.yview()[0]
+    _drehen(app, feld, regler)
+    assert spalte.yview()[0] > anfang
     assert feld.get() == vorher
     assert app.vars["helligkeit"].get() == 100
 
@@ -354,10 +361,10 @@ def test_mausrad_verstellt_keine_auswahlliste(app):
 
 def test_mausrad_nach_dem_umbau(app):
     app._thema_setzen("dark")
-    _hoeher(app)
-    regler = _sichtbar(app, "TScale")
+    regler = _zum_regler(app)
+    anfang = app._rollspalte.yview()[0]
     _drehen(app, regler, regler)
-    assert app._rollspalte.yview()[0] > 0.0
+    assert app._rollspalte.yview()[0] > anfang
 
 
 @pytest.mark.parametrize("skalierung", [None, 2.0])
@@ -885,9 +892,7 @@ def test_einstellungen_ueberleben_den_neustart(ui, tk_wurzel, tmp_path):
     erste.vars["palette_pfad"].set(str(palettendatei))
     erste.schliessen()
 
-    import tkinter as tk
-
-    wurzel = tk.Tk()
+    wurzel = tk_starten()
     try:
         zweite = ui.App(wurzel, ablage_aktiv=False)
         assert (zweite.sprache, zweite.thema) == ("en", "dark")
@@ -1652,9 +1657,7 @@ def test_ansicht_raster_und_farbliste_ueberleben_den_neustart(ui, tk_wurzel):
         False,
     )
 
-    import tkinter as tk
-
-    wurzel = tk.Tk()
+    wurzel = tk_starten()
     try:
         zweite = ui.App(wurzel, ablage_aktiv=False)
         assert zweite.ansicht.get() == "ueberblenden"

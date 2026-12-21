@@ -299,12 +299,14 @@ def pakete_ermitteln(
     return sorted(namen, key=str.lower)
 
 
-def pakete_beilegen(ziel: Path, module_datei: Path | None = None) -> list[tuple[str, str, str]]:
+def pakete_beilegen(
+    ziel: Path, module_datei: Path | None = None, ordner: Path = ORDNER
+) -> list[tuple[str, str, str]]:
     """Lizenztexte aller eingepackten Python-Pakete nach lizenzen/<Paket>/."""
     module_datei = module_datei or BUILD / "pixelkorn" / "module.json"
     module = json.loads(module_datei.read_text(encoding="utf-8"))
     liste = []
-    for name in pakete_ermitteln(module, md.packages_distributions()):
+    for name in pakete_ermitteln(module, md.packages_distributions(), ordner):
         dist = md.distribution(name)
         if dist.metadata["Name"].lower() in ("pyinstaller", "pyinstaller-hooks-contrib"):
             continue  # nur der Startcode – eigener Abschnitt

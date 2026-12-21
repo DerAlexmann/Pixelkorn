@@ -44,6 +44,20 @@ def _unsichtbar(fenster) -> None:
     fenster.attributes("-alpha", 0.01)
 
 
+def tk_starten():
+    """tk.Tk(); Tcl 8.6 kann unter Windows vereinzelt seine init.tcl nicht lesen, dann nochmal."""
+    import tkinter as tk
+
+    for _ in range(3):
+        try:
+            return tk.Tk()
+        except tk.TclError as fehler:
+            if "init.tcl" not in str(fehler):
+                raise
+            letzter = fehler
+    raise letzter
+
+
 @pytest.fixture
 def tk_wurzel(monkeypatch):
     """Ein Tk-Hauptfenster. Ohne Bildschirm übersprungen – außer PIXELKORN_UI_PFLICHT=1.
@@ -61,7 +75,7 @@ def tk_wurzel(monkeypatch):
 
         monkeypatch.setattr(tk.Toplevel, "__init__", toplevel)
     try:
-        wurzel = tk.Tk()
+        wurzel = tk_starten()
         if os.environ.get("PIXELKORN_FENSTER_ZEIGEN") != "1":
             _unsichtbar(wurzel)
     except tk.TclError as fehler:

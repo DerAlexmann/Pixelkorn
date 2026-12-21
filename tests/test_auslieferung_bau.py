@@ -113,24 +113,22 @@ def test_pflichtpakete_muessen_dabei_sein(bau, tmp_path, module, fehlt):
         bau.pakete_ermitteln(module, ZUORDNUNG, _ordner(tmp_path))
 
 
-def test_pakete_beilegen_mit_echten_paketen(bau, tmp_path, monkeypatch):
-    monkeypatch.setattr(bau, "ORDNER", _ordner(tmp_path))
+def test_pakete_beilegen_mit_echten_paketen(bau, tmp_path):
     datei = tmp_path / "module.json"
     datei.write_text(json.dumps(["PIL", "numpy", "pixelkern", "json"]), encoding="utf-8")
     ziel = tmp_path / "lizenzen"
-    liste = bau.pakete_beilegen(ziel, datei)
+    liste = bau.pakete_beilegen(ziel, datei, _ordner(tmp_path))
     assert [n.lower() for n, *_ in liste] == ["numpy", "pillow"]
     assert all(v for _n, v, _l in liste)
     assert {p.name.lower() for p in ziel.iterdir()} == {"numpy", "pillow"}
 
 
 def test_paket_ohne_lizenzdatei_bricht_ab(bau, tmp_path, monkeypatch):
-    monkeypatch.setattr(bau, "ORDNER", _ordner(tmp_path))
     monkeypatch.setattr(bau, "lizenzdateien_kopieren", lambda dist, ziel: 0)
     datei = tmp_path / "module.json"
     datei.write_text(json.dumps(["PIL", "numpy"]), encoding="utf-8")
     with pytest.raises(SystemExit, match="Keine Lizenzdatei"):
-        bau.pakete_beilegen(tmp_path / "lizenzen", datei)
+        bau.pakete_beilegen(tmp_path / "lizenzen", datei, _ordner(tmp_path))
 
 
 def test_pyinstaller_selbst_wird_nicht_als_paket_gefuehrt(bau, tmp_path, monkeypatch):
