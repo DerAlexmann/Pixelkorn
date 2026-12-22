@@ -57,11 +57,11 @@ rule and two colours per line on the Atari 2600.
 | | Minimum |
 |---|---|
 | Operating system | Windows 10 or 11, 64-bit |
-| Python (only to run it as a script) | 3.10 or newer (developed and tested with 3.14) |
+| Python (only to run it as a script) | 3.11 or newer (developed and tested with 3.14) |
 | Packages (only to run it as a script) | NumPy 1.22, Pillow 9.1 |
 
-To run it as a script, Pillow 13 or newer is recommended, which needs Python 3.11: older
-versions have known security holes when opening crafted image files.
+To run it as a script, Pillow 13 or newer is recommended: older versions have known security
+holes when opening crafted image files.
 
 The core and the command line also run on other systems; drag and drop into the window is
 Windows-only.

@@ -38,7 +38,7 @@ jobs:
         include:
           # Die älteste zugesagte Fassung. Die Tests des Baus entfallen hier: Die
           # EXE entsteht nie damit, und die festen Bauversionen gibt es dafür nicht.
-          - python-version: "3.10"
+          - python-version: "3.11"
             pakete: -r requirements-dev.txt
             auswahl: --ignore-glob=*test_auslieferung*.py
           # Die Fassung, mit der die EXE entsteht, samt festen Bauversionen

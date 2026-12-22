@@ -58,11 +58,11 @@ Hi-Res und zwei Farben je Zeile beim Atari 2600.
 | | Mindestens |
 |---|---|
 | Betriebssystem | Windows 10 oder 11, 64 Bit |
-| Python (nur für den Start als Skript) | 3.10 oder neuer (entwickelt und getestet mit 3.14) |
+| Python (nur für den Start als Skript) | 3.11 oder neuer (entwickelt und getestet mit 3.14) |
 | Pakete (nur für den Start als Skript) | NumPy 1.22, Pillow 9.1 |
 
-Für den Start als Skript empfiehlt sich Pillow 13 oder neuer, das Python 3.11 voraussetzt:
-Ältere Fassungen haben bekannte Sicherheitslücken beim Öffnen präparierter Bilddateien.
+Für den Start als Skript empfiehlt sich Pillow 13 oder neuer: Ältere Fassungen haben
+bekannte Sicherheitslücken beim Öffnen präparierter Bilddateien.
 
 Der Kern und die Kommandozeile laufen auch auf anderen Systemen; Ziehen und Ablegen ins
 Fenster gibt es nur unter Windows.

@@ -7,6 +7,12 @@ die Versionsnummern der [semantischen Versionierung](https://semver.org/lang/de/
 
 ## [Unveröffentlicht]
 
+### Geändert
+
+- Der Start als Skript setzt **Python 3.11** voraus (bisher 3.10). Python 3.10 wird nicht mehr
+  gepflegt, und Pillow 13 mit den geschlossenen Sicherheitslücken gibt es dafür nicht. Die
+  Windows-Version ist nicht betroffen, sie bringt ihr eigenes Python mit.
+
 ## [1.0.1] – 2026-12-22
 
 ### Sicherheit
