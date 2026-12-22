@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import time
 import warnings
 from pathlib import Path
 
@@ -50,6 +51,7 @@ def tk_starten():
 
     Auf GitHub ist unter Windows mit Tcl 8.6 mal die eine, mal die andere Datei der
     Tcl-Installation kurz nicht lesbar; die Meldung fällt jedes Mal anders aus.
+    Die Pause verhindert, dass alle Versuche in denselben Aussetzer fallen.
     """
     import tkinter as tk
 
@@ -58,6 +60,7 @@ def tk_starten():
             return tk.Tk()
         except tk.TclError as fehler:
             warnings.warn(f"Tk-Start {versuch} gescheitert: {fehler}", stacklevel=2)
+            time.sleep(0.5)
     return tk.Tk()
 
 
